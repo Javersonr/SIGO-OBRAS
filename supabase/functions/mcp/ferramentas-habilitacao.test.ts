@@ -3973,7 +3973,8 @@ test("INSTRUCOES_HABILITACAO: as ferramentas de arquivo estão nas instruções,
   assert.match(texto, /vencido não é anexado/);
   assert.match(texto, /falta assinar/);
   assert.match(texto, /gov\.br/);
-  assert.match(texto, /não tente enviar arquivo do chat/i);
+  // o que o SIGO gera no servidor não é refeito no chat; o que só existe na conversa vai por anexar_arquivo_do_chat
+  assert.match(texto, /não os refaça no chat/i);
   // revisão 2: o fim da instrução manda repassar os avisos e usar os dois campos do resumo
   const fim = INSTRUCOES_HABILITACAO[INSTRUCOES_HABILITACAO.length - 1];
   assert.match(fim, /checklist_habilitacao/);

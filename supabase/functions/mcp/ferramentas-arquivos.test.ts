@@ -1,6 +1,8 @@
 // node --test supabase/functions/mcp/ferramentas-arquivos.test.ts
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { despachar, type LinhaAuditoria } from "./despacho.ts";
 import { FERRAMENTAS_ARQUIVOS, INSTRUCOES_ARQUIVOS } from "./ferramentas-arquivos.ts";
 import { montarDeps } from "./testes/deps-habilitacao.ts";
@@ -92,6 +94,12 @@ test("defs: nomes, obrigatórios e anotações do §5 (linhas 2 a 5)", () => {
       ["gerar_link_envio", ["alvo", "arquivos"], false, false],
       ["status_envio", ["link_id"], true, true],
       ["registrar_arquivos", ["link_id"], false, false],
+      [
+        "anexar_arquivo_do_chat",
+        ["oportunidade_id", "nome", "conteudo_base64", "sha256"],
+        false,
+        true,
+      ],
       ["ler_edital_anexado", ["oportunidade_id", "arquivo_id"], true, true],
     ]
   );
@@ -99,12 +107,37 @@ test("defs: nomes, obrigatórios e anotações do §5 (linhas 2 a 5)", () => {
   assert.ok(total <= 800, `INSTRUCOES_ARQUIVOS com ${total}`);
 });
 
-test("INSTRUCOES_ARQUIVOS: prefere o que o SIGO faz no servidor; o link de envio fica para o que só existe no chat", () => {
+test("INSTRUCOES_ARQUIVOS: servidor primeiro; arquivo da conversa por base64; página sem execução de código; curl só no Claude Code", () => {
   assert.equal(
     INSTRUCOES_ARQUIVOS[0],
-    "Não há como passar ao conector um arquivo do chat. Prefira o que o SIGO faz no servidor (gerar_documentos_proposta, gerar_declaracoes, anexar_habilitacao, anexar_acervo, anexar_edital_por_url); gerar_link_envio fica para o que só existe no chat."
+    "Anexo do chat não chega ao conector. Prefira o servidor (gerar_documentos_proposta, gerar_declaracoes, anexar_habilitacao, anexar_acervo, anexar_edital_por_url)."
   );
-  assert.ok(!INSTRUCOES_ARQUIVOS.join("\n").includes("Para anexar PDF ou Excel ao SIGO"));
+  const tudo = INSTRUCOES_ARQUIVOS.join("\n");
+  assert.match(tudo, /anexar_arquivo_do_chat, com base64 e SHA-256/);
+  assert.match(tudo, /40\.000 caracteres, em partes/);
+  // a página não tem área de soltar: o texto manda clicar em Escolher arquivo
+  assert.match(tudo, /Escolher arquivo/);
+  assert.ok(!tudo.includes("soltar"));
+  // no chat a rede do ambiente do Claude bloqueia o Storage do SIGO (16 e 17/11/2026: nenhum PUT chegou)
+  assert.match(tudo, /No chat o curl volta 403/);
+  assert.ok(!tudo.includes("Para anexar PDF ou Excel ao SIGO"));
+});
+
+test("gerar_link_envio: como_enviar manda o chat usar anexar_arquivo_do_chat e a página com Escolher arquivo", async () => {
+  const { deps } = montar((c) => {
+    if (c.tabela === "oportunidade") return { data: { id: OP } };
+    if (c.tabela === "mcp_link_envio" && c.op === "insert") return { data: [{ id: LINK }] };
+    return undefined;
+  });
+  const r = await ferramenta("gerar_link_envio").executar(
+    { alvo: "oportunidade", oportunidade_id: OP, arquivos: [{ nome: "Edital.pdf" }] },
+    deps
+  );
+  const como = String(sc(r).como_enviar);
+  assert.match(como, /anexar_arquivo_do_chat/);
+  assert.match(como, /Escolher arquivo/);
+  assert.ok(!como.includes("soltar"));
+  assert.ok(!ferramenta("gerar_link_envio").def.description.includes("soltar"));
 });
 
 test("gerar_link_envio: pedido inválido → validacao com a lista de erros", async () => {
@@ -499,4 +532,323 @@ test("confinado: linha do link adulterada (caminho de outra empresa) vira erro l
   } finally {
     log.mock.restore();
   }
+});
+
+// ─── anexar_arquivo_do_chat: o arquivo que só existe na conversa chega em base64 ──────────────────
+
+const SHA = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const B64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+const DECLARACAO = new TextEncoder().encode("%PDF-1.4 declaração gerada no chat");
+const PLANILHA = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 1, 2, 3]);
+const AUT_DEPS = "00000000-0000-4000-8000-0000000000a1"; // a autorização do montarDeps
+
+/** Banco que acha a oportunidade OP (só ela) e não tem arquivo com a origem pedida. */
+const soOportunidade = (c: { tabela: string; op: string }) =>
+  c.tabela === "oportunidade" && c.op === "select" ? { data: { id: OP } } : undefined;
+
+/** O Storage em memória responde o list da pasta das partes como o de verdade (nome e tamanho). */
+function montarComPartes(responder = soOportunidade) {
+  let objetos: Map<string, Uint8Array> = new Map();
+  const m = montarDeps(responder, {}, (c) => {
+    if (c.metodo !== "list") return undefined;
+    const prefixo = `${c.bucket}/${String(c.args[0])}/`;
+    return {
+      data: [...objetos.entries()]
+        .filter(([k]) => k.startsWith(prefixo) && !k.slice(prefixo.length).includes("/"))
+        .map(([k, v]) => ({ name: k.slice(prefixo.length), metadata: { size: v.length } })),
+    };
+  });
+  objetos = m.fake.objetos;
+  return m;
+}
+
+const doChat = (extra: Record<string, unknown> = {}) => ({
+  oportunidade_id: OP,
+  nome: "Declaração de Não Vistoria.pdf",
+  conteudo_base64: B64(DECLARACAO),
+  sha256: SHA(DECLARACAO),
+  ...extra,
+});
+
+test("anexar_arquivo_do_chat: grava o PDF da conversa na pasta pedida, com origem chat:, ref da empresa e histórico", async () => {
+  const { deps, fake, gravados } = montarDeps(soOportunidade);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ pasta: "Envelope 02 – Habilitação" }),
+    deps
+  );
+  const s = sc(r);
+  assert.equal(r.resultado.isError, false, JSON.stringify(s));
+  assert.equal(r.alvo, OP);
+  assert.equal(s.arquivo_id, "arq-1");
+  assert.equal(s.nome, "Declaração de Não Vistoria.pdf");
+  assert.equal(s.tipo, "pdf");
+  assert.equal(s.tamanho, DECLARACAO.length);
+  assert.equal(s.sha256, SHA(DECLARACAO));
+  assert.equal(s.pasta, "Envelope 02 – Habilitação");
+  assert.equal(s.ja_estava_anexado, false);
+  assert.equal(s.substituiu, false);
+  assert.equal(s.link, `https://www.sigoobras.com.br/Oportunidades?openId=${OP}`);
+  assert.equal(gravados.length, 1);
+  const g = gravados[0];
+  assert.match(String(g.p_origem), /^chat:[0-9a-f]{24}$/);
+  assert.equal(g.p_pasta, "Envelope 02 – Habilitação");
+  assert.equal(g.p_categoria, null);
+  assert.equal(g.p_tipo, "application/pdf");
+  assert.equal(g.p_tamanho, DECLARACAO.length);
+  const ref = String(g.p_url);
+  assert.ok(ref.startsWith(`anexos-oportunidade/${E}/2026/10/`), ref);
+  // o que foi ao Storage é exatamente o arquivo da conversa
+  assert.deepEqual([...fake.objetos.get(ref)!], [...DECLARACAO]);
+  const hist = fake.chamadas.find(
+    (c) => c.tabela === "oportunidade_atualizacao" && c.op === "insert"
+  );
+  assert.match(
+    String((hist!.payload as Record<string, unknown>[])[0].descricao),
+    /Declaração de Não Vistoria\.pdf/
+  );
+});
+
+test("anexar_arquivo_do_chat: SHA-256 que não bate → conteudo_divergente e nada vai ao Storage nem ao banco", async () => {
+  const { deps, fake, gravados } = montarDeps(soOportunidade);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ sha256: SHA(new TextEncoder().encode("outro arquivo")) }),
+    deps
+  );
+  const s = sc(r);
+  assert.equal(r.resultado.isError, true);
+  assert.equal(s.motivo, "conteudo_divergente");
+  assert.equal(s.tamanho_recebido, DECLARACAO.length);
+  assert.match(String(s.erro), /base64/);
+  assert.equal(gravados.length, 0);
+  assert.equal(fake.chamadasStorage.length, 0);
+});
+
+test("anexar_arquivo_do_chat: base64 quebrado → base64_invalido; pedido inválido → validacao com todos os erros", async () => {
+  const { deps } = montarDeps(soOportunidade);
+  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ conteudo_base64: "isto não é base64!" }),
+    deps
+  );
+  assert.equal(sc(r1).motivo, "base64_invalido");
+  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(
+    { oportunidade_id: "x", nome: "foto.png", conteudo_base64: "AAAA", sha256: "1" },
+    deps
+  );
+  const s2 = sc(r2);
+  assert.equal(s2.motivo, "validacao");
+  assert.equal((s2.erros as string[]).length, 3);
+});
+
+test("anexar_arquivo_do_chat: nome .pdf com bytes de planilha → tipo_nao_aceito; arquivo vazio → vazio", async () => {
+  const { deps, gravados } = montarDeps(soOportunidade);
+  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ conteudo_base64: B64(PLANILHA), sha256: SHA(PLANILHA) }),
+    deps
+  );
+  assert.equal(sc(r1).motivo, "tipo_nao_aceito");
+  const vazio = new Uint8Array(0);
+  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ conteudo_base64: "", sha256: SHA(vazio) }),
+    deps
+  );
+  assert.equal(sc(r2).motivo, "vazio");
+  assert.equal(gravados.length, 0);
+});
+
+test("anexar_arquivo_do_chat: planilha .xlsx e documento .docx de verdade são aceitos", async () => {
+  const { deps, gravados } = montarDeps(soOportunidade);
+  const rx = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({
+      nome: "Planilha orçamentária.xlsx",
+      conteudo_base64: B64(PLANILHA),
+      sha256: SHA(PLANILHA),
+      pasta: "Envelope 01 – Proposta",
+    }),
+    deps
+  );
+  assert.equal(rx.resultado.isError, false, JSON.stringify(sc(rx)));
+  assert.equal(
+    gravados[0].p_tipo,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  );
+  const rd = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ nome: "Declarações.docx", conteudo_base64: B64(PLANILHA), sha256: SHA(PLANILHA) }),
+    deps
+  );
+  assert.equal(rd.resultado.isError, false, JSON.stringify(sc(rd)));
+  assert.equal(
+    gravados[1].p_tipo,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+});
+
+test("anexar_arquivo_do_chat: oportunidade de outra empresa → nao_encontrado, sem tocar o Storage", async () => {
+  const { deps, fake } = montarDeps(() => undefined);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(doChat(), deps);
+  assert.deepEqual(sc(r), {
+    erro: "Oportunidade não encontrada nesta empresa.",
+    motivo: "nao_encontrado",
+  });
+  assert.equal(fake.chamadasStorage.length, 0);
+});
+
+test("anexar_arquivo_do_chat: o mesmo arquivo já anexado com o mesmo nome → ja_estava_anexado, sem trocar", async () => {
+  const ref = `anexos-oportunidade/${E}/2026/10/u9-Declaracao.pdf`;
+  const { deps, fake, gravados } = montarDeps((c) => {
+    if (c.tabela === "oportunidade") return { data: { id: OP } };
+    if (c.tabela === "arquivo_oportunidade" && c.op === "select") {
+      return {
+        data: [
+          {
+            id: ARQ,
+            nome: "Declaração de Não Vistoria.pdf",
+            url: ref,
+            tamanho: DECLARACAO.length,
+            categoria: null,
+          },
+        ],
+      };
+    }
+    return undefined;
+  });
+  fake.objetos.set(ref, DECLARACAO);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(doChat(), deps);
+  const s = sc(r);
+  assert.equal(r.resultado.isError, false, JSON.stringify(s));
+  assert.equal(s.ja_estava_anexado, true);
+  assert.equal(s.arquivo_id, ARQ);
+  assert.equal(gravados.length, 0);
+  // a conferência procurou pela origem do chat, nesta oportunidade
+  const busca = fake.chamadas.find(
+    (c) => c.tabela === "arquivo_oportunidade" && c.op === "select"
+  )!;
+  assert.match(String(eqDe(busca, "origem")), /^chat:[0-9a-f]{24}$/);
+  assert.equal(eqDe(busca, "oportunidade_id"), OP);
+});
+
+test("anexar_arquivo_do_chat: arquivo do edital entra na análise e pede para preparar o texto", async () => {
+  const { deps, fake } = montarDeps(soOportunidade);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ nome: "Edital PE 12-2026.pdf", categoria: "edital" }),
+    deps
+  );
+  const s = sc(r);
+  assert.equal(r.resultado.isError, false, JSON.stringify(s));
+  assert.equal(s.categoria, "edital");
+  assert.match(String(s.proximo_passo), /Preparar para o Claude/);
+  const rpc = fake.chamadas.find((c) => c.tabela === "edital_analise_anexar_arquivos")!;
+  assert.deepEqual(rpc.payload, {
+    p_oportunidade_id: OP,
+    p_arquivos: [
+      { arquivo_oportunidade_id: "arq-1", nome: "Edital PE 12-2026.pdf", categoria: "edital" },
+    ],
+    p_empresa_id: E,
+  });
+});
+
+test("anexar_arquivo_do_chat: em 3 partes, as 2 primeiras ficam guardadas e a última monta, confere e grava; as partes somem", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 " + "x".repeat(40));
+  const b64 = B64(bytes);
+  const partes = [b64.slice(0, 20), b64.slice(20, 40), b64.slice(40)];
+  const { deps, fake, gravados } = montarComPartes();
+  const base = { nome: "Proposta comercial.pdf", sha256: SHA(bytes), total_partes: 3 };
+  const pasta = `anexos-oportunidade/${E}/conector-partes/${AUT_DEPS}/${SHA(bytes)}-3`;
+
+  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(
+    { oportunidade_id: OP, ...base, parte: 1, conteudo_base64: partes[0] },
+    deps
+  );
+  assert.equal(r1.resultado.isError, false, JSON.stringify(sc(r1)));
+  assert.deepEqual(sc(r1).faltam, [2, 3]);
+  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(
+    { oportunidade_id: OP, ...base, parte: 2, conteudo_base64: partes[1] },
+    deps
+  );
+  assert.deepEqual(sc(r2).faltam, [3]);
+  assert.equal(gravados.length, 0);
+  assert.ok(fake.objetos.has(`${pasta}/parte-001`));
+  assert.ok(fake.objetos.has(`${pasta}/parte-002`));
+
+  const r3 = await ferramenta("anexar_arquivo_do_chat").executar(
+    { oportunidade_id: OP, ...base, parte: 3, conteudo_base64: partes[2] },
+    deps
+  );
+  const s3 = sc(r3);
+  assert.equal(r3.resultado.isError, false, JSON.stringify(s3));
+  assert.equal(s3.tamanho, bytes.length);
+  assert.equal(gravados.length, 1);
+  assert.deepEqual([...fake.objetos.get(String(gravados[0].p_url))!], [...bytes]);
+  // as partes foram apagadas depois de gravar
+  assert.equal([...fake.objetos.keys()].filter((k) => k.startsWith(pasta)).length, 0);
+});
+
+test("anexar_arquivo_do_chat: a última parte chega antes das outras e o arquivo só é montado quando todas chegam", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 fora de ordem " + "y".repeat(30));
+  const b64 = B64(bytes);
+  const partes = [b64.slice(0, 24), b64.slice(24)];
+  const { deps, gravados } = montarComPartes();
+  const base = { oportunidade_id: OP, nome: "Carta.pdf", sha256: SHA(bytes), total_partes: 2 };
+  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(
+    { ...base, parte: 2, conteudo_base64: partes[1] },
+    deps
+  );
+  assert.deepEqual(sc(r2).faltam, [1]);
+  assert.equal(gravados.length, 0);
+  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(
+    { ...base, parte: 1, conteudo_base64: partes[0] },
+    deps
+  );
+  assert.equal(r1.resultado.isError, false, JSON.stringify(sc(r1)));
+  assert.equal(gravados.length, 1);
+});
+
+test("anexar_arquivo_do_chat: parte do meio que não fecha em múltiplo de 4 → parte_invalida, sem guardar nada", async () => {
+  const { deps, fake } = montarComPartes();
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ parte: 1, total_partes: 2, conteudo_base64: "JVBERi0" }),
+    deps
+  );
+  assert.equal(sc(r).motivo, "parte_invalida");
+  assert.match(String(sc(r).erro), /40\.000/);
+  assert.equal(fake.chamadasStorage.filter((c) => c.metodo === "upload").length, 0);
+});
+
+test("anexar_arquivo_do_chat: em partes com SHA-256 que não bate → conteudo_divergente e as partes são apagadas", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 " + "z".repeat(40));
+  const b64 = B64(bytes);
+  const { deps, fake, gravados } = montarComPartes();
+  const base = { oportunidade_id: OP, nome: "X.pdf", sha256: SHA(DECLARACAO), total_partes: 2 };
+  await ferramenta("anexar_arquivo_do_chat").executar(
+    { ...base, parte: 1, conteudo_base64: b64.slice(0, 20) },
+    deps
+  );
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    { ...base, parte: 2, conteudo_base64: b64.slice(20) },
+    deps
+  );
+  assert.equal(sc(r).motivo, "conteudo_divergente");
+  assert.equal(gravados.length, 0);
+  assert.equal([...fake.objetos.keys()].filter((k) => k.includes("/conector-partes/")).length, 0);
+});
+
+test("anexar_arquivo_do_chat: pelo despacho, quem só vê a Lista não anexa (Arquivos → criar)", async () => {
+  const soLista: Vinculo = {
+    perfil: "Usuario",
+    ativo: true,
+    permissoes: { Oportunidades: { Lista: { visualizar: true } } },
+  };
+  const { deps, fake } = montarDeps(soOportunidade);
+  const auditoria: LinhaAuditoria[] = [];
+  const resposta = await despachar("anexar_arquivo_do_chat", doChat(), {
+    ferramentas: FERRAMENTAS_ARQUIVOS,
+    deps: { ...deps, ctx: { ...deps.ctx, vinculo: soLista } },
+    consumirLimite: async () => ({ permitido: true, chaves: {} }),
+    auditar: async (linha) => {
+      auditoria.push(linha);
+    },
+  });
+  assert.equal(resposta.isError, true);
+  assert.equal((resposta.structuredContent as Record<string, unknown>).motivo, "sem_permissao");
+  assert.equal(auditoria[0].resultado, "negado");
+  assert.equal(fake.chamadasStorage.length, 0);
 });

@@ -40,6 +40,7 @@ export const NOMES_FERRAMENTAS: readonly string[] = [
   "gerar_link_envio",
   "status_envio",
   "registrar_arquivos",
+  "anexar_arquivo_do_chat",
   "ler_edital_anexado",
   "buscar_oportunidades",
   "obter_oportunidade",
@@ -77,13 +78,17 @@ const DE_EDICAO = new Set([
   "registrar_proposta",
 ]);
 const DO_ORCAMENTO = new Set(["importar_orcamento", "aplicar_desconto", "importar_cronograma"]);
-/** Copiam, geram ou baixam um arquivo no servidor e gravam nos Arquivos da oportunidade. */
+/**
+ * Copiam, geram, baixam ou recebem do Claude (anexar_arquivo_do_chat, em base64) um arquivo e o servidor
+ * grava nos Arquivos da oportunidade.
+ */
 const DE_ARQUIVO_PELO_SERVIDOR = new Set([
   "anexar_habilitacao",
   "anexar_acervo",
   "gerar_documentos_proposta",
   "gerar_declaracoes",
   "anexar_edital_por_url",
+  "anexar_arquivo_do_chat",
 ]);
 
 export function atendeExigencia(v: Vinculo, e: Exigencia): boolean {

@@ -26,12 +26,15 @@ const vinc = (permissoes: unknown, extra: Partial<Vinculo> = {}): Vinculo => ({
   ...extra,
 });
 
-test("NOMES_FERRAMENTAS: as 23 (17 do Plano 2 + 6 da habilitação), nesta ordem, sem repetir", () => {
-  assert.equal(NOMES_FERRAMENTAS.length, 23);
-  assert.equal(new Set(NOMES_FERRAMENTAS).size, 23);
+test("NOMES_FERRAMENTAS: as 24 (17 do Plano 2 + arquivo da conversa + 6 da habilitação), nesta ordem, sem repetir", () => {
+  assert.equal(NOMES_FERRAMENTAS.length, 24);
+  assert.equal(new Set(NOMES_FERRAMENTAS).size, 24);
   assert.equal(NOMES_FERRAMENTAS[0], "empresa_atual");
-  assert.equal(NOMES_FERRAMENTAS[16], "ler_orcamento");
-  assert.deepEqual(NOMES_FERRAMENTAS.slice(17), [
+  // 18/11/2026: o arquivo da conversa fica junto das ferramentas de arquivo, depois do registrar_arquivos
+  assert.equal(NOMES_FERRAMENTAS[3], "registrar_arquivos");
+  assert.equal(NOMES_FERRAMENTAS[4], "anexar_arquivo_do_chat");
+  assert.equal(NOMES_FERRAMENTAS[17], "ler_orcamento");
+  assert.deepEqual(NOMES_FERRAMENTAS.slice(18), [
     "anexar_habilitacao",
     "anexar_acervo",
     "gerar_documentos_proposta",
@@ -41,7 +44,7 @@ test("NOMES_FERRAMENTAS: as 23 (17 do Plano 2 + 6 da habilitação), nesta ordem
   ]);
 });
 
-test("exigenciaDaFerramenta: o mapa do §4.5 (23 ferramentas + desconhecida)", () => {
+test("exigenciaDaFerramenta: o mapa do §4.5 (24 ferramentas + desconhecida)", () => {
   const esperado: Record<string, unknown> = {
     empresa_atual: [],
     gerar_link_envio: ANEXAR_OPORTUNIDADE,
@@ -52,6 +55,7 @@ test("exigenciaDaFerramenta: o mapa do §4.5 (23 ferramentas + desconhecida)", (
         ["Oportunidades", "Lista", "editar"],
       ],
     ],
+    anexar_arquivo_do_chat: ANEXAR_E_LER,
     ler_edital_anexado: LER,
     buscar_oportunidades: LER,
     obter_oportunidade: LER,
@@ -80,20 +84,22 @@ test("exigenciaDaFerramenta: o mapa do §4.5 (23 ferramentas + desconhecida)", (
   assert.deepEqual(exigenciaDaFerramenta("", {}), NEGAR);
 });
 
-test("as cinco ferramentas que gravam arquivo pelo servidor exigem Lista e Arquivos → criar; o checklist só lê", () => {
+test("as seis ferramentas que gravam arquivo pelo servidor exigem Lista e Arquivos → criar; o checklist só lê", () => {
   // o valor escrito por extenso: quem muda a regra tem de mudar o teste de propósito
   const ANEXAR_E_LER_ESPERADO = [
     [["Oportunidades", "Lista", null]],
     [["Oportunidades", "Arquivos", "criar"]],
   ];
   assert.deepEqual(ANEXAR_E_LER, ANEXAR_E_LER_ESPERADO);
-  for (const nome of [
+  const GRAVAM_PELO_SERVIDOR = [
     "anexar_habilitacao",
     "anexar_acervo",
     "gerar_documentos_proposta",
     "gerar_declaracoes",
     "anexar_edital_por_url",
-  ]) {
+    "anexar_arquivo_do_chat",
+  ];
+  for (const nome of GRAVAM_PELO_SERVIDOR) {
     assert.deepEqual(exigenciaDaFerramenta(nome, {}), ANEXAR_E_LER_ESPERADO, nome);
     // os argumentos não mudam a exigência
     assert.deepEqual(
@@ -109,7 +115,7 @@ test("as cinco ferramentas que gravam arquivo pelo servidor exigem Lista e Arqui
   const lerEAnexar = vinc({
     Oportunidades: { Lista: { visualizar: true }, Arquivos: { criar: true } },
   });
-  for (const nome of NOMES_FERRAMENTAS.slice(17, 22)) {
+  for (const nome of GRAVAM_PELO_SERVIDOR) {
     const e = exigenciaDaFerramenta(nome, {});
     assert.equal(atendeExigencia(soLer, e), false, `${nome}: só ler`);
     assert.equal(atendeExigencia(soAnexar, e), false, `${nome}: só anexar`);
