@@ -6,8 +6,10 @@ import {
   decodificarBase64,
   LIMITE_BYTES_CHAT,
   MAX_CARACTERES_BASE64,
+  MAX_NOME_CHAT,
   MAX_PARTES,
   nomeDaParte,
+  RECOMENDADO_BYTES_CHAT,
   origemDoChat,
   parteAlinhada,
   pastaDasPartes,
@@ -151,8 +153,13 @@ test("validarPedidoChat: conteúdo acima do teto manda usar o link, sem decodifi
 test("validarPedidoChat: parte e total_partes valem 1 sem nada; fora de 1..MAX_PARTES ou parte > total, não", () => {
   const um = validarPedidoChat(pedido());
   assert.equal(um.ok && `${um.parte}/${um.totalPartes}`, "1/1");
-  const tres = validarPedidoChat(pedido({ parte: 2, total_partes: 3 }));
+  assert.equal(um.ok && um.tamanho, null);
+  assert.equal(um.ok && um.sha256Parte, null);
+  const emPartes = { tamanho: 100_000, sha256_parte: "B".repeat(64) };
+  const tres = validarPedidoChat(pedido({ parte: 2, total_partes: 3, ...emPartes }));
   assert.equal(tres.ok && `${tres.parte}/${tres.totalPartes}`, "2/3");
+  assert.equal(tres.ok && tres.tamanho, 100_000);
+  assert.equal(tres.ok && tres.sha256Parte, "b".repeat(64));
   for (const ruim of [
     { parte: 0 },
     { parte: 2 },
@@ -161,10 +168,41 @@ test("validarPedidoChat: parte e total_partes valem 1 sem nada; fora de 1..MAX_P
     { total_partes: MAX_PARTES + 1 },
     { parte: "1", total_partes: "2" },
   ]) {
-    const v = validarPedidoChat(pedido(ruim));
+    const v = validarPedidoChat(pedido({ ...emPartes, ...ruim }));
     assert.equal(v.ok, false, JSON.stringify(ruim));
-    if (!v.ok) assert.match(v.erros.join(" "), /parte/);
+    if (!v.ok)
+      assert.ok(
+        v.erros.every((e) => /^(parte|total_partes):/.test(e)),
+        v.erros.join(" | ")
+      );
   }
+});
+
+test("validarPedidoChat: em partes, tamanho e sha256_parte são obrigatórios; inválidos não passam", () => {
+  const semNada = validarPedidoChat(pedido({ parte: 1, total_partes: 2 }));
+  assert.equal(semNada.ok, false);
+  if (!semNada.ok) {
+    assert.match(semNada.erros.join(" "), /tamanho: obrigatório/);
+    assert.match(semNada.erros.join(" "), /sha256_parte: obrigatório/);
+  }
+  for (const ruim of [{ tamanho: 0 }, { tamanho: 1.5 }, { tamanho: "10" }, { sha256_parte: "x" }]) {
+    assert.equal(validarPedidoChat(pedido(ruim)).ok, false, JSON.stringify(ruim));
+  }
+  // numa chamada só os dois são opcionais, e o tamanho, quando vem, é conferido depois
+  assert.equal(validarPedidoChat(pedido({ tamanho: 9 })).ok, true);
+});
+
+test("validarPedidoChat: nome até 150 (o corte do nomeParaExibir), para dois nomes longos não virarem um só", () => {
+  assert.equal(MAX_NOME_CHAT, 150);
+  assert.equal(validarPedidoChat(pedido({ nome: `${"a".repeat(146)}.pdf` })).ok, true);
+  const longo = validarPedidoChat(pedido({ nome: `${"a".repeat(147)}.pdf` }));
+  assert.equal(longo.ok, false);
+  if (!longo.ok) assert.match(longo.erros.join(" "), /encurte o nome/);
+});
+
+test("limites: as partes cobrem o teto, e o recomendado fica bem abaixo dele", () => {
+  assert.ok(MAX_PARTES * CARACTERES_POR_PARTE >= Math.ceil(LIMITE_BYTES_CHAT / 3) * 4);
+  assert.ok(RECOMENDADO_BYTES_CHAT < LIMITE_BYTES_CHAT / 2);
 });
 
 test("parteAlinhada: pedaço do meio fecha em múltiplo de 4 e não tem '='", () => {

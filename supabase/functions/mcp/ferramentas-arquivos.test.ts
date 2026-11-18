@@ -10,6 +10,7 @@ import type { DepsFerramenta } from "./registro.ts";
 import type { Vinculo } from "../_shared/conector/acesso.ts";
 import { camadaDaEmpresa } from "../_shared/conector/camada-empresa.ts";
 import { AVISO_CONTEUDO } from "../_shared/conector/envio-regras.ts";
+import { LIMITE_BYTES_CHAT } from "../_shared/conector/conteudo-chat.ts";
 import { criarFakeAdmin, type ChamadaFake } from "../_shared/conector/testes/fake-admin.ts";
 
 const E = "00000000-0000-4000-8000-000000000001";
@@ -546,10 +547,18 @@ const AUT_DEPS = "00000000-0000-4000-8000-0000000000a1"; // a autorização do m
 const soOportunidade = (c: { tabela: string; op: string }) =>
   c.tabela === "oportunidade" && c.op === "select" ? { data: { id: OP } } : undefined;
 
-/** O Storage em memória responde o list da pasta das partes como o de verdade (nome e tamanho). */
-function montarComPartes(responder = soOportunidade) {
+/**
+ * O Storage em memória responde o list da pasta das partes como o de verdade (nome e tamanho). `antes`
+ * (opcional) decide primeiro qualquer chamada do Storage (por exemplo, uma falha de upload).
+ */
+function montarComPartes(
+  responder = soOportunidade,
+  antes?: (c: { metodo: string; args: unknown[] }) => { error: { message: string } } | undefined
+) {
   let objetos: Map<string, Uint8Array> = new Map();
   const m = montarDeps(responder, {}, (c) => {
+    const r = antes?.(c);
+    if (r) return r;
     if (c.metodo !== "list") return undefined;
     const prefixo = `${c.bucket}/${String(c.args[0])}/`;
     return {
@@ -561,6 +570,26 @@ function montarComPartes(responder = soOportunidade) {
   objetos = m.fake.objetos;
   return m;
 }
+
+/** O base64 de `bytes` cortado a cada `n` caracteres, com o pedido de cada parte (tamanho e SHA das partes). */
+function emPartes(bytes: Uint8Array, n: number, extra: Record<string, unknown> = {}) {
+  const b64 = B64(bytes);
+  const pedacos: string[] = [];
+  for (let i = 0; i < b64.length; i += n) pedacos.push(b64.slice(i, i + n));
+  return pedacos.map((p, i) => ({
+    oportunidade_id: OP,
+    nome: "Proposta comercial.pdf",
+    sha256: SHA(bytes),
+    tamanho: bytes.length,
+    parte: i + 1,
+    total_partes: pedacos.length,
+    conteudo_base64: p,
+    sha256_parte: SHA(new Uint8Array(Buffer.from(p, "base64"))),
+    ...extra,
+  }));
+}
+const partesNoStorage = (objetos: Map<string, Uint8Array>) =>
+  [...objetos.keys()].filter((k) => k.includes("/conector-partes/"));
 
 const doChat = (extra: Record<string, unknown> = {}) => ({
   oportunidade_id: OP,
@@ -748,87 +777,171 @@ test("anexar_arquivo_do_chat: arquivo do edital entra na análise e pede para pr
 
 test("anexar_arquivo_do_chat: em 3 partes, as 2 primeiras ficam guardadas e a última monta, confere e grava; as partes somem", async () => {
   const bytes = new TextEncoder().encode("%PDF-1.4 " + "x".repeat(40));
-  const b64 = B64(bytes);
-  const partes = [b64.slice(0, 20), b64.slice(20, 40), b64.slice(40)];
+  const [p1, p2, p3] = emPartes(bytes, 24); // 68 caracteres: 24 + 24 + 20
   const { deps, fake, gravados } = montarComPartes();
-  const base = { nome: "Proposta comercial.pdf", sha256: SHA(bytes), total_partes: 3 };
   const pasta = `anexos-oportunidade/${E}/conector-partes/${AUT_DEPS}/${SHA(bytes)}-3`;
 
-  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(
-    { oportunidade_id: OP, ...base, parte: 1, conteudo_base64: partes[0] },
-    deps
-  );
+  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(p1, deps);
   assert.equal(r1.resultado.isError, false, JSON.stringify(sc(r1)));
   assert.deepEqual(sc(r1).faltam, [2, 3]);
-  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(
-    { oportunidade_id: OP, ...base, parte: 2, conteudo_base64: partes[1] },
-    deps
-  );
+  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(p2, deps);
   assert.deepEqual(sc(r2).faltam, [3]);
+  assert.deepEqual(sc(r2).partes_recebidas, [1, 2]);
   assert.equal(gravados.length, 0);
   assert.ok(fake.objetos.has(`${pasta}/parte-001`));
   assert.ok(fake.objetos.has(`${pasta}/parte-002`));
 
-  const r3 = await ferramenta("anexar_arquivo_do_chat").executar(
-    { oportunidade_id: OP, ...base, parte: 3, conteudo_base64: partes[2] },
-    deps
-  );
+  const r3 = await ferramenta("anexar_arquivo_do_chat").executar(p3, deps);
   const s3 = sc(r3);
   assert.equal(r3.resultado.isError, false, JSON.stringify(s3));
   assert.equal(s3.tamanho, bytes.length);
   assert.equal(gravados.length, 1);
   assert.deepEqual([...fake.objetos.get(String(gravados[0].p_url))!], [...bytes]);
-  // as partes foram apagadas depois de gravar
-  assert.equal([...fake.objetos.keys()].filter((k) => k.startsWith(pasta)).length, 0);
+  // as partes (inclusive a última, guardada antes de juntar) foram apagadas depois de gravar
+  assert.deepEqual(partesNoStorage(fake.objetos), []);
 });
 
 test("anexar_arquivo_do_chat: a última parte chega antes das outras e o arquivo só é montado quando todas chegam", async () => {
   const bytes = new TextEncoder().encode("%PDF-1.4 fora de ordem " + "y".repeat(30));
-  const b64 = B64(bytes);
-  const partes = [b64.slice(0, 24), b64.slice(24)];
+  const [p1, p2] = emPartes(bytes, 36, { nome: "Carta.pdf" }); // 72 caracteres: 36 + 36
   const { deps, gravados } = montarComPartes();
-  const base = { oportunidade_id: OP, nome: "Carta.pdf", sha256: SHA(bytes), total_partes: 2 };
-  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(
-    { ...base, parte: 2, conteudo_base64: partes[1] },
-    deps
-  );
+  const r2 = await ferramenta("anexar_arquivo_do_chat").executar(p2, deps);
   assert.deepEqual(sc(r2).faltam, [1]);
   assert.equal(gravados.length, 0);
-  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(
-    { ...base, parte: 1, conteudo_base64: partes[0] },
-    deps
-  );
+  const r1 = await ferramenta("anexar_arquivo_do_chat").executar(p1, deps);
   assert.equal(r1.resultado.isError, false, JSON.stringify(sc(r1)));
   assert.equal(gravados.length, 1);
 });
 
-test("anexar_arquivo_do_chat: parte do meio que não fecha em múltiplo de 4 → parte_invalida, sem guardar nada", async () => {
+test("anexar_arquivo_do_chat: partes mandadas ao mesmo tempo se enxergam e o arquivo é gravado", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 em paralelo " + "w".repeat(60));
+  const partes = emPartes(bytes, 28);
+  const { deps, fake, gravados } = montarComPartes();
+  const respostas = await Promise.all(
+    partes.map((p) => ferramenta("anexar_arquivo_do_chat").executar(p, deps))
+  );
+  // antes desta correção cada chamada listava a pasta antes das outras gravarem, e nada era montado
+  assert.ok(
+    respostas.some((r) => !r.resultado.isError && sc(r).arquivo_id),
+    JSON.stringify(respostas.map(sc))
+  );
+  assert.ok(gravados.length >= 1);
+  assert.deepEqual([...fake.objetos.get(String(gravados[0].p_url))!], [...bytes]);
+  assert.deepEqual(partesNoStorage(fake.objetos), []);
+});
+
+test("anexar_arquivo_do_chat: parte do meio que não fecha em múltiplo de 4 → parte_invalida, ensina a cortar, sem guardar nada", async () => {
   const { deps, fake } = montarComPartes();
   const r = await ferramenta("anexar_arquivo_do_chat").executar(
-    doChat({ parte: 1, total_partes: 2, conteudo_base64: "JVBERi0" }),
+    doChat({
+      parte: 1,
+      total_partes: 2,
+      tamanho: DECLARACAO.length,
+      sha256_parte: SHA(DECLARACAO),
+      conteudo_base64: "JVBERi0",
+    }),
     deps
   );
   assert.equal(sc(r).motivo, "parte_invalida");
   assert.match(String(sc(r).erro), /40\.000/);
+  assert.match(String(sc(r).erro), /SEM quebra de linha/);
   assert.equal(fake.chamadasStorage.filter((c) => c.metodo === "upload").length, 0);
 });
 
-test("anexar_arquivo_do_chat: em partes com SHA-256 que não bate → conteudo_divergente e as partes são apagadas", async () => {
-  const bytes = new TextEncoder().encode("%PDF-1.4 " + "z".repeat(40));
-  const b64 = B64(bytes);
+test("anexar_arquivo_do_chat: parte com SHA-256 da parte errado → parte_divergente, só ela é recusada e as boas ficam", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 " + "v".repeat(40));
+  const [p1, p2] = emPartes(bytes, 36); // 68 caracteres: 36 + 32
   const { deps, fake, gravados } = montarComPartes();
-  const base = { oportunidade_id: OP, nome: "X.pdf", sha256: SHA(DECLARACAO), total_partes: 2 };
-  await ferramenta("anexar_arquivo_do_chat").executar(
-    { ...base, parte: 1, conteudo_base64: b64.slice(0, 20) },
+  await ferramenta("anexar_arquivo_do_chat").executar(p1, deps);
+  const ruim = await ferramenta("anexar_arquivo_do_chat").executar(
+    { ...p2, sha256_parte: SHA(DECLARACAO) },
     deps
   );
-  const r = await ferramenta("anexar_arquivo_do_chat").executar(
-    { ...base, parte: 2, conteudo_base64: b64.slice(20) },
-    deps
-  );
+  assert.equal(sc(ruim).motivo, "parte_divergente");
+  assert.match(String(sc(ruim).erro), /reenvie só ela/);
+  assert.equal(gravados.length, 0);
+  assert.equal(partesNoStorage(fake.objetos).length, 1); // a parte 1 continua guardada
+  const boa = await ferramenta("anexar_arquivo_do_chat").executar(p2, deps);
+  assert.equal(boa.resultado.isError, false, JSON.stringify(sc(boa)));
+  assert.equal(gravados.length, 1);
+});
+
+test("anexar_arquivo_do_chat: tamanho acima de 256 KB → grande_demais já na primeira parte, sem guardar nada", async () => {
+  const { deps, fake } = montarComPartes();
+  const [p1] = emPartes(DECLARACAO, 8, { tamanho: LIMITE_BYTES_CHAT + 1 });
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(p1, deps);
+  assert.equal(sc(r).motivo, "grande_demais");
+  assert.match(String(sc(r).erro), /gerar_link_envio/);
+  assert.equal(fake.chamadasStorage.length, 0);
+});
+
+test("anexar_arquivo_do_chat: em partes com SHA-256 do arquivo que não bate → conteudo_divergente e as partes são apagadas", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 " + "z".repeat(40));
+  const [p1, p2] = emPartes(bytes, 36, { nome: "X.pdf", sha256: SHA(DECLARACAO) });
+  const { deps, fake, gravados } = montarComPartes();
+  await ferramenta("anexar_arquivo_do_chat").executar(p1, deps);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(p2, deps);
   assert.equal(sc(r).motivo, "conteudo_divergente");
   assert.equal(gravados.length, 0);
-  assert.equal([...fake.objetos.keys()].filter((k) => k.includes("/conector-partes/")).length, 0);
+  assert.deepEqual(partesNoStorage(fake.objetos), []);
+});
+
+test("anexar_arquivo_do_chat: a gravação falha → as partes ficam, e mandar a última de novo termina", async () => {
+  const bytes = new TextEncoder().encode("%PDF-1.4 " + "u".repeat(40));
+  const [p1, p2] = emPartes(bytes, 36); // 68 caracteres: 36 + 32
+  let falharGravacao = true;
+  const { deps, fake, gravados } = montarComPartes(soOportunidade, (c) => {
+    const caminho = String(c.args[0]);
+    if (c.metodo === "upload" && !caminho.includes("/conector-partes/") && falharGravacao) {
+      falharGravacao = false;
+      return { error: { message: "falha passageira" } };
+    }
+    return undefined;
+  });
+  await ferramenta("anexar_arquivo_do_chat").executar(p1, deps);
+  const falhou = await ferramenta("anexar_arquivo_do_chat").executar(p2, deps);
+  assert.equal(sc(falhou).motivo, "storage");
+  assert.equal(partesNoStorage(fake.objetos).length, 2);
+  const deNovo = await ferramenta("anexar_arquivo_do_chat").executar(p2, deps);
+  assert.equal(deNovo.resultado.isError, false, JSON.stringify(sc(deNovo)));
+  assert.equal(gravados.length, 1);
+  assert.deepEqual(partesNoStorage(fake.objetos), []);
+});
+
+test("anexar_arquivo_do_chat: idêntico já anexado com outra categoria → nada muda e a resposta diz a categoria gravada", async () => {
+  const ref = `anexos-oportunidade/${E}/2026/10/u9-Edital.pdf`;
+  const { deps, fake, gravados } = montarDeps((c) => {
+    if (c.tabela === "oportunidade") return { data: { id: OP } };
+    if (c.tabela === "arquivo_oportunidade" && c.op === "select") {
+      return {
+        data: [
+          { id: ARQ, nome: "Edital.pdf", url: ref, tamanho: DECLARACAO.length, categoria: null },
+        ],
+      };
+    }
+    return undefined;
+  });
+  fake.objetos.set(ref, DECLARACAO);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ nome: "Edital.pdf", categoria: "edital" }),
+    deps
+  );
+  const s = sc(r);
+  assert.equal(s.ja_estava_anexado, true);
+  assert.equal(s.categoria, null);
+  assert.match(JSON.stringify(s.avisos), /categoria nenhuma/);
+  assert.equal(gravados.length, 0);
+});
+
+test("anexar_arquivo_do_chat: nome com mais de 150 caracteres → validacao (encurte), sem tocar nada", async () => {
+  const { deps, fake } = montarDeps(soOportunidade);
+  const r = await ferramenta("anexar_arquivo_do_chat").executar(
+    doChat({ nome: `DECLARAÇÃO ${"x".repeat(150)} - LOTE 01.pdf` }),
+    deps
+  );
+  assert.equal(sc(r).motivo, "validacao");
+  assert.match(JSON.stringify(sc(r).erros), /encurte o nome/);
+  assert.equal(fake.chamadas.length, 0);
 });
 
 test("anexar_arquivo_do_chat: pelo despacho, quem só vê a Lista não anexa (Arquivos → criar)", async () => {

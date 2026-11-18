@@ -1,6 +1,6 @@
 /**
- * Arquivo pequeno que só existe na conversa do Claude (declaração, proposta ou planilha que ele gerou,
- * PDF curto que o usuário mandou no chat) chega ao conector como base64, junto com o SHA-256 dos bytes
+ * Arquivo que só existe na conversa do Claude (o PDF do edital que o usuário mandou no chat, um anexo, um
+ * arquivo que o usuário pediu para anexar) chega ao conector como base64, junto com o SHA-256 dos bytes
  * (ferramenta anexar_arquivo_do_chat). Regras puras: ler o pedido, decodificar o base64 com tolerância
  * (prefixo data:, quebras de linha, base64url, sem "=") e montar a origem que troca o arquivo no lugar.
  *
@@ -8,6 +8,9 @@
  * direto ao Storage do SIGO (o PUT da upload_url nunca chega: 09/10 e 16–17/11/2026, 39 arquivos), e a
  * página de envio obriga o usuário a baixar e escolher cada arquivo de novo. O SHA-256 pega o base64
  * copiado com erro: o Claude transcreve o conteúdo, e um caractere trocado estragaria o arquivo sem aviso.
+ *
+ * Cada caractere do base64 passa DUAS vezes pela conversa (a saída da execução de código e o argumento da
+ * chamada): por isso o teto é baixo (256 KB) e o recomendado ao Claude é bem menor (uns 60 KB).
  */
 import { extensaoDoNome, nomeParaExibir } from "./arquivo-servidor.ts";
 import { uuidOuNull } from "./entrada.ts";
@@ -16,19 +19,25 @@ import { CATEGORIAS_EDITAL } from "./envio-regras.ts";
 export const EXTENSOES_CHAT = ["pdf", "xlsx", "docx"] as const;
 export type TipoChat = (typeof EXTENSOES_CHAT)[number];
 
-/** Teto do servidor (1 MB). Na prática, uma chamada do Claude carrega bem menos que isso. */
-export const LIMITE_BYTES_CHAT = 1_048_576;
-/** base64 de 1 MB tem 1.398.104 caracteres; a folga cobre quebras de linha e o prefixo data:. */
-export const MAX_CARACTERES_BASE64 = 1_450_000;
+/** Teto do servidor (256 KB). Maior que isso não cabe na conversa: o caminho é o link de envio. */
+export const LIMITE_BYTES_CHAT = 262_144;
+/** O que o Claude deve mandar por aqui sem pensar duas vezes (dito na descrição da ferramenta). */
+export const RECOMENDADO_BYTES_CHAT = 61_440;
+/** base64 de 256 KB tem 349.528 caracteres; a folga cobre quebras de linha e o prefixo data:. */
+export const MAX_CARACTERES_BASE64 = 360_000;
 /**
- * Arquivo maior vai em partes: o Claude corta o TEXTO base64 em pedaços deste tamanho (múltiplo de 4, então
- * cada pedaço vira bytes sozinho). Cabe na saída da execução de código e numa chamada de ferramenta.
+ * Arquivo acima disso vai em partes: o Claude corta o TEXTO base64 (sem quebra de linha) em pedaços deste
+ * tamanho, múltiplo de 4, então cada pedaço vira bytes sozinho e é conferido pelo próprio SHA-256.
  */
 export const CARACTERES_POR_PARTE = 40_000;
-/** 40 partes de 40.000 caracteres passam de 1 MB com folga. */
-export const MAX_PARTES = 40;
+/** 10 partes de 40.000 caracteres passam dos 256 KB. */
+export const MAX_PARTES = 10;
+/**
+ * O nome não pode passar do corte do nomeParaExibir (150): dois nomes longos diferentes cortados no mesmo
+ * ponto dariam a mesma origem, e um arquivo trocaria o outro.
+ */
+export const MAX_NOME_CHAT = 150;
 
-const MAX_NOME = 200;
 const MAX_PASTA = 120;
 /** Quebra de linha e demais caracteres de controle não entram em nome nem pasta. */
 const CONTROLE = /[\u0000-\u001f\u007f-\u009f]/;
@@ -36,7 +45,7 @@ const SHA256 = /^[0-9a-f]{64}$/i;
 
 export interface PedidoChat {
   oportunidadeId: string;
-  nome: string; // já limpo para exibir (nomeParaExibir)
+  nome: string; // já limpo para exibir (nomeParaExibir), até 150
   extensao: TipoChat;
   categoria: string | null;
   pasta: string | null; // aparada e com espaços juntos; "Outros" ainda não foi tratado
@@ -44,6 +53,8 @@ export interface PedidoChat {
   base64: string; // como veio (desta parte): decodificarBase64 é quem confere
   parte: number; // 1..totalPartes
   totalPartes: number; // 1 = o arquivo inteiro numa chamada só
+  tamanho: number | null; // bytes do arquivo inteiro (obrigatório em partes)
+  sha256Parte: string | null; // SHA-256 dos bytes DESTA parte (obrigatório em partes)
 }
 
 /** O texto base64 sem prefixo data:, sem espaços e no alfabeto comum (o mesmo preparo da decodificação). */
@@ -57,7 +68,8 @@ const limparBase64 = (texto: string) =>
 
 /**
  * Pedaço que não é o último: precisa fechar em múltiplo de 4 caracteres e não ter "=", senão os bytes dele
- * não se juntam com os do pedaço seguinte.
+ * não se juntam com os do pedaço seguinte. Quebras de linha não contam (por isso o corte tem de ser feito no
+ * base64 SEM quebra de linha: o do comando base64 quebra a cada 76 colunas e desalinha os pedaços).
  */
 export function parteAlinhada(texto: string): boolean {
   const t = limparBase64(texto);
@@ -122,8 +134,8 @@ export function validarPedidoChat(
   const bruto = typeof args.nome === "string" ? args.nome.trim() : "";
   let nome = "";
   let extensao: TipoChat | null = null;
-  if (!bruto || bruto.length > MAX_NOME) {
-    erros.push(`nome: de 1 a ${MAX_NOME} caracteres, com a extensão.`);
+  if (!bruto || bruto.length > MAX_NOME_CHAT) {
+    erros.push(`nome: de 1 a ${MAX_NOME_CHAT} caracteres, com a extensão (encurte o nome).`);
   } else if (CONTROLE.test(bruto)) {
     erros.push("nome: sem quebra de linha nem caractere de controle.");
   } else {
@@ -152,7 +164,7 @@ export function validarPedidoChat(
 
   const sha = typeof args.sha256 === "string" ? args.sha256.trim() : "";
   if (!SHA256.test(sha)) {
-    erros.push("sha256: os 64 caracteres hexadecimais do SHA-256 dos bytes do arquivo.");
+    erros.push("sha256: os 64 caracteres hexadecimais do SHA-256 dos bytes do arquivo inteiro.");
   }
 
   const base64 = args.conteudo_base64;
@@ -160,7 +172,7 @@ export function validarPedidoChat(
     erros.push("conteudo_base64: o conteúdo do arquivo em base64 (texto).");
   } else if (base64.length > MAX_CARACTERES_BASE64) {
     erros.push(
-      "conteudo_base64: arquivo grande demais para mandar pelo chat (até 1 MB); use gerar_link_envio."
+      "conteudo_base64: grande demais para uma chamada; arquivo acima de 256 KB vai por gerar_link_envio."
     );
   }
 
@@ -172,6 +184,30 @@ export function validarPedidoChat(
     erros.push(`total_partes: inteiro de 1 a ${MAX_PARTES}.`);
   } else if (!(parte >= 1 && parte <= totalPartes)) {
     erros.push(`parte: inteiro de 1 a total_partes (${totalPartes}).`);
+  }
+  const emPartes = totalPartes > 1;
+
+  let tamanho: number | null = null;
+  if (args.tamanho !== undefined && args.tamanho !== null) {
+    if (Number.isInteger(args.tamanho) && (args.tamanho as number) >= 1) {
+      tamanho = args.tamanho as number;
+    } else {
+      erros.push("tamanho: inteiro, os bytes do arquivo inteiro.");
+    }
+  } else if (emPartes) {
+    erros.push(
+      "tamanho: obrigatório quando o arquivo vai em partes (os bytes do arquivo inteiro)."
+    );
+  }
+
+  let sha256Parte: string | null = null;
+  if (args.sha256_parte !== undefined && args.sha256_parte !== null) {
+    const s = typeof args.sha256_parte === "string" ? args.sha256_parte.trim() : "";
+    if (SHA256.test(s)) sha256Parte = s.toLowerCase();
+    else
+      erros.push("sha256_parte: os 64 caracteres hexadecimais do SHA-256 dos bytes desta parte.");
+  } else if (emPartes) {
+    erros.push("sha256_parte: obrigatório quando o arquivo vai em partes (SHA-256 desta parte).");
   }
 
   if (erros.length || !oportunidadeId || !extensao || typeof base64 !== "string") {
@@ -188,13 +224,16 @@ export function validarPedidoChat(
     base64,
     parte,
     totalPartes,
+    tamanho,
+    sha256Parte,
   };
 }
 
 /**
  * "chat:" + 24 hexadecimais do SHA-256 de pasta e nome (sem caixa). Mesmo nome na mesma pasta = mesma
- * origem, e a RPC conector_gravar_arquivo troca o arquivo no lugar em vez de duplicar (versão corrigida
- * de uma declaração, por exemplo). `pasta` é a que vai ser gravada (depois do pastaParaGravarServidor).
+ * origem, e a RPC conector_gravar_arquivo troca no lugar o arquivo que veio antes POR ESTA FERRAMENTA (outro
+ * arquivo com o mesmo nome, vindo da tela ou do servidor, tem outra origem e fica). `pasta` é a que vai ser
+ * gravada (depois do pastaParaGravarServidor).
  */
 export async function origemDoChat(nome: string, pasta: string | null): Promise<string> {
   const chave = `${(pasta ?? "").normalize("NFC").toLowerCase()}\n${nome
