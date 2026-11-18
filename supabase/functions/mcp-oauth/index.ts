@@ -19,7 +19,8 @@
  * (sem credenciais — clientes de navegador como o MCP Inspector); as ações da
  * tela seguem restritas às origens do SIGO (withCors).
  * Erro de sessão nas ações da tela: 401 com `codigo: "sessao_invalida"` — a
- * tela usa esse campo para mandar ao login (e só nesse caso).
+ * tela usa esse campo para mandar ao login (e só nesse caso). As duas ações da
+ * página de envio abrem só com o link, sem sessão (acaoAbreSoComLink).
  */
 import { createAdminClient } from "../_shared/supabase-admin.ts";
 import { fail, ok, withCors } from "../_shared/cors.ts";
@@ -62,6 +63,7 @@ import {
   validarPedidoAutorizacao,
   validarRegistro,
 } from "../_shared/conector/oauth-regras.ts";
+import { acaoAbreSoComLink } from "../_shared/conector/envio-regras.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
 import { revogarAutorizacao } from "../_shared/conector/revogar.ts";
 import { acaoConcluirEnvio, acaoLinkEnvio, type UsuarioTela } from "./envio-tela.ts";
@@ -604,15 +606,22 @@ async function clienteDoPedido(admin: Admin, clientId: unknown, redirectUri: unk
 }
 
 async function acaoDaTela(req: Request, admin: Admin): Promise<Response> {
-  const uc = await usuarioDaSessao(req, admin);
-  if (!uc) return sessaoInvalida();
   let body: Obj;
   try {
     body = await req.json();
   } catch {
     return fail("Payload inválido", 400);
   }
-  switch (String(body.acao ?? "")) {
+  const acao = String(body.acao ?? "");
+  const uc = await usuarioDaSessao(req, admin);
+  // Página /EnviarArquivos: o próprio link autoriza, com ou sem sessão (acaoAbreSoComLink)
+  if (acaoAbreSoComLink(acao)) {
+    return acao === "link_envio"
+      ? await acaoLinkEnvio(body, uc, admin)
+      : await acaoConcluirEnvio(body, uc, admin);
+  }
+  if (!uc) return sessaoInvalida();
+  switch (acao) {
     case "contexto":
       return await contexto(body, uc, admin);
     case "aprovar":
@@ -625,10 +634,6 @@ async function acaoDaTela(req: Request, admin: Admin): Promise<Response> {
       return await revogarDaTela(req, body, uc, admin);
     case "gerar_manual":
       return await gerarManual(req, body, uc, admin);
-    case "link_envio":
-      return await acaoLinkEnvio(body, uc, admin);
-    case "concluir_envio":
-      return await acaoConcluirEnvio(body, uc, admin);
     default:
       return fail("Ação desconhecida", 400);
   }

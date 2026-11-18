@@ -71,6 +71,8 @@ function montar(
       if (c.tabela === "usuario_empresa") {
         return { data: opcoes.vinculo === undefined ? EDITOR : opcoes.vinculo };
       }
+      if (c.tabela === "usuario_custom")
+        return { data: { nome_completo: "Quem Gerou", email: "u@exemplo.test" } };
       if (c.tabela === "empresa")
         return { data: { id: E, nome: "Empresa Teste", nome_fantasia: null } };
       if (c.tabela === "oportunidade")
@@ -225,4 +227,43 @@ test("concluir_envio: de outro usuário → 403 sem tocar no Storage", async () 
   const r = await acaoConcluirEnvio({ link_id: LINK }, uc, admin, fetch, AGORA);
   assert.equal(r.status, 403);
   assert.equal(chamadasStorage.length, 0);
+});
+
+test("link_envio sem sessão: o link abre sozinho, sem conferir usuário nem vínculo", async () => {
+  const { admin, chamadas } = montar();
+  const { status, json } = await corpo(await acaoLinkEnvio({ link_id: LINK }, null, admin, AGORA));
+  assert.equal(status, 200);
+  assert.equal(json.situacao, "pendente");
+  assert.equal(json.arquivos.length, 2);
+  assert.equal(
+    chamadas.some((c) => c.tabela === "usuario_empresa"),
+    false
+  );
+  // link inexistente continua 404, com ou sem sessão
+  const sem = montar({ link: null });
+  assert.equal((await acaoLinkEnvio({ link_id: LINK }, null, sem.admin, AGORA)).status, 404);
+});
+
+test("concluir_envio sem sessão: segue em nome de quem gerou o link", async () => {
+  const { admin, chamadas } = montar();
+  const { status, json } = await corpo(
+    await acaoConcluirEnvio(
+      { link_id: LINK },
+      null,
+      admin,
+      (async () => new Response(null)) as typeof fetch,
+      AGORA
+    )
+  );
+  // 409 por falta dos objetos no Storage: passou pela porta, não parou na sessão
+  assert.equal(status, 409);
+  assert.equal(json.codigo, "faltam_arquivos");
+  assert.equal(
+    chamadas.some((c) => c.tabela === "usuario_empresa"),
+    false
+  );
+  assert.equal(
+    chamadas.some((c) => c.tabela === "usuario_custom"),
+    true
+  );
 });

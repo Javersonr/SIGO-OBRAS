@@ -34,6 +34,18 @@ export function precisaTrocarEmpresa(empresaIdDaSessao, empresaIdDoLink) {
   return String(empresaIdDaSessao ?? "").toLowerCase() !== String(empresaIdDoLink).toLowerCase();
 }
 
+/**
+ * Por que o texto dos PDFs do edital não vai ser gravado agora: "sessao" (a página foi aberta só
+ * com o link, e a gravação passa pela RLS) ou "troca" (o SIGO está aberto em outra empresa).
+ * null = dá para gravar. Nos dois casos o texto sai depois, no "Preparar para o Claude" da aba
+ * Arquivos; os arquivos em si são anexados de qualquer jeito.
+ */
+export function motivoSemTexto({ comSessao, trocar }) {
+  if (!comSessao) return "sessao";
+  if (trocar) return "troca";
+  return null;
+}
+
 const megas = (bytes) => `${Math.round(bytes / 1024 / 1024)} MB`;
 
 /** O arquivo escolhido cabe na vaga? (extensão do tipo esperado e tamanho) */

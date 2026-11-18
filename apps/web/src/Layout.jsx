@@ -150,7 +150,8 @@ export default function Layout({ children, currentPageName }) {
     // Sem menu/sidebar; a própria página exige o login (custom_auth)
     "TrocarSenha",
     "AutorizarConector",
-    // Envio de arquivos do conector do Claude: a própria página exige a sessão (como a acima)
+    // Envio de arquivos do conector do Claude: abre só com o link, sem login (o custom_auth é por
+    // aba, e o link quase sempre é aberto em aba nova ou no celular)
     "EnviarArquivos",
     "index",
     "Index",
