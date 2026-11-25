@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0180 — Conector: o ChatGPT passa a ser um aplicativo aceito
+-- 0181 — Conector: o ChatGPT passa a ser um aplicativo aceito
 --
 -- O servidor de autorização do conector (mcp-oauth) só registrava clientes do
 -- Claude (claude.ai / claude.com) e programas no próprio computador (loopback).
@@ -16,7 +16,7 @@
 -- depender do nome.
 --
 -- Como aplicar (quem aplica é o Javerson, depois do OK):
---   supabase db query --linked -f supabase/migrations/0180_conector_chatgpt.sql
+--   supabase db query --linked -f supabase/migrations/0181_conector_chatgpt.sql
 -- Depois: supabase db query --linked -f tools/smoke-conector-chatgpt.sql
 -- Volta atrás (só se nenhum cliente 'chatgpt' existir):
 --   alter table public.conector_cliente drop constraint conector_cliente_tipo_check;

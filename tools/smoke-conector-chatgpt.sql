@@ -1,5 +1,5 @@
 -- ============================================================================
--- smoke-conector-chatgpt.sql — valida a 0180 (ChatGPT aceito no conector)
+-- smoke-conector-chatgpt.sql — valida a 0181 (ChatGPT aceito no conector)
 --
 -- Roda TUDO dentro de uma transação que termina em ROLLBACK e confere:
 --   1. conector_cliente aceita tipo 'chatgpt' (e continua aceitando 'claude' e
@@ -8,7 +8,7 @@
 --   3. sobra uma única regra CHECK sobre a coluna tipo.
 -- Nada é persistido.
 --
--- Como rodar (com a 0180 já aplicada; quem roda é o Javerson):
+-- Como rodar (com a 0181 já aplicada; quem roda é o Javerson):
 --   supabase db query --linked -f tools/smoke-conector-chatgpt.sql
 -- Deve terminar imprimindo "SMOKE TEST OK".
 -- ============================================================================
@@ -24,7 +24,7 @@ begin
     values ('sigo_c_smoke_gpt_' || gen_random_uuid(), 'ChatGPT',
             array['https://chatgpt.com/connector_platform_oauth_redirect'], 'chatgpt');
   exception when check_violation then
-    raise exception 'FALHOU: a 0180 não foi aplicada (tipo chatgpt recusado)';
+    raise exception 'FALHOU: a 0181 não foi aplicada (tipo chatgpt recusado)';
   end;
 
   insert into public.conector_cliente (client_id, nome, redirect_uris, tipo)
