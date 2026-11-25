@@ -28,7 +28,8 @@
 --   3. gatilhos em usuario_empresa e usuario_custom: ao perder o acesso, apagam
 --      as sessões do Auth (o refresh deixa de valer), tiram empresa_id/perfil do
 --      app_metadata e banem a conta no Auth (nem login nem getUser); ao ganhar o
---      acesso de volta, tiram o banimento. Não há função central de escrita
+--      acesso de volta, tiram o banimento (inclusive no INSERT de um cadastro
+--      novo, que só pode tirar o banimento). Não há função central de escrita
 --      nesses cadastros (telas do super admin gravam direto pela API, e o
 --      servidor também grava), por isso é gatilho.
 --
@@ -55,7 +56,7 @@
 --   (e, com a 0183 desfeita antes) drop function public.sigo_pre_request(),
 --   public.sigo_acesso_do_chamador(), public.usuario_empresa_sincroniza_auth(),
 --   public.usuario_custom_sincroniza_auth(),
---   public.sigo_sincroniza_auth_do_usuario(text, uuid, boolean, uuid).
+--   public.sigo_sincroniza_auth_do_usuario(text, uuid, boolean, uuid, boolean).
 --   Contas já banidas seguem banidas: tirar com
 --   update auth.users set banned_until = null where id = '<id>';
 -- ============================================================================
@@ -81,11 +82,7 @@ declare
   v_super_claim boolean;
   v_uid uuid;
   v_email text;
-  v_achou boolean := false;
-  v_uc_email text;
-  v_uc_ativo boolean;
-  v_uc_deleted timestamptz;
-  v_uc_super boolean;
+  v_por_id boolean := false;
 begin
   -- anon e service_role não têm vínculo a conferir (portais e servidor)
   if coalesce(auth.jwt() ->> 'role', '') <> 'authenticated' then
@@ -103,40 +100,49 @@ begin
   v_uid := auth.uid();
   v_email := public.current_user_email();
 
-  -- 1º pelo auth_user_id que a ponte do login grava. Linha ativa primeiro: um
-  -- cadastro duplicado e desativado (legado) não recusa o usuário legítimo.
+  -- QUAIS cadastros valem para este token (mesmo critério de
+  -- usuarioCustomDoCaller):
+  --   1º os NÃO apagados ligados à conta pelo auth_user_id que a ponte do login
+  --      grava;
+  --   2º se não houver nenhum, os NÃO apagados com o e-mail do token que ainda
+  --      não têm auth_user_id (quem abriu no Auth uma conta com o e-mail de um
+  --      usuário já ligado a outra conta não herda o acesso dele).
+  -- Linha apagada nunca vale: o usuário recriado (cadastro antigo apagado
+  -- ainda ligado à conta, novo sem auth_user_id) cai no 2º.
+  -- REGRA com duplicata (o unique do e-mail caiu na 0023): o acesso, o super
+  -- admin e o vínculo valem se ALGUMA linha válida e ativa os tiver. Logo,
+  -- desativar (ou tirar o super admin de) TODAS as linhas vivas barra, e uma
+  -- linha apagada não concede nada.
   if v_uid is not null then
-    select u.email, u.ativo, u.deleted_at, u.is_super_admin
-      into v_uc_email, v_uc_ativo, v_uc_deleted, v_uc_super
-      from public.usuario_custom u
-     where u.auth_user_id = v_uid
-     order by (u.ativo is true and u.deleted_at is null) desc, u.created_at desc
-     limit 1;
-    v_achou := found;
+    v_por_id := exists (
+      select 1 from public.usuario_custom u
+       where u.auth_user_id = v_uid and u.deleted_at is null
+    );
   end if;
 
-  -- 2º pelo e-mail, SÓ entre cadastros que ainda não têm auth_user_id: quem
-  -- abriu no Auth uma conta com o e-mail de um usuário já ligado a outra conta
-  -- não herda o acesso dele (mesmo critério de usuarioCustomDoCaller).
-  if not v_achou and v_email is not null then
-    select u.email, u.ativo, u.deleted_at, u.is_super_admin
-      into v_uc_email, v_uc_ativo, v_uc_deleted, v_uc_super
-      from public.usuario_custom u
-     where u.auth_user_id is null
-       and lower(u.email) = v_email
-     order by (u.ativo is true and u.deleted_at is null) desc, u.created_at desc
-     limit 1;
-    v_achou := found;
-  end if;
-
-  if not v_achou or v_uc_deleted is not null or v_uc_ativo is not true then
+  if not exists (
+       select 1
+         from public.usuario_custom u
+        where u.deleted_at is null
+          and u.ativo is true
+          and ((v_por_id and u.auth_user_id = v_uid)
+               or (not v_por_id and u.auth_user_id is null and lower(u.email) = v_email))
+     ) then
     return 'USUARIO_INATIVO';
   end if;
 
   -- token de super admin: só vale se a tabela ainda diz que é (em qualquer
   -- empresa, com ou sem vínculo)
   if v_super_claim is true then
-    if v_uc_super is true then
+    if exists (
+         select 1
+           from public.usuario_custom u
+          where u.deleted_at is null
+            and u.ativo is true
+            and u.is_super_admin is true
+            and ((v_por_id and u.auth_user_id = v_uid)
+                 or (not v_por_id and u.auth_user_id is null and lower(u.email) = v_email))
+       ) then
       return null;
     end if;
     return 'SUPER_ADMIN_REVOGADO';
@@ -144,8 +150,12 @@ begin
 
   if v_empresa is not null and exists (
        select 1
-         from public.usuario_empresa ue
-        where lower(ue.usuario_email) = lower(v_uc_email)
+         from public.usuario_custom u
+         join public.usuario_empresa ue on lower(ue.usuario_email) = lower(u.email)
+        where u.deleted_at is null
+          and u.ativo is true
+          and ((v_por_id and u.auth_user_id = v_uid)
+               or (not v_por_id and u.auth_user_id is null and lower(u.email) = v_email))
           and ue.empresa_id = v_empresa
           and ue.ativo = true
           and ue.deleted_at is null
@@ -211,13 +221,16 @@ grant execute on function public.sigo_pre_request() to anon, authenticated, serv
 -- p_auth_user_id (gatilho de usuario_custom): age só nessa conta. Sem ele, as
 -- contas vêm dos cadastros com esse e-mail que têm auth_user_id; sem nenhuma,
 -- não faz nada (a guarda cobre quem casa só por e-mail).
+-- p_so_desbanir (INSERT de usuario_custom): só pode TIRAR o banimento; nunca
+-- bane nem derruba (inserir um cadastro só pode aumentar o acesso).
 -- Cada passo tem o próprio bloco de exceção: desativar um usuário nunca falha
 -- por causa do Auth, e a falha de um passo não desfaz os outros.
 create or replace function public.sigo_sincroniza_auth_do_usuario(
   p_email text,
   p_empresa_id uuid,
   p_derrubar boolean,
-  p_auth_user_id uuid default null
+  p_auth_user_id uuid default null,
+  p_so_desbanir boolean default false
 )
 returns void
 language plpgsql
@@ -282,7 +295,7 @@ begin
         )
         into v_tem_acesso, v_super;
 
-      if p_derrubar then
+      if p_derrubar and not p_so_desbanir then
         begin
           delete from auth.sessions s where s.user_id = v_id;
         exception when others then
@@ -317,7 +330,7 @@ begin
         if found then
           if not v_tem_acesso then
             -- 100 anos (não 'infinity'); só grava se ainda não está banida assim
-            if v_ban is null or v_ban < now() + interval '99 years' then
+            if not p_so_desbanir and (v_ban is null or v_ban < now() + interval '99 years') then
               update auth.users set banned_until = now() + interval '100 years' where id = v_id;
             end if;
           elsif v_ban is not null then
@@ -336,7 +349,7 @@ begin
 end;
 $$;
 
-revoke all on function public.sigo_sincroniza_auth_do_usuario(text, uuid, boolean, uuid)
+revoke all on function public.sigo_sincroniza_auth_do_usuario(text, uuid, boolean, uuid, boolean)
   from public, anon, authenticated;
 
 -- 3a. Gatilho de usuario_empresa (só colunas de usuario_empresa) ---------------
@@ -399,7 +412,13 @@ create trigger usuario_empresa_sincroniza_auth
 
 -- 3b. Gatilho de usuario_custom (só colunas de usuario_custom) -----------------
 -- Compara old e new: o login-custom grava senha_hash/auth_user_id a cada login
--- e não pode derrubar sessão. Sem auth_user_id não há conta no Auth a tratar.
+-- e não pode derrubar sessão. Sem auth_user_id não há conta no Auth a tratar
+-- (exceto no INSERT, abaixo).
+-- INSERT: usuário apagado e cadastrado de novo. A tela grava o vínculo ANTES do
+-- cadastro (SaasAdmin.jsx), então o gatilho do vínculo ainda não via o cadastro
+-- novo e a conta antiga (que o login-custom adota pelo e-mail) seguia banida:
+-- login sem sessão. Aqui só se TIRA o banimento (p_so_desbanir): inserir um
+-- cadastro nunca derruba sessão nem bane.
 create or replace function public.usuario_custom_sincroniza_auth()
 returns trigger
 language plpgsql
@@ -409,6 +428,12 @@ as $$
 declare
   v_auth uuid;
 begin
+  if tg_op = 'INSERT' then
+    -- sem auth_user_id: as contas vêm dos cadastros com o mesmo e-mail
+    perform public.sigo_sincroniza_auth_do_usuario(new.email, null, false, new.auth_user_id, true);
+    return null;
+  end if;
+
   if tg_op = 'DELETE' then
     if old.auth_user_id is not null then
       perform public.sigo_sincroniza_auth_do_usuario(old.email, null, true, old.auth_user_id);
@@ -439,7 +464,7 @@ revoke all on function public.usuario_custom_sincroniza_auth() from public, anon
 
 drop trigger if exists usuario_custom_sincroniza_auth on public.usuario_custom;
 create trigger usuario_custom_sincroniza_auth
-  after update of ativo, deleted_at, is_super_admin or delete
+  after insert or update of ativo, deleted_at, is_super_admin or delete
   on public.usuario_custom
   for each row execute function public.usuario_custom_sincroniza_auth();
 

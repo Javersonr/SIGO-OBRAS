@@ -15,11 +15,16 @@
 -- SIGO_ACESSO_DESATIVADO + motivo no detail) vínculo ativo = false, ativo NULO,
 -- apagado, "Cliente", só em outra empresa, cadastro inativo, cadastro apagado,
 -- usuário desconhecido, super admin só no token e e-mail de um cadastro já
--- ligado a OUTRA conta do Auth.
+-- ligado a OUTRA conta do Auth. Linha apagada não vale (recriado passa, super só
+-- em linha apagada é revogado) e erro inesperado na guarda deixa passar.
 -- Parte 2 (bloqueio no Auth): a escrita é feita como authenticated com claim de
--- super admin (como a tela) e a conferência, como dono.
+-- super admin (como a tela) e a conferência, como dono. Inclui usuário recriado
+-- nas duas ordens (vínculo antes do cadastro, como a tela, e o inverso), DELETE
+-- físico do vínculo, troca do e-mail do vínculo e INSERT de cadastro que não
+-- pode banir nem derrubar.
 --
--- Precisa de privilégio em auth.users/auth.sessions (rodar como postgres). Sem
+-- Precisa de USAGE no schema auth e privilégio em auth.users/auth.sessions
+-- (rodar como postgres). Sem
 -- ele o teste FALHA dizendo isso.
 --
 -- Como rodar (com a 0182 aplicada):
@@ -175,11 +180,19 @@ declare
   v_b_super uuid;
   v_b_login uuid;
   v_ue_login uuid;
+  v_b_recria_a uuid;
+  v_b_recria_b uuid;
+  v_b_ue_delete uuid;
+  v_ue_delete uuid;
+  v_b_email_a uuid;
+  v_b_email_b uuid;
+  v_ue_email uuid;
+  v_motivo text;
 begin
   -- 0. a 0182 está aplicada? grants e privilégios ------------------------------------------------------------
   if to_regprocedure('public.sigo_acesso_do_chamador()') is null
      or to_regprocedure('public.sigo_pre_request()') is null
-     or to_regprocedure('public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid)') is null then
+     or to_regprocedure('public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid,boolean)') is null then
     raise exception 'A 0182 não está aplicada (faltam as funções da guarda).';
   end if;
   if not exists (select 1 from pg_trigger
@@ -200,8 +213,8 @@ begin
   v_n := v_n + 1;
   if has_function_privilege('anon', 'public.sigo_acesso_do_chamador()', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.sigo_acesso_do_chamador()', 'EXECUTE')
-     or has_function_privilege('anon', 'public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid,boolean)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid,boolean)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.usuario_empresa_sincroniza_auth()', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.usuario_custom_sincroniza_auth()', 'EXECUTE') then
     raise exception 'FALHOU: função interna da 0182 executável pela API (anon/authenticated)';
@@ -212,22 +225,25 @@ begin
     raise exception 'SEM PRIVILÉGIO: o papel % (que roda o teste) não executa sigo_acesso_do_chamador. Rode como postgres.',
       current_user;
   end if;
-  if not (has_table_privilege(current_user, 'auth.users', 'SELECT')
+  -- has_table_privilege ignora o schema: sem USAGE em auth nada disso funciona
+  if not (has_schema_privilege(current_user, 'auth', 'USAGE')
+          and has_table_privilege(current_user, 'auth.users', 'SELECT')
           and has_table_privilege(current_user, 'auth.users', 'INSERT')
           and has_table_privilege(current_user, 'auth.users', 'UPDATE')
           and has_table_privilege(current_user, 'auth.sessions', 'SELECT')
           and has_table_privilege(current_user, 'auth.sessions', 'INSERT')
           and has_table_privilege(current_user, 'auth.sessions', 'DELETE')) then
-    raise exception 'SEM PRIVILÉGIO: o papel % (que roda o teste) não lê/grava auth.users e auth.sessions; o teste do bloqueio no Auth não pode rodar. Rode como postgres.',
+    raise exception 'SEM PRIVILÉGIO: o papel % (que roda o teste) não usa o schema auth ou não lê/grava auth.users e auth.sessions; o teste do bloqueio no Auth não pode rodar. Rode como postgres.',
       current_user;
   end if;
   select p.proowner into v_dono from pg_proc p
-   where p.oid = to_regprocedure('public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid)');
-  if not (has_table_privilege(v_dono, 'auth.users', 'SELECT')
+   where p.oid = to_regprocedure('public.sigo_sincroniza_auth_do_usuario(text,uuid,boolean,uuid,boolean)');
+  if not (has_schema_privilege(v_dono, 'auth', 'USAGE')
+          and has_table_privilege(v_dono, 'auth.users', 'SELECT')
           and has_table_privilege(v_dono, 'auth.users', 'UPDATE')
           and has_table_privilege(v_dono, 'auth.sessions', 'SELECT')
           and has_table_privilege(v_dono, 'auth.sessions', 'DELETE')) then
-    raise exception 'SEM PRIVILÉGIO: o dono das funções da 0182 (%) não lê/atualiza auth.users ou não apaga auth.sessions. Os gatilhos só avisam (warning): NÃO derrubam sessão nem banem no Auth. A guarda da 0183 continua barrando a Data API.',
+    raise exception 'SEM PRIVILÉGIO: o dono das funções da 0182 (%) não usa o schema auth, não lê/atualiza auth.users ou não apaga auth.sessions. Os gatilhos só avisam (warning): NÃO derrubam sessão nem banem no Auth. A guarda da 0183 continua barrando a Data API.',
       pg_get_userbyid(v_dono);
   end if;
   v_n := v_n + 1;
@@ -310,6 +326,50 @@ begin
   v_n := v_n + public.smoke_lote3_caso('e-mail de cadastro ligado a OUTRA conta do Auth', 'authenticated',
     public.smoke_lote3_claims(gen_random_uuid(), 'smoke.lote3.g_ok@exemplo.test', v_e1), 'USUARIO_INATIVO');
   raise notice '[guarda] OK recusas com PT403 / SIGO_ACESSO_DESATIVADO e o motivo no detail';
+
+  -- 1c. linha apagada não vale (revisão, menores 2 e 3)
+  --     recriado: o cadastro antigo, apagado, segue ligado à conta; o novo não tem auth_user_id → passa pelo e-mail
+  v_id := public.smoke_lote3_conta('g_recriado', v_e1, 'Admin');
+  insert into public.usuario_empresa (empresa_id, usuario_email, perfil, ativo, nome_completo)
+    values (v_e1, 'smoke.lote3.g_recriado@exemplo.test', 'Admin', true, 'Smoke Lote3');
+  update public.usuario_custom set deleted_at = now() where auth_user_id = v_id;
+  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo)
+    values ('smoke.lote3.g_recriado@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 recriado', v_e1, true);
+  v_n := v_n + public.smoke_lote3_caso('recriado (linha antiga apagada ligada à conta)', 'authenticated',
+    public.smoke_lote3_claims(v_id, 'smoke.lote3.g_recriado@exemplo.test', v_e1), null);
+  --     super admin com duplicata ligada à MESMA conta: vale se ALGUMA linha viva e ativa for super
+  v_id := public.smoke_lote3_conta('g_dup', null, null, true);
+  insert into public.usuario_custom (auth_user_id, email, senha_hash, nome_completo, ativo, is_super_admin)
+    values (v_id, 'smoke.lote3.g_dup@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 duplicata', true, false);
+  v_n := v_n + public.smoke_lote3_caso('super com duplicata viva não-super', 'authenticated',
+    public.smoke_lote3_claims(v_id, 'smoke.lote3.g_dup@exemplo.test', v_e2, true), null);
+  --     a linha super é apagada: a linha morta não concede, a viva não é super → revogado
+  update public.usuario_custom set deleted_at = now() where auth_user_id = v_id and is_super_admin is true;
+  v_n := v_n + public.smoke_lote3_caso('super só em linha apagada', 'authenticated',
+    public.smoke_lote3_claims(v_id, 'smoke.lote3.g_dup@exemplo.test', v_e2, true), 'SUPER_ADMIN_REVOGADO');
+  --     e a viva também desativada: nenhuma linha viva ativa → inativo
+  update public.usuario_custom set ativo = false where auth_user_id = v_id and deleted_at is null;
+  v_n := v_n + public.smoke_lote3_caso('todas as linhas vivas desativadas', 'authenticated',
+    public.smoke_lote3_claims(v_id, 'smoke.lote3.g_dup@exemplo.test', v_e2, true), 'USUARIO_INATIVO');
+
+  -- 1d. erro inesperado dentro da guarda deixa passar (a RLS segue valendo). Provocado sem mexer na migração:
+  --     empresa_id que não é uuid no token faz current_empresa_id() lançar 22P02.
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('role', 'authenticated', 'sub', gen_random_uuid(),
+                       'email', 'smoke.lote3.erro@exemplo.test',
+                       'app_metadata', jsonb_build_object('empresa_id', 'nao-e-uuid'))::text, true);
+  begin
+    v_motivo := public.sigo_acesso_do_chamador();
+    raise exception 'FALHOU [erro inesperado]: a regra não lançou com empresa_id inválido (devolveu %)', v_motivo;
+  exception when invalid_text_representation then
+    null; -- esperado: a regra lança
+  end;
+  v_n := v_n + 1;
+  set local role authenticated;
+  perform public.smoke_lote3_pre_request('erro inesperado (a guarda engole e deixa passar)', null);
+  reset role;
+  v_n := v_n + 1;
+  raise notice '[guarda] OK linha apagada não vale; erro inesperado não derruba a requisição';
 
   -- 2. BLOQUEIO NO AUTH ==========================================================================================
   v_b_unico := public.smoke_lote3_conta('b_unico', v_e1, 'Admin');
@@ -500,19 +560,118 @@ begin
   end loop;
   raise notice '[usuario_custom] OK inativo, apagado (lógico) e apagado (linha) derrubam e banem';
 
-  -- 2.6b usuário recriado: o cadastro antigo (apagado) segue ligado à conta banida; o novo ainda não tem
-  --      auth_user_id (o login-custom adota a conta pelo e-mail). Um vínculo novo tem de tirar o banimento,
-  --      senão o login do recriado não abre sessão.
-  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo)
-    values ('smoke.lote3.b_uc_apagado@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 recriado', v_e2, true);
+  -- 2.6b usuário apagado e cadastrado de novo: o cadastro antigo (apagado) segue ligado à conta banida; o novo
+  --      nasce sem auth_user_id (o login-custom adota a conta pelo e-mail). A conta tem de sair do banimento nas
+  --      DUAS ordens, senão o login do recriado não abre sessão. Preparação: a tela apaga cadastro e vínculo.
+  v_b_recria_a := public.smoke_lote3_conta('b_recria_a', v_e1, 'Admin');
+  v_b_recria_b := public.smoke_lote3_conta('b_recria_b', v_e1, 'Admin');
   insert into public.usuario_empresa (empresa_id, usuario_email, perfil, ativo, nome_completo)
-    values (v_e2, 'smoke.lote3.b_uc_apagado@exemplo.test', 'Gestor', true, 'Smoke Lote3 recriado');
-  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_uc_apagado);
-  if v_ban is not null then
-    raise exception 'FALHOU [recriado]: a conta do usuário recriado seguiu banida (%)', v_ban;
+    values (v_e1, 'smoke.lote3.b_recria_a@exemplo.test', 'Admin', true, 'Smoke Lote3'),
+           (v_e1, 'smoke.lote3.b_recria_b@exemplo.test', 'Admin', true, 'Smoke Lote3');
+  perform set_config('request.jwt.claims', v_tela, true);
+  set local role authenticated;
+  update public.usuario_custom set deleted_at = now() where auth_user_id in (v_b_recria_a, v_b_recria_b);
+  get diagnostics v_rows = row_count;
+  update public.usuario_empresa set deleted_at = now()
+   where usuario_email in ('smoke.lote3.b_recria_a@exemplo.test', 'smoke.lote3.b_recria_b@exemplo.test');
+  reset role;
+  if v_rows <> 2 then raise exception 'FALHOU [recriado]: a tela do super admin não apagou os cadastros'; end if;
+  foreach v_id in array array[v_b_recria_a, v_b_recria_b] loop
+    select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_id);
+    if v_ses <> 0 or v_ban is null or v_ban <= now() + interval '50 years' then
+      raise exception 'FALHOU [recriado]: apagar não derrubou/baniu a conta % (sessões %, banida até %)', v_id, v_ses, v_ban;
+    end if;
+    v_n := v_n + 1;
+    -- uma sessão qualquer, para provar que recriar não derruba ninguém
+    insert into auth.sessions (id, user_id, created_at, updated_at) values (gen_random_uuid(), v_id, now(), now());
+  end loop;
+
+  --      a) ordem da tela (SaasAdmin.jsx): vínculo primeiro (ainda sem cadastro vivo: segue banida), cadastro depois
+  perform set_config('request.jwt.claims', v_tela, true);
+  set local role authenticated;
+  insert into public.usuario_empresa (empresa_id, usuario_email, perfil, ativo, nome_completo)
+    values (v_e2, 'smoke.lote3.b_recria_a@exemplo.test', 'Gestor', true, 'Smoke Lote3 recriado');
+  reset role;
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_recria_a);
+  if v_ban is null then
+    raise exception 'FALHOU [recriado a]: o vínculo sozinho, sem cadastro vivo, tirou o banimento';
   end if;
   v_n := v_n + 1;
-  raise notice '[recriado] OK vínculo novo do usuário recriado tira o banimento';
+  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo)
+    values ('smoke.lote3.b_recria_a@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 recriado', v_e2, true);
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_recria_a);
+  if v_ban is not null then
+    raise exception 'FALHOU [recriado a]: cadastro depois do vínculo deixou a conta banida (%)', v_ban;
+  end if;
+  v_n := v_n + 1;
+  if v_ses <> 1 then raise exception 'FALHOU [recriado a]: inserir o cadastro derrubou sessão (sobraram %)', v_ses; end if;
+  v_n := v_n + 1;
+
+  --      b) ordem inversa: cadastro primeiro (sem vínculo vivo: segue banida), vínculo depois
+  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo)
+    values ('smoke.lote3.b_recria_b@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 recriado', v_e2, true);
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_recria_b);
+  if v_ban is null then
+    raise exception 'FALHOU [recriado b]: o cadastro sozinho, sem vínculo vivo, tirou o banimento';
+  end if;
+  v_n := v_n + 1;
+  perform set_config('request.jwt.claims', v_tela, true);
+  set local role authenticated;
+  insert into public.usuario_empresa (empresa_id, usuario_email, perfil, ativo, nome_completo)
+    values (v_e2, 'smoke.lote3.b_recria_b@exemplo.test', 'Gestor', true, 'Smoke Lote3 recriado');
+  reset role;
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_recria_b);
+  if v_ban is not null then
+    raise exception 'FALHOU [recriado b]: vínculo depois do cadastro deixou a conta banida (%)', v_ban;
+  end if;
+  v_n := v_n + 1;
+  if v_ses <> 1 then raise exception 'FALHOU [recriado b]: inserir o vínculo derrubou sessão (sobraram %)', v_ses; end if;
+  v_n := v_n + 1;
+  raise notice '[recriado] OK nas duas ordens a conta sai do banimento sem derrubar sessão';
+
+  -- 2.6c DELETE físico do único vínculo (servidor/dono): como desativar
+  v_b_ue_delete := public.smoke_lote3_conta('b_ue_delete', v_e1, 'Admin');
+  insert into public.usuario_empresa (empresa_id, usuario_email, perfil, ativo, nome_completo)
+    values (v_e1, 'smoke.lote3.b_ue_delete@exemplo.test', 'Admin', true, 'Smoke Lote3') returning id into v_ue_delete;
+  delete from public.usuario_empresa where id = v_ue_delete;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then raise exception 'FALHOU [b_ue_delete]: não apagou o vínculo'; end if;
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_ue_delete);
+  if v_ses <> 0 then raise exception 'FALHOU [b_ue_delete]: sobraram % sessões', v_ses; end if;
+  v_n := v_n + 1;
+  if v_meta ? 'empresa_id' then raise exception 'FALHOU [b_ue_delete]: empresa_id ficou no app_metadata (%)', v_meta; end if;
+  v_n := v_n + 1;
+  if v_ban is null or v_ban <= now() + interval '50 years' then
+    raise exception 'FALHOU [b_ue_delete]: apagar o único vínculo não baniu (banned_until %)', v_ban;
+  end if;
+  v_n := v_n + 1;
+  raise notice '[b_ue_delete] OK apagar a linha do vínculo derruba e bane';
+
+  -- 2.6d troca do usuario_email do vínculo (tela): o antigo perde (derruba e bane), o novo ganha (sai do banimento)
+  v_b_email_a := public.smoke_lote3_conta('b_email_a', v_e1, 'Admin');
+  insert into public.usuario_empresa (empresa_id, usuario_email, perfil, ativo, nome_completo)
+    values (v_e1, 'smoke.lote3.b_email_a@exemplo.test', 'Admin', true, 'Smoke Lote3') returning id into v_ue_email;
+  v_b_email_b := public.smoke_lote3_conta('b_email_b', v_e1, 'Admin');   -- sem vínculo ainda
+  update auth.users set banned_until = now() + interval '100 years' where id = v_b_email_b; -- como quem perdeu o acesso
+  perform set_config('request.jwt.claims', v_tela, true);
+  set local role authenticated;
+  update public.usuario_empresa set usuario_email = 'smoke.lote3.b_email_b@exemplo.test' where id = v_ue_email;
+  get diagnostics v_rows = row_count;
+  reset role;
+  if v_rows <> 1 then raise exception 'FALHOU [b_email]: a tela do super admin não trocou o e-mail do vínculo'; end if;
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_email_a);
+  if v_ses <> 0 then raise exception 'FALHOU [b_email antigo]: sobraram % sessões', v_ses; end if;
+  v_n := v_n + 1;
+  if v_ban is null or v_ban <= now() + interval '50 years' then
+    raise exception 'FALHOU [b_email antigo]: o dono antigo do vínculo não foi banido (banned_until %)', v_ban;
+  end if;
+  v_n := v_n + 1;
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_b_email_b);
+  if v_ban is not null then raise exception 'FALHOU [b_email novo]: o dono novo seguiu banido (%)', v_ban; end if;
+  v_n := v_n + 1;
+  if v_ses <> 2 then raise exception 'FALHOU [b_email novo]: o dono novo teve sessão derrubada (sobraram %)', v_ses; end if;
+  v_n := v_n + 1;
+  raise notice '[b_email] OK troca de e-mail trata o antigo e o novo';
 
   -- 2.7 perder o super admin: sessões apagadas e is_super_admin = false no app_metadata
   perform set_config('request.jwt.claims', v_tela, true);
@@ -572,6 +731,18 @@ begin
   end if;
   v_n := v_n + 1;
   raise notice '[b_login] OK login e Meu Perfil não derrubam sessão';
+
+  -- 2.9 inserir cadastro NUNCA derruba nem bane: conta sem acesso (sem vínculo) e sem banimento ganha um
+  --     cadastro duplicado inativo com o mesmo e-mail → nada muda
+  v_id := public.smoke_lote3_conta('b_insert', v_e1, 'Admin');
+  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo)
+    values ('smoke.lote3.b_insert@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 duplicata', v_e1, false);
+  select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_id);
+  if v_ses <> 2 or v_ban is not null then
+    raise exception 'FALHOU [b_insert]: inserir cadastro mexeu na conta (sessões %, banida até %)', v_ses, v_ban;
+  end if;
+  v_n := v_n + 1;
+  raise notice '[b_insert] OK inserir cadastro não derruba nem bane';
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('smoke.lote3_ok', v_n::text, true);

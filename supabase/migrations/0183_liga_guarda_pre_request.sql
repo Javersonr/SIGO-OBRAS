@@ -17,7 +17,8 @@
 -- POR QUE A CONFERÊNCIA ANTES: se a função não existir ou se anon,
 -- authenticated ou service_role não puderem executá-la, TODA a API cai (o
 -- PostgREST chama a função com o papel da requisição). O bloco abaixo aborta
--- antes de ligar.
+-- antes de ligar. Também aborta se o authenticator já tiver OUTRO
+-- pgrst.db_pre_request (não sobrescreve calado o que alguém ligou antes).
 --
 -- Deploy (Javerson, depois do site novo publicado):
 --   supabase db query --linked -f supabase/migrations/0183_liga_guarda_pre_request.sql
@@ -32,7 +33,23 @@ begin;
 set local lock_timeout = '10s';
 
 do $$
+declare
+  v_outro text;
 begin
+  -- já existe OUTRA função de pre-request no authenticator? Não troca calado
+  -- (reaplicar com o mesmo valor segue funcionando).
+  select string_agg(s.cfg, ', ')
+    into v_outro
+    from pg_db_role_setting d
+    cross join lateral unnest(d.setconfig) as s(cfg)
+   where d.setrole = 'authenticator'::regrole
+     and split_part(s.cfg, '=', 1) = 'pgrst.db_pre_request'
+     and substr(s.cfg, length('pgrst.db_pre_request=') + 1) <> 'public.sigo_pre_request';
+  if v_outro is not null then
+    raise exception 'ABORTADO: o papel authenticator já tem outro pre-request (%). Confira com o dono antes de trocar.',
+      v_outro;
+  end if;
+
   if to_regprocedure('public.sigo_pre_request()') is null then
     raise exception 'ABORTADO: public.sigo_pre_request() não existe. Aplique a 0182 antes.';
   end if;
