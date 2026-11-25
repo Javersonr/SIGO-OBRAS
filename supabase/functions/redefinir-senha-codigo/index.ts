@@ -11,7 +11,8 @@
  *   4. bcrypt do código (reset_token); conta sem código paga um bcrypt fictício
  *   5. Grava senha_hash novo SÓ se o token ainda for o mesmo (uso único),
  *      limpa token/tentativas, senha_provisoria=false
- *   6. Sincroniza o Supabase Auth e derruba as sessões abertas (best-effort)
+ *   6. Derruba as sessões abertas no Supabase Auth (best-effort; a senha do
+ *      SIGO não vai para o Auth)
  *
  * Toda falha de código responde a MESMA mensagem (sem código, vencido,
  * errado, esgotado) — nada revela se o e-mail existe ou tem código ativo.
@@ -20,8 +21,8 @@
 import { createAdminClient } from "../_shared/supabase-admin.ts";
 import { verifyPassword, hashPassword, verificarSenhaFicticia } from "../_shared/passwords.ts";
 import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
-import { atualizarSenhaAuth } from "../_shared/auth-bridge.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
+import { motivoSenhaFraca } from "../_shared/politica-senha.ts";
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import {
   consumirTentativa,
@@ -35,18 +36,6 @@ const MAX_POR_IP = 20;
 
 const MSG_CODIGO_INVALIDO =
   "Código inválido ou expirado. Confira o código ou peça um novo (cada código aceita até 5 tentativas).";
-
-function validarPolitica(senha: string): string | null {
-  if (senha.length < 8) return "Senha deve ter ao menos 8 caracteres";
-  if (!/[a-z]/.test(senha)) return "Senha precisa de pelo menos 1 letra minúscula";
-  if (!/[A-Z]/.test(senha)) return "Senha precisa de pelo menos 1 letra maiúscula";
-  if (!/[0-9]/.test(senha)) return "Senha precisa de pelo menos 1 número";
-  const triviais = ["12345678", "abcdefgh", "qwertyui", "password", "senha"];
-  if (triviais.some((t) => senha.toLowerCase().includes(t))) {
-    return "Senha muito previsível, escolha outra";
-  }
-  return null;
-}
 
 Deno.serve(
   withCors(async (req) => {
@@ -67,7 +56,7 @@ Deno.serve(
     }
     if (!/^\d{6}$/.test(codigo)) return fail(MSG_CODIGO_INVALIDO, 401);
 
-    const politicaErro = validarPolitica(novaSenha);
+    const politicaErro = motivoSenhaFraca(novaSenha);
     if (politicaErro) return fail(politicaErro, 400);
 
     const supabase = createAdminClient();
@@ -122,22 +111,11 @@ Deno.serve(
     }
     if (!gravado || gravado.length === 0) return fail(MSG_CODIGO_INVALIDO, 401);
 
-    try {
-      await atualizarSenhaAuth(supabase, {
-        email: usuario.email,
-        senha: novaSenha,
-        authUserId: usuario.auth_user_id,
-      });
-    } catch (e) {
-      console.error("[redefinir-senha-codigo] sync Auth (não-fatal):", (e as Error)?.message);
-    }
-
     // Quem estava logado (inclusive quem roubou a sessão) sai de todos os lugares
     try {
       await revogarSessoesAuth(supabase, {
         email: usuario.email,
         authUserId: usuario.auth_user_id,
-        senhaNova: novaSenha,
       });
     } catch (e) {
       console.error("[redefinir-senha-codigo] revogar sessões (não-fatal):", (e as Error)?.message);

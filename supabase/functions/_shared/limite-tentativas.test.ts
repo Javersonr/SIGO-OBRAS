@@ -160,6 +160,112 @@ test("liberarTentativas: devolve a do IP e zera a da conta", async () => {
   assert.equal(nada.chamadas.length, 0);
 });
 
+// ------------------------------------------------------------ par conta + rede (C-05)
+test("par: chave = conta + o MESMO IP do limite 'ip'; outra rede = outro balde", async () => {
+  const consumir = async (ip: string | null) => {
+    const admin = fakeAdmin({ data: true });
+    const r = await consumirTentativa(admin, "login", 900, [
+      { tipo: "ip", valor: ip, max: 30 },
+      { tipo: "par", valor: "Fulano@Exemplo.test", max: 8 },
+      { tipo: "conta", valor: "fulano@exemplo.test", max: 50 },
+    ]);
+    return { r, admin };
+  };
+  const a = await consumir("200.1.2.3");
+  assert.equal(a.r.chaves.par, await chaveLimite("login", "par", `fulano@exemplo.test|200.1.2.3`));
+  assert.notEqual(a.r.chaves.par, a.r.chaves.conta);
+  assert.notEqual(a.r.chaves.par, a.r.chaves.ip);
+  assert.deepEqual(a.admin.chamadas[0].args.p_limites, [30, 8, 50]);
+  assert.deepEqual(a.admin.chamadas[0].args.p_chaves, [
+    a.r.chaves.ip,
+    a.r.chaves.par,
+    a.r.chaves.conta,
+  ]);
+
+  const b = await consumir("198.51.100.7");
+  assert.notEqual(b.r.chaves.par, a.r.chaves.par);
+  assert.equal(b.r.chaves.conta, a.r.chaves.conta); // o teto geral da conta é um só
+});
+
+test("par: IP do mesmo /64 cai no mesmo balde (usa o IP já normalizado do limite 'ip')", async () => {
+  const chavePar = async (bruto: string) => {
+    const admin = fakeAdmin({ data: true });
+    const r = await consumirTentativa(admin, "login", 900, [
+      { tipo: "ip", valor: ipDaRequisicao(req({ "x-forwarded-for": bruto })), max: 30 },
+      { tipo: "par", valor: "a@exemplo.test", max: 8 },
+    ]);
+    return r.chaves.par;
+  };
+  assert.equal(
+    await chavePar("2001:db8:abcd:12:1111:2222:3333:4444"),
+    await chavePar("2001:db8:abcd:12::9")
+  );
+});
+
+test("par: IP desconhecido usa o marcador fixo 'sem-ip' (um balde só: lado seguro)", async () => {
+  const admin = fakeAdmin({ data: true });
+  const r = await consumirTentativa(admin, "login", 900, [
+    { tipo: "ip", valor: null, max: 30 },
+    { tipo: "par", valor: "a@exemplo.test", max: 8 },
+  ]);
+  assert.equal(r.chaves.ip, undefined);
+  assert.equal(r.chaves.par, await chaveLimite("login", "par", "a@exemplo.test|sem-ip"));
+  assert.deepEqual(admin.chamadas[0].args.p_limites, [8]);
+
+  // sem limite de IP na lista: também 'sem-ip'
+  const so = fakeAdmin({ data: true });
+  const r2 = await consumirTentativa(so, "login", 900, [
+    { tipo: "par", valor: "a@exemplo.test", max: 8 },
+  ]);
+  assert.equal(r2.chaves.par, r.chaves.par);
+});
+
+test("par: sem conta não limita por par", async () => {
+  const admin = fakeAdmin({ data: true });
+  const r = await consumirTentativa(admin, "login", 900, [
+    { tipo: "ip", valor: "200.1.2.3", max: 30 },
+    { tipo: "par", valor: "", max: 8 },
+  ]);
+  assert.equal(r.chaves.par, undefined);
+  assert.deepEqual(admin.chamadas[0].args.p_limites, [30]);
+});
+
+test("aoAcertar: padrão por tipo — ip devolve, conta e par zeram", async () => {
+  const admin = fakeAdmin({});
+  await liberarTentativas(admin, {
+    permitido: true,
+    chaves: { ip: "k-ip", par: "k-par", conta: "k-conta" },
+  });
+  assert.deepEqual(admin.chamadas[0].args, {
+    p_devolver: ["k-ip"],
+    p_zerar: ["k-par", "k-conta"],
+  });
+});
+
+test("aoAcertar: o limite escolhe devolver, zerar ou manter, e o consumo carrega a escolha", async () => {
+  const consumidor = fakeAdmin({ data: true });
+  const c = await consumirTentativa(consumidor, "login", 900, [
+    { tipo: "ip", valor: "200.1.2.3", max: 30, aoAcertar: "manter" },
+    { tipo: "par", valor: "a@exemplo.test", max: 8 },
+    { tipo: "conta", valor: "a@exemplo.test", max: 50, aoAcertar: "devolver" },
+  ]);
+  const admin = fakeAdmin({});
+  await liberarTentativas(admin, c);
+  assert.deepEqual(admin.chamadas[0].args, {
+    p_devolver: [c.chaves.conta],
+    p_zerar: [c.chaves.par],
+  });
+
+  // tudo "manter" = nada a liberar, nem chama o banco
+  const nada = fakeAdmin({});
+  await liberarTentativas(nada, {
+    permitido: true,
+    chaves: { conta: "k" },
+    aoAcertar: { conta: "manter" },
+  });
+  assert.equal(nada.chamadas.length, 0);
+});
+
 test("consumirTentativa: com falharFechado, limitador com erro NEGA (conector do Claude)", async () => {
   const admin = fakeAdmin({ error: { message: "fora do ar" } });
   const erroOriginal = console.error;

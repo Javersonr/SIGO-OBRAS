@@ -12,7 +12,7 @@
  * tabela, logava como o fornecedor). Conferido em 24/09/2026: nenhuma linha em
  * texto puro em produção (12 SHA-256).
  *
- * Proteções: limite por IP e por e-mail (_shared/limite-tentativas) e bcrypt
+ * Proteções: limite por IP, por par e-mail + rede e por e-mail (_shared/limite-tentativas) e bcrypt
  * fictício quando o acesso não existe — resposta e tempo iguais aos de senha
  * errada. Obs.: o EntrarSistema tenta este login ANTES do login-custom, então
  * logins de funcionários também contam no limite por IP daqui (429 aqui só faz
@@ -42,9 +42,15 @@ import {
   MSG_MUITAS_TENTATIVAS,
 } from "../_shared/limite-tentativas.ts";
 
+// A cada 15 min (mesmos números do login-custom): 30 por IP; 8 por par
+// e-mail + rede; 50 por e-mail no total. Login certo devolve a do IP e a do
+// e-mail e zera a do par: um terceiro errando a senha do fornecedor tranca só
+// o par dele (C-05). Resíduo assumido: quem tiver muitos endereços diferentes
+// ainda alcança o teto geral do e-mail.
 const JANELA_SEG = 15 * 60;
 const MAX_POR_IP = 30;
-const MAX_POR_CONTA = 8;
+const MAX_POR_PAR = 8;
+const MAX_POR_CONTA = 50;
 // Teto de linhas conferidas por login (cada uma pode custar um bcrypt): muitas
 // linhas com o mesmo e-mail não viram lentidão/negação do login
 const MAX_ACESSOS_POR_EMAIL = 10;
@@ -77,7 +83,8 @@ Deno.serve(
 
     const limite = await consumirTentativa(supabase, "fornecedor-login", JANELA_SEG, [
       { tipo: "ip", valor: ipDaRequisicao(req), max: MAX_POR_IP },
-      { tipo: "conta", valor: email, max: MAX_POR_CONTA },
+      { tipo: "par", valor: email, max: MAX_POR_PAR },
+      { tipo: "conta", valor: email, max: MAX_POR_CONTA, aoAcertar: "devolver" },
     ]);
     if (!limite.permitido) return fail(MSG_MUITAS_TENTATIVAS, 429);
 

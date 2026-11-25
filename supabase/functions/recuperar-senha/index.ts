@@ -4,8 +4,9 @@
  * Recebe { email } e responde SEMPRE a mesma mensagem genérica (200), exista o
  * e-mail ou não, tenha telefone ou não, esteja em cooldown ou não — e no mesmo
  * tempo: a emissão e o envio rodam em segundo plano (EdgeRuntime.waitUntil).
- * Só o limite de pedidos (429) pode mudar a resposta, e ele conta por IP e
- * por e-mail digitado, cadastrado ou não — então também não revela nada.
+ * Só o limite de pedidos (429) pode mudar a resposta, e ele conta por IP, por
+ * par e-mail + rede e por e-mail digitado, cadastrado ou não — então também não
+ * revela nada.
  *
  * Em segundo plano, se o usuário existir, estiver ativo e tiver telefone:
  *   1. Gera código de 6 dígitos (crypto) e grava bcrypt(código) em reset_token
@@ -32,9 +33,15 @@ const VALIDADE_MIN = 10;
 const COOLDOWN_SEG = 60;
 const MAX_TENTATIVAS = 5; // mesmo teto do redefinir-senha-codigo
 const JANELA_TENTATIVAS_MIN = 60;
+// Pedidos por hora: 10 por IP, 3 por par e-mail + rede, 8 por e-mail no total.
+// O freio fino é o do par: um terceiro pedindo códigos para o e-mail de alguém
+// esgota só o par dele, e a vítima ainda pede o dela de outra rede (C-05).
+// Resíduo assumido: quem tiver muitos endereços diferentes ainda alcança o teto
+// geral do e-mail.
 const JANELA_PEDIDOS_SEG = 60 * 60;
 const MAX_PEDIDOS_POR_IP = 10;
-const MAX_PEDIDOS_POR_CONTA = 5;
+const MAX_PEDIDOS_POR_PAR = 3;
+const MAX_PEDIDOS_POR_CONTA = 8;
 
 const RESPOSTA_GENERICA =
   "Se o e-mail estiver cadastrado com um telefone, enviamos um código por WhatsApp. " +
@@ -159,6 +166,7 @@ Deno.serve(
 
     const limite = await consumirTentativa(supabase, "recuperar-senha", JANELA_PEDIDOS_SEG, [
       { tipo: "ip", valor: ipDaRequisicao(req), max: MAX_PEDIDOS_POR_IP },
+      { tipo: "par", valor: email, max: MAX_PEDIDOS_POR_PAR },
       { tipo: "conta", valor: email, max: MAX_PEDIDOS_POR_CONTA },
     ]);
     if (!limite.permitido) return fail(MSG_MUITAS_TENTATIVAS, 429);

@@ -7,9 +7,12 @@
  *      corpo são ignorados (antes eles decidiam de quem era a sessão emitida).
  *   2. Carrega usuario_custom do chamador e valida vínculo ativo com a empresa
  *      alvo (usuario_empresa). Super admin pode trocar p/ qualquer empresa ativa.
+ *      Vínculo "Cliente" não vale (regras.ts: o Cliente usa o portal_token).
  *   3. Atualiza app_metadata.empresa_id/perfil no auth.users (não mexe na senha).
  *   4. Emite uma sessão NOVA (sem senha, via magic link admin-side) já com o
- *      novo empresa_id no JWT, e devolve { usuario, session }.
+ *      novo empresa_id no JWT, e devolve { usuario, session }. Empresa diferente
+ *      da que estava gravada derruba as OUTRAS sessões do usuário (o
+ *      app_metadata é do usuário: elas receberiam a empresa nova no refresh).
  *
  * Best-effort na emissão de sessão: se falhar, devolve needs_refresh=true para o
  * front chamar supabase.auth.refreshSession() (o refresh relê o app_metadata).
@@ -23,6 +26,8 @@ import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
 import { atualizarAppMetadataEmpresa, emitirSessaoSemSenha } from "../_shared/auth-bridge.ts";
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
 import { mapaLogosAssinados } from "../_shared/logos-assinados.ts";
+import { derrubarOutrasSessoes, deveDerrubarOutrasSessoes } from "../_shared/sessoes-auth.ts";
+import { bearerDaRequisicao, vinculoParaTroca } from "./regras.ts";
 
 interface TrocarBody {
   empresa_id?: string;
@@ -69,7 +74,7 @@ Deno.serve(
     }
 
     // 2. Valida vínculo com a empresa alvo (super admin dispensa vínculo)
-    const { data: vinc } = await supabase
+    const { data: vincBanco } = await supabase
       .from("usuario_empresa")
       .select("perfil, is_owner, grupo_id, ativo, deleted_at")
       .eq("usuario_email", usuario.email)
@@ -78,9 +83,12 @@ Deno.serve(
       .is("deleted_at", null)
       .maybeSingle();
 
-    if (!vinc && !usuario.is_super_admin) {
+    // Vínculo "Cliente" conta como sem vínculo (mesma mensagem: não revela que existe)
+    const acesso = vinculoParaTroca(vincBanco, usuario.is_super_admin === true);
+    if (!acesso.permitido) {
       return fail("Empresa não está vinculada ao usuário", 403);
     }
+    const vinc = acesso.vinculo;
 
     const { data: empresa } = await supabase
       .from("empresa")
@@ -102,8 +110,9 @@ Deno.serve(
 
     // 3. Atualiza app_metadata no Auth (sem mexer na senha) — o auth user é o
     //    do próprio token.
+    let empresaAnterior: string | null;
     try {
-      await atualizarAppMetadataEmpresa(supabase, {
+      empresaAnterior = await atualizarAppMetadataEmpresa(supabase, {
         authUserId: caller.user_id,
         empresa_id: empresa.id,
         perfil,
@@ -135,14 +144,21 @@ Deno.serve(
       grupo_id: vinc?.grupo_id ?? empresa.grupo_id ?? null,
     };
 
+    const derrubar = deveDerrubarOutrasSessoes(empresaAnterior, empresa.id);
+
     // 4. Emite sessão nova já com o empresa_id atualizado (best-effort)
     let session = null;
     try {
       session = await emitirSessaoSemSenha(supabase, caller.email as string);
     } catch (e) {
       console.error("[trocar-empresa] falha ao emitir sessão:", (e as Error)?.message);
+      // Sem sessão nova, a do próprio chamador fica (o front faz refresh) e as
+      // outras caem com o token dele.
+      if (derrubar) await derrubarOutrasSessoes(supabase, bearerDaRequisicao(req));
       return ok({ usuario: usuarioResp, session: null, needs_refresh: true, logos_assinados });
     }
+
+    if (derrubar) await derrubarOutrasSessoes(supabase, session?.access_token ?? "");
 
     return ok({ usuario: usuarioResp, session, logos_assinados });
   })

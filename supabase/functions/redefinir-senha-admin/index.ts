@@ -10,12 +10,14 @@
  *      na mesma empresa do alvo, OU is_super_admin). Só super admin redefine a
  *      senha de outro super admin — e a de quem tem vínculo ativo em alguma
  *      empresa onde o chamador NÃO é Admin/Owner (a senha nova abriria também
- *      essas empresas para quem redefiniu).
- *   3. Se `nova_senha` vier: usa ela (deve ter >= 6 chars)
+ *      essas empresas para quem redefiniu). Senha de quem é DONO de uma empresa
+ *      só o dono dessa empresa (ou super admin) redefine (regras.ts, C-08).
+ *   3. Se `nova_senha` vier: usa ela (política única de senha, _shared/politica-senha)
  *      Se não vier: gera senha aleatória de 12 chars
- *   4. Salva senha_hash + senha_provisoria conforme `forcar_troca`
- *      (default true se senha aleatória; default false se admin escolheu)
- *   5. Retorna { success, senha_provisoria, alvo_email }
+ *   4. Salva senha_hash + senha_provisoria = true SEMPRE (quem definiu também
+ *      conhece a senha; `forcar_troca` do corpo é aceito mas não desliga mais)
+ *   5. Derruba as sessões do alvo no Auth (a senha do SIGO não vai para o Auth)
+ *   6. Retorna { success, senha_provisoria, alvo_email }
  *
  * Log: registra na audit_log toda operação.
  */
@@ -23,10 +25,10 @@
 import { createAdminClient } from "../_shared/supabase-admin.ts";
 import { hashPassword, generateProvisionalPassword } from "../_shared/passwords.ts";
 import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
-import { atualizarSenhaAuth } from "../_shared/auth-bridge.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
+import { podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
 
 interface RedefinirBody {
   alvo_id?: string;
@@ -50,13 +52,14 @@ Deno.serve(
       return fail("Payload inválido", 400);
     }
 
-    const { alvo_id, usuario_email, nova_senha, forcar_troca } = body;
+    // forcar_troca segue aceito no corpo, mas a senha definida pelo admin é
+    // sempre provisória (senhaDoAdmin).
+    const { alvo_id, usuario_email, nova_senha } = body;
     if (!alvo_id && !usuario_email) {
       return fail("Informe alvo_id ou usuario_email do alvo", 400);
     }
-    if (nova_senha && nova_senha.length < 6) {
-      return fail("Nova senha deve ter no mínimo 6 caracteres", 400);
-    }
+    const escolha = senhaDoAdmin(nova_senha);
+    if (!escolha.ok) return fail(escolha.erro, 400);
 
     const supabase = createAdminClient();
 
@@ -127,7 +130,7 @@ Deno.serve(
       const [vincAlvo, vincAdmin] = await Promise.all([
         supabase
           .from("usuario_empresa")
-          .select("empresa_id")
+          .select("empresa_id, is_owner")
           .eq("usuario_email", String(alvo.email).toLowerCase())
           .eq("ativo", true)
           .is("deleted_at", null),
@@ -158,15 +161,24 @@ Deno.serve(
       if (acessoAlheio) {
         return fail("Usuário com acesso a outras empresas: peça ao suporte SIGO", 403);
       }
+      // Dono só tem a senha redefinida pelo dono da mesma empresa (ou super
+      // admin): senão um Admin tomava a conta do dono.
+      if (
+        !podeRedefinirSenhaDeDono({
+          chamadorSuperAdmin: false,
+          vinculosChamador: vincAdmin.data ?? [],
+          vinculosAlvo: vincAlvo.data ?? [],
+        })
+      ) {
+        return fail("Só o dono da empresa pode redefinir a senha de outro dono", 403);
+      }
     }
 
-    // 3. Define a senha: usa a que o admin enviou, ou gera aleatória
-    //    - Senha enviada pelo admin → senha_provisoria respeita forcar_troca (default false)
-    //    - Senha gerada pelo sistema → senha_provisoria = true (sempre força trocar)
-    const senhaEnviada = (nova_senha || "").trim();
-    const usouSenhaCustomizada = senhaEnviada.length >= 6;
-    const novaSenha = usouSenhaCustomizada ? senhaEnviada : generateProvisionalPassword();
-    const flagProvisoria = usouSenhaCustomizada ? Boolean(forcar_troca) : true;
+    // 3. Define a senha: usa a que o admin enviou, ou gera aleatória. Nos dois
+    //    casos senha_provisoria = true (o dono da conta troca no primeiro acesso).
+    const usouSenhaCustomizada = escolha.senha !== null;
+    const novaSenha = escolha.senha ?? generateProvisionalPassword();
+    const flagProvisoria = escolha.provisoria;
     const novoHash = await hashPassword(novaSenha);
     const agora = new Date().toISOString();
 
@@ -190,24 +202,12 @@ Deno.serve(
       return fail("Erro ao redefinir senha", 500);
     }
 
-    // Reflete a nova senha no Auth (best-effort — login se auto-cura se falhar)
-    try {
-      await atualizarSenhaAuth(supabase, {
-        email: alvo.email,
-        senha: novaSenha,
-        authUserId: alvo.auth_user_id,
-      });
-    } catch (e) {
-      console.error("[redefinir-senha-admin] sync Auth falhou (não-fatal):", (e as Error)?.message);
-    }
-
     // Senha redefinida = sessões abertas do alvo caem (quem estava com a conta
     // dele, inclusive por sessão roubada, precisa da senha nova)
     try {
       await revogarSessoesAuth(supabase, {
         email: alvo.email,
         authUserId: alvo.auth_user_id,
-        senhaNova: novaSenha,
       });
     } catch (e) {
       console.error("[redefinir-senha-admin] revogar sessões (não-fatal):", (e as Error)?.message);

@@ -7,6 +7,12 @@
  * então uma rajada paralela não passa do limite. Autenticação certa devolve a
  * tentativa do IP (escritório atrás de um NAT não se tranca) e zera a da conta.
  *
+ * Tipo "par" (conta + rede): a chave junta a conta e o MESMO IP normalizado do
+ * limite "ip" da lista (IP desconhecido = marcador fixo `sem-ip`, um balde só,
+ * que falha para o lado seguro). Assim um terceiro errando a senha de alguém
+ * tranca só o par dele, não a conta da vítima (C-05). Cada limite escolhe o que
+ * acontece no acerto (`aoAcertar`); o padrão por tipo mantém quem já usava.
+ *
  * Chaves vão para o banco como SHA-256 de "escopo:tipo:valor" — IP e e-mail
  * nunca ficam gravados em claro. Sem imports de URL: roda no Node p/ teste.
  */
@@ -14,13 +20,27 @@
 export const MSG_MUITAS_TENTATIVAS =
   "Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.";
 
-export type TipoLimite = "ip" | "conta";
+export type TipoLimite = "ip" | "conta" | "par";
+
+/** O que a autenticação certa faz com a tentativa consumida. */
+export type AoAcertar = "devolver" | "zerar" | "manter";
+
+/** Padrão por tipo — o mesmo comportamento de antes para ip e conta. */
+export const AO_ACERTAR_PADRAO: Record<TipoLimite, AoAcertar> = {
+  ip: "devolver",
+  conta: "zerar",
+  par: "zerar",
+};
+
+/** Marcador do IP no tipo "par" quando a requisição não traz IP. */
+export const SEM_IP = "sem-ip";
 
 export interface Limite {
   tipo: TipoLimite;
-  /** null/vazio = não limita por este tipo (ex.: IP ausente). */
+  /** null/vazio = não limita por este tipo (ex.: IP ausente). No "par", é a conta. */
   valor: string | null | undefined;
   max: number;
+  aoAcertar?: AoAcertar;
 }
 
 export interface Consumo {
@@ -30,6 +50,8 @@ export interface Consumo {
    *  "muitas tentativas" nem auditoria de limite. */
   indisponivel?: boolean;
   chaves: Partial<Record<TipoLimite, string>>;
+  /** Escolha de cada limite para o acerto; ausente = AO_ACERTAR_PADRAO. */
+  aoAcertar?: Partial<Record<TipoLimite, AoAcertar>>;
 }
 
 /**
@@ -113,10 +135,18 @@ export async function consumirTentativa(
   opcoes: { falharFechado?: boolean } = {}
 ): Promise<Consumo> {
   const ativos = limites.filter((l) => !!l.valor);
-  const chaves = await Promise.all(ativos.map((l) => chaveLimite(escopo, l.tipo, l.valor!)));
+  // "par": conta + o mesmo IP que o limite "ip" usa (ou o marcador fixo)
+  const ip = limites.find((l) => l.tipo === "ip" && !!l.valor)?.valor?.trim() || SEM_IP;
+  const valorDaChave = (l: Limite) =>
+    l.tipo === "par" ? `${l.valor!.trim().toLowerCase()}|${ip}` : l.valor!;
+  const chaves = await Promise.all(ativos.map((l) => chaveLimite(escopo, l.tipo, valorDaChave(l))));
   const porTipo: Consumo["chaves"] = {};
-  ativos.forEach((l, i) => (porTipo[l.tipo] = chaves[i]));
-  if (chaves.length === 0) return { permitido: true, chaves: porTipo };
+  const aoAcertar: NonNullable<Consumo["aoAcertar"]> = {};
+  ativos.forEach((l, i) => {
+    porTipo[l.tipo] = chaves[i];
+    aoAcertar[l.tipo] = l.aoAcertar ?? AO_ACERTAR_PADRAO[l.tipo];
+  });
+  if (chaves.length === 0) return { permitido: true, chaves: porTipo, aoAcertar };
 
   const { data, error } = await admin.rpc("auth_rate_limit_consumir", {
     p_chaves: chaves,
@@ -125,23 +155,36 @@ export async function consumirTentativa(
   });
   if (error) {
     console.error(`[limite-tentativas] ${escopo}: limitador indisponível:`, error.message);
-    if (opcoes.falharFechado) return { permitido: false, indisponivel: true, chaves: porTipo };
-    return { permitido: true, chaves: porTipo };
+    if (opcoes.falharFechado) {
+      return { permitido: false, indisponivel: true, chaves: porTipo, aoAcertar };
+    }
+    return { permitido: true, chaves: porTipo, aoAcertar };
   }
-  return { permitido: data !== false, chaves: porTipo };
+  return { permitido: data !== false, chaves: porTipo, aoAcertar };
 }
 
-/** Autenticação certa: devolve a tentativa do IP e zera a da conta. */
+/**
+ * Autenticação certa: cada chave recebe o `aoAcertar` do seu limite (padrão:
+ * devolve a do IP, zera a da conta e a do par; "manter" não mexe).
+ */
 export async function liberarTentativas(
   // deno-lint-ignore no-explicit-any
   admin: any,
   consumo: Consumo
 ): Promise<void> {
-  const { ip, conta } = consumo.chaves;
-  if (!ip && !conta) return;
+  const devolver: string[] = [];
+  const zerar: string[] = [];
+  for (const tipo of ["ip", "par", "conta"] as TipoLimite[]) {
+    const chave = consumo.chaves[tipo];
+    if (!chave) continue;
+    const acao = consumo.aoAcertar?.[tipo] ?? AO_ACERTAR_PADRAO[tipo];
+    if (acao === "devolver") devolver.push(chave);
+    else if (acao === "zerar") zerar.push(chave);
+  }
+  if (devolver.length === 0 && zerar.length === 0) return;
   const { error } = await admin.rpc("auth_rate_limit_liberar", {
-    p_devolver: ip ? [ip] : [],
-    p_zerar: conta ? [conta] : [],
+    p_devolver: devolver,
+    p_zerar: zerar,
   });
   if (error) console.error("[limite-tentativas] liberar:", error.message);
 }

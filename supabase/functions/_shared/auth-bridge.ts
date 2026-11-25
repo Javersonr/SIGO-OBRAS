@@ -3,14 +3,29 @@
  *
  * Por quê: o projeto usa chaves assimétricas (JWKS), então só o Supabase assina
  * JWT válido. Em vez de assinar token na mão, garantimos um auth.users espelho
- * (com a MESMA senha que o usuário acabou de digitar) e geramos a sessão real
- * via signInWithPassword. O JWT resultante carrega app_metadata.empresa_id, que
- * a RLS (current_empresa_id em 0014) lê. Migração de senha transparente.
+ * e geramos a sessão real por magic link admin-side (emitirSessaoSemSenha). O
+ * JWT resultante carrega app_metadata.empresa_id, que a RLS
+ * (current_empresa_id em 0014) lê.
+ *
+ * A senha do SIGO NÃO vai para o Auth (Lote 3): a conta-espelho nasce com uma
+ * senha aleatória que ninguém conhece. Antes a ponte copiava a senha digitada a
+ * cada login, e isso (a) deixava entrar direto no /auth/v1/token, furando o
+ * limite de tentativas do SIGO (C-04), e (b) derrubava todas as sessões do
+ * usuário a cada login, porque o GoTrue faz logout geral em toda troca de senha.
  *
  * Tudo aqui é "best-effort": o chamador deve envolver em try/catch e, se falhar,
- * seguir o login como antes (sem sessão) — assim a Etapa 1 não quebra nada.
+ * seguir o login como antes (sem sessão).
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import {
+  derrubarOutrasSessoes,
+  deveDerrubarOutrasSessoes,
+  findAuthUserIdByEmail,
+  senhaAleatoriaAuth,
+} from "./sessoes-auth.ts";
+
+// Reexporta para quem já importava daqui.
+export { findAuthUserIdByEmail, senhaAleatoriaAuth };
 
 // deno-lint-ignore no-explicit-any
 type Admin = any;
@@ -18,21 +33,29 @@ type Admin = any;
 const getUrl = () => Deno.env.get("SUPABASE_URL") ?? "";
 const getAnon = () => Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 
-/** Procura o id do auth.users pelo email (listUsers — sem filtro nativo). */
-export async function findAuthUserIdByEmail(admin: Admin, email: string): Promise<string | null> {
-  const alvo = (email || "").toLowerCase();
-  for (let page = 1; page <= 5; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-    if (error || !data?.users) break;
-    const u = data.users.find((x: { email?: string }) => (x.email || "").toLowerCase() === alvo);
-    if (u) return u.id;
-    if (data.users.length < 1000) break;
-  }
-  return null;
+export interface ContaAuth {
+  authUserId: string;
+  /** E-mail da PRÓPRIA conta do Auth (é por ele que o magic link sai). */
+  emailAuth: string;
+  /** app_metadata.empresa_id ANTES desta atualização (conta nova = null). */
+  empresaAnterior: string | null;
+}
+
+/** Lê e-mail e empresa gravada da conta do Auth (antes de qualquer atualização). */
+async function lerConta(admin: Admin, id: string) {
+  const { data, error } = await admin.auth.admin.getUserById(id);
+  if (error) throw error;
+  const user = data?.user;
+  if (!user) throw new Error("conta do Auth não encontrada");
+  const meta = (user.app_metadata || {}) as Record<string, unknown>;
+  const empresa = typeof meta.empresa_id === "string" && meta.empresa_id ? meta.empresa_id : null;
+  return { email: (user.email as string) || "", empresaAnterior: empresa };
 }
 
 /**
- * Garante o auth.users espelho com a senha atual + app_metadata. Retorna o id.
+ * Garante o auth.users espelho com o app_metadata. Conta nova nasce com senha
+ * aleatória; conta existente recebe SÓ app_metadata (+ e-mail confirmado) —
+ * nunca senha, para não derrubar as outras sessões nem reabrir o login direto.
  * app_metadata NÃO é editável pelo usuário (seguro p/ guardar empresa_id/perfil).
  *
  * Sem o auth_user_id salvo, reaproveita a conta que já existir com o e-mail —
@@ -43,74 +66,69 @@ export async function ensureAuthUser(
   admin: Admin,
   opts: {
     email: string;
-    senha: string;
     authUserId?: string | null;
     appMetadata: Record<string, unknown>;
   }
-): Promise<string> {
-  const { email, senha, appMetadata } = opts;
+): Promise<ContaAuth> {
+  const { email, appMetadata } = opts;
   let id = opts.authUserId || null;
+  let adotar = false;
 
   if (!id) {
     id = await findAuthUserIdByEmail(admin, email);
     if (!id) {
       const { data, error } = await admin.auth.admin.createUser({
         email,
-        password: senha,
+        password: senhaAleatoriaAuth(),
         email_confirm: true,
         app_metadata: appMetadata,
       });
-      if (!error) return data.user.id;
+      if (!error) {
+        return {
+          authUserId: data.user.id,
+          emailAuth: data.user.email || email,
+          empresaAnterior: null,
+        };
+      }
       // corrida: pode ter sido criado entre a busca e o create
       id = await findAuthUserIdByEmail(admin, email);
       if (!id) throw error;
     }
-    await adotarContaPorEmail(admin, id, email, senha);
+    adotar = true;
   }
 
+  const conta = await lerConta(admin, id);
+  if (adotar) await adotarContaPorEmail(admin, id);
+
   const { error } = await admin.auth.admin.updateUserById(id, {
-    password: senha,
     email_confirm: true,
     app_metadata: appMetadata,
   });
   if (error) throw error;
-  return id;
+  return { authUserId: id, emailAuth: conta.email, empresaAnterior: conta.empresaAnterior };
 }
 
 /**
  * Conta do Auth achada pelo e-mail, ainda sem vínculo com usuario_custom. Quem a
  * criou (ex.: signup público com o e-mail de um usuário SIGO) pode ter sessão
  * aberta nela, e o refresh token passaria a sair com o empresa_id que a ponte
- * vai gravar. Então: troca a senha SEM app_metadata, abre uma sessão com ela e
- * faz logout global (derruba todas as sessões e refresh tokens). Qualquer falha
- * lança antes do app_metadata ser gravado — o próximo login tenta de novo.
+ * vai gravar. Então troca a senha por uma aleatória SEM app_metadata — o GoTrue
+ * encerra todas as sessões e refresh tokens nessa troca, e quem criou a conta
+ * perde também a senha que conhecia. Falha lança antes do app_metadata ser
+ * gravado — o próximo login tenta de novo.
  */
-async function adotarContaPorEmail(admin: Admin, id: string, email: string, senha: string) {
-  const { error: errSenha } = await admin.auth.admin.updateUserById(id, {
-    password: senha,
+async function adotarContaPorEmail(admin: Admin, id: string) {
+  const { error } = await admin.auth.admin.updateUserById(id, {
+    password: senhaAleatoriaAuth(),
     email_confirm: true,
   });
-  if (errSenha) throw errSenha;
-  const sessao = await emitirSessao(email, senha);
-  const { error: errLogout } = await admin.auth.admin.signOut(sessao.access_token, "global");
-  if (errLogout) throw errLogout;
-}
-
-/** Gera a sessão real (tokens) via signInWithPassword (cliente anon). */
-export async function emitirSessao(email: string, senha: string) {
-  const anon = createClient(getUrl(), getAnon(), {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { data, error } = await anon.auth.signInWithPassword({ email, password: senha });
   if (error) throw error;
-  return data.session; // { access_token, refresh_token, expires_at, ... }
 }
 
 /**
- * Emite uma sessão SEM a senha (usado na troca de empresa, onde o usuário não
- * redigita). Gera um magic link admin-side (não envia e-mail) e troca o
- * hashed_token por uma sessão via verifyOtp. O access_token sai já com o
- * app_metadata ATUAL (ou seja, depois do update de empresa_id).
+ * Emite uma sessão SEM a senha. Gera um magic link admin-side (não envia
+ * e-mail) e troca o hashed_token por uma sessão via verifyOtp — o que NÃO
+ * derruba as outras sessões. O access_token sai já com o app_metadata ATUAL.
  */
 export async function emitirSessaoSemSenha(admin: Admin, email: string) {
   const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email });
@@ -132,7 +150,8 @@ export async function emitirSessaoSemSenha(admin: Admin, email: string) {
  * Atualiza só o app_metadata (empresa_id/perfil/is_super_admin) do auth.users —
  * sem mexer na senha. Usado na troca de empresa. Exige o id do auth user (o do
  * token do chamador): nunca procura a conta pelo e-mail, senão daria empresa_id
- * a uma conta do Auth que a ponte não criou.
+ * a uma conta do Auth que a ponte não criou. Devolve a empresa que estava
+ * gravada ANTES (null se nenhuma), para decidir se as outras sessões caem.
  */
 export async function atualizarAppMetadataEmpresa(
   admin: Admin,
@@ -142,7 +161,8 @@ export async function atualizarAppMetadataEmpresa(
     perfil: string;
     is_super_admin: boolean;
   }
-): Promise<void> {
+): Promise<string | null> {
+  const { empresaAnterior } = await lerConta(admin, opts.authUserId);
   const { error } = await admin.auth.admin.updateUserById(opts.authUserId, {
     app_metadata: {
       empresa_id: opts.empresa_id,
@@ -151,33 +171,20 @@ export async function atualizarAppMetadataEmpresa(
     },
   });
   if (error) throw error;
+  return empresaAnterior;
 }
 
 /**
- * Reflete uma nova senha no auth.users (best-effort). Se o espelho ainda não
- * existir, não faz nada — o próximo login pela ponte cria/atualiza com a senha
- * nova de qualquer forma (auto-cura). Não altera app_metadata.
- */
-export async function atualizarSenhaAuth(
-  admin: Admin,
-  opts: { email: string; senha: string; authUserId?: string | null }
-): Promise<void> {
-  const id = opts.authUserId || (await findAuthUserIdByEmail(admin, opts.email));
-  if (!id) return;
-  const { error } = await admin.auth.admin.updateUserById(id, { password: opts.senha });
-  if (error) throw error;
-}
-
-/**
- * Fluxo completo: garante o usuário no Auth + emite a sessão. Persiste o
- * auth_user_id de volta em usuario_custom se ainda não estava salvo.
- * Retorna a sessão (ou lança — o chamador trata como best-effort).
+ * Fluxo completo do login: garante o usuário no Auth + emite a sessão sem
+ * senha. Persiste o auth_user_id de volta em usuario_custom se ainda não estava
+ * salvo. Se a empresa mudou em relação à gravada, derruba as OUTRAS sessões
+ * (ver deveDerrubarOutrasSessoes). Retorna a sessão (ou lança — o chamador
+ * trata como best-effort).
  */
 export async function montarSessao(
   admin: Admin,
   opts: {
     email: string;
-    senha: string;
     usuarioCustomId: string;
     authUserId?: string | null;
     empresa_id: string;
@@ -190,17 +197,25 @@ export async function montarSessao(
     perfil: opts.perfil,
     is_super_admin: !!opts.is_super_admin,
   };
-  const authUserId = await ensureAuthUser(admin, {
+  const conta = await ensureAuthUser(admin, {
     email: opts.email,
-    senha: opts.senha,
     authUserId: opts.authUserId,
     appMetadata,
   });
-  if (authUserId && authUserId !== opts.authUserId) {
+  if (conta.authUserId !== opts.authUserId) {
     await admin
       .from("usuario_custom")
-      .update({ auth_user_id: authUserId })
+      .update({ auth_user_id: conta.authUserId })
       .eq("id", opts.usuarioCustomId);
   }
-  return await emitirSessao(opts.email, opts.senha);
+  // Pelo e-mail da PRÓPRIA conta do Auth (o do cadastro pode divergir) e
+  // conferindo o id: o magic link nunca pode abrir a sessão de outra conta.
+  const session = await emitirSessaoSemSenha(admin, conta.emailAuth || opts.email);
+  if (!session?.access_token || session.user?.id !== conta.authUserId) {
+    throw new Error("sessão emitida não pertence ao usuário do login");
+  }
+  if (deveDerrubarOutrasSessoes(conta.empresaAnterior, opts.empresa_id)) {
+    await derrubarOutrasSessoes(admin, session.access_token);
+  }
+  return session;
 }
