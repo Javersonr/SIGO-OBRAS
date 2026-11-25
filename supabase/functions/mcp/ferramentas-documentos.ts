@@ -73,6 +73,7 @@ import {
 } from "../_shared/orcamento/cronograma.ts";
 import { resumoOrcamento, type ItemOrcamento } from "../_shared/orcamento/desconto.ts";
 import {
+  assistenteDo,
   GRAVACAO,
   ID_OPORTUNIDADE,
   logarErro,
@@ -659,7 +660,7 @@ const GERAR_DOCUMENTOS_PROPOSTA: Ferramenta = {
           deps.db,
           id,
           nomeDoUsuario(deps),
-          `Documentos da proposta gerados pelo Claude: ${gerados.map((g) => g.nome).join(", ")}`
+          `Documentos da proposta gerados pelo ${assistenteDo(deps.ctx)}: ${gerados.map((g) => g.nome).join(", ")}`
         );
       }
     }
@@ -992,7 +993,7 @@ const GERAR_DECLARACOES: Ferramenta = {
           deps.db,
           id,
           nomeDoUsuario(deps),
-          `Declarações geradas pelo Claude: ${geradas.map((g) => g.titulo).join("; ")}`
+          `Declarações geradas pelo ${assistenteDo(deps.ctx)}: ${geradas.map((g) => g.titulo).join("; ")}`
         );
       }
     }

@@ -1949,7 +1949,7 @@ const AVISO_JA_ANEXADO = "O edital deste link já estava anexado e não mudou.";
 const AVISO_TROCADO_PDF =
   'O edital mudou e foi trocado no lugar: clique de novo em "Preparar para o Claude" nesse arquivo antes de ler.';
 const PROXIMO_PASSO_PDF =
-  'Para o Claude ler este PDF depois pelo SIGO, o usuário clica em "Preparar para o Claude" na aba Arquivos.';
+  'Para o assistente ler este PDF depois pelo SIGO, o usuário clica em "Preparar para o Claude" na aba Arquivos.';
 
 /** fetch de mentira por endereço (o módulo pede o endereço normalizado); registra o que foi pedido. */
 function fetchDe(rotas: Record<string, () => Response>) {

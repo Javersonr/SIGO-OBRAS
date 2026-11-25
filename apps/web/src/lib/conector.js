@@ -91,3 +91,13 @@ export function erroDeSessao(data) {
   if (data.codigo === "sessao_invalida") return true;
   return /sess[aã]o inv[aá]lida/i.test(String(data.error ?? ""));
 }
+
+/**
+ * Nome do assistente nos textos da tela de autorização ("O Claude poderá…").
+ * `nomeCliente` é o `cliente.nome` do mcp-oauth (nomeDoApp: "Claude",
+ * "ChatGPT" ou "Programa neste computador"). Só o ChatGPT muda o texto; o
+ * programa local (Claude Code) e qualquer outro valor seguem como "Claude".
+ */
+export function assistenteDaTela(nomeCliente) {
+  return nomeCliente === "ChatGPT" ? "ChatGPT" : "Claude";
+}

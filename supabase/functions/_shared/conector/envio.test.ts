@@ -676,3 +676,14 @@ test("confinado: caminho de outra empresa no link (linha adulterada) lança camp
   assert.equal(amb.chamadasStorage.length, 0);
   assert.equal(amb.chamadas.filter((c) => c.op === "update" || c.op === "insert").length, 0);
 });
+
+test("registrarEnvio: pelo ChatGPT, a nota do histórico diz 'pelo ChatGPT'", async () => {
+  const a1 = arq(1, "Edital.pdf", { categoria: "edital" });
+  const amb = ambiente({ link: linkDaOportunidade([a1]), objetos: { [a1.caminho]: PDF } });
+  await registrar(amb, { assistente: "ChatGPT" });
+  const nota = amb.chamadas.find((c) => c.tabela === "oportunidade_atualizacao")!;
+  assert.equal(
+    (nota.payload as Record<string, unknown>[])[0].descricao,
+    "Arquivos enviados pelo ChatGPT: Edital.pdf"
+  );
+});

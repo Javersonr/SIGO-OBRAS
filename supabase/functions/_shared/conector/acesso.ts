@@ -95,7 +95,7 @@ export const MENSAGEM_NEGACAO: Record<Negacao, string> = {
   chave_invalida: "Chave do conector inválida, expirada ou revogada. Conecte de novo pelo SIGO.",
   usuario_inativo: "Seu usuário no SIGO está desativado.",
   sem_vinculo: "Você não tem mais acesso a esta empresa no SIGO.",
-  empresa_sem_conector: "O conector do Claude não está liberado para esta empresa.",
+  empresa_sem_conector: "O conector (Claude e ChatGPT) não está liberado para esta empresa.",
   sem_modulo: "A assinatura desta empresa não inclui o módulo Oportunidades.",
 };
 

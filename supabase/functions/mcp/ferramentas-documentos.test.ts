@@ -2652,3 +2652,15 @@ test("só a leitura das colunas necessárias: a linha da empresa não passa de c
     ]
   );
 });
+
+test("gerar_declaracoes: pelo ChatGPT, o histórico diz 'pelo ChatGPT' e o usuário 'via ChatGPT'", async () => {
+  const { deps, fake } = cenario();
+  deps.ctx.cliente = "ChatGPT";
+  await executar("gerar_declaracoes", { itens: [{ modelo: "me_epp" }], data: "2026-10-13" }, deps);
+  const historico = fake.chamadas.filter(
+    (c) => c.tabela === "oportunidade_atualizacao" && c.op === "insert"
+  );
+  const linha = (historico[0].payload as Record<string, unknown>[])[0];
+  assert.ok(String(linha.descricao).startsWith("Declarações geradas pelo ChatGPT: "));
+  assert.ok(String(linha.usuario_nome).endsWith("(via ChatGPT)"));
+});

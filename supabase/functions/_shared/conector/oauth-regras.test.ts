@@ -59,6 +59,33 @@ test("validarRegistro: recusa redirect estranho, mistura e metadados errados", (
   assert.equal(validarRegistro({ redirect_uris: [] }).ok, false);
 });
 
+test("validarRegistro: aceita o ChatGPT e não deixa misturar com Claude ou local", () => {
+  const r = validarRegistro({
+    client_name: "ChatGPT",
+    redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "client_secret_basic",
+  });
+  assert.equal(r.ok, true);
+  if (r.ok)
+    assert.deepEqual(r.cliente, {
+      nome: "ChatGPT",
+      redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+      tipo: "chatgpt",
+    });
+  const semNome = validarRegistro({
+    redirect_uris: ["https://chatgpt.com/connector/oauth/abc"],
+  });
+  assert.equal(semNome.ok && semNome.cliente.nome, "ChatGPT");
+  for (const outro of ["https://claude.ai/api/mcp/auth_callback", "http://localhost/callback"]) {
+    const mix = validarRegistro({
+      redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect", outro],
+    });
+    assert.equal(!mix.ok && mix.erro, "invalid_redirect_uri");
+  }
+});
+
 test("validarRegistro: nome sem caracteres de controle e com no máximo 100", () => {
   const r = validarRegistro({
     client_name: "A\u0000B" + "x".repeat(200),
@@ -199,6 +226,7 @@ test("decidirRenovacao: ok, expirada, revogada, reuso (tolerado/revogar), limite
 test("nomeDoApp: claude é sempre 'Claude' (o client_name do DCR nunca aparece)", () => {
   assert.equal(nomeDoApp("oauth", "claude"), "Claude");
   assert.equal(nomeDoApp("oauth", "loopback"), "Programa neste computador");
+  assert.equal(nomeDoApp("oauth", "chatgpt"), "ChatGPT");
   assert.equal(nomeDoApp("manual", null), "Chave do Claude Code");
   // cliente apagado (cliente_id → null) ou tipo desconhecido
   assert.equal(nomeDoApp("oauth", null), "Claude");

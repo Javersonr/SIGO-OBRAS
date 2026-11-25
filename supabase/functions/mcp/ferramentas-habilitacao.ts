@@ -70,6 +70,7 @@ import {
 } from "../_shared/habilitacao/documentos-regras.ts";
 import { normalizarCronograma } from "../_shared/orcamento/cronograma.ts";
 import {
+  assistenteDo,
   GRAVACAO,
   ID_OPORTUNIDADE,
   logarErro,
@@ -491,7 +492,7 @@ const ANEXAR_HABILITACAO: Ferramenta = {
         deps.db,
         id,
         nomeDoUsuario(deps),
-        `Habilitação anexada pelo Claude: ${anexados.length} documento(s) da biblioteca`
+        `Habilitação anexada pelo ${assistenteDo(deps.ctx)}: ${anexados.length} documento(s) da biblioteca`
       );
     }
     return sucesso(
@@ -707,7 +708,7 @@ const ANEXAR_ACERVO: Ferramenta = {
         deps.db,
         id,
         nomeDoUsuario(deps),
-        `Acervo técnico anexado pelo Claude: ${anexados.length} documento(s)`
+        `Acervo técnico anexado pelo ${assistenteDo(deps.ctx)}: ${anexados.length} documento(s)`
       );
     }
     return sucesso(
@@ -731,7 +732,7 @@ const EXTENSOES_EDITAL = ["pdf", "zip", "doc", "docx", "xls", "xlsx"];
 const MENSAGEM_NOME_EDITAL =
   "nome: informe o nome com a extensão .pdf, .zip, .doc, .docx, .xls ou .xlsx.";
 const PROXIMO_PASSO_PDF =
-  'Para o Claude ler este PDF depois pelo SIGO, o usuário clica em "Preparar para o Claude" na aba Arquivos.';
+  'Para o assistente ler este PDF depois pelo SIGO, o usuário clica em "Preparar para o Claude" na aba Arquivos.';
 const AVISO_JA_ANEXADO = "O edital deste link já estava anexado e não mudou.";
 const AVISO_TROCADO_PDF =
   'O edital mudou e foi trocado no lugar: clique de novo em "Preparar para o Claude" nesse arquivo antes de ler.';
@@ -983,7 +984,7 @@ const ANEXAR_EDITAL_POR_URL: Ferramenta = {
       deps.db,
       id,
       nomeDoUsuario(deps),
-      `Edital baixado pelo link pelo Claude: ${nome}`
+      `Edital baixado pelo link pelo ${assistenteDo(deps.ctx)}: ${nome}`
     );
     return sucesso(
       {

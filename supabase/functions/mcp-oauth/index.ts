@@ -638,7 +638,7 @@ async function contexto(body: Obj, uc: UsuarioTela, admin: Admin): Promise<Respo
   const cli = await clienteDoPedido(admin, body.client_id, body.redirect_uri);
   if (!cli) {
     return fail(
-      "Pedido de autorização inválido: aplicativo ou endereço de retorno não reconhecido. Tente conectar de novo pelo Claude.",
+      "Pedido de autorização inválido: aplicativo ou endereço de retorno não reconhecido. Conecte de novo pelo Claude ou pelo ChatGPT; no ChatGPT, se o erro continuar, apague o conector e crie de novo.",
       400
     );
   }
@@ -653,7 +653,7 @@ async function contexto(body: Obj, uc: UsuarioTela, admin: Admin): Promise<Respo
   });
 }
 
-const MSG_SENHA_PROVISORIA = "Troque sua senha provisória antes de conectar o Claude";
+const MSG_SENHA_PROVISORIA = "Troque sua senha provisória antes de conectar o assistente";
 
 async function aprovar(req: Request, body: Obj, uc: UsuarioTela, admin: Admin): Promise<Response> {
   if (uc.senhaProvisoria) return fail(MSG_SENHA_PROVISORIA, 403);
@@ -845,7 +845,7 @@ async function gerarManual(
   if (recusa) return recusa;
   const empresaId = String(body.empresa_id ?? "");
   if (!(await empresasLiberadas(admin, uc.email)).some((e) => e.id === empresaId)) {
-    return fail("O conector do Claude não está liberado para esta empresa.", 403);
+    return fail("O conector (Claude e ChatGPT) não está liberado para esta empresa.", 403);
   }
   // T8 M2: autorização e chave manual numa transação só
   const chave = gerarSegredo(PREFIXO.manual);

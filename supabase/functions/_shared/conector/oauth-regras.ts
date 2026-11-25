@@ -1,7 +1,7 @@
 /**
  * Regras do servidor de autorização OAuth 2.1 do conector do Claude. Puro.
  * RFC 6749 (erros/token), 7591 (DCR), 7636 (PKCE), 8707 (resource),
- * 9207 (iss no redirect). O Claude é cliente PÚBLICO (sem secret).
+ * 9207 (iss no redirect). Claude e ChatGPT são clientes PÚBLICOS (sem secret).
  */
 import { challengeValido } from "./cripto.ts";
 import { classificarRedirect, recursoCanonico, type TipoRedirect } from "./redirect.ts";
@@ -34,6 +34,12 @@ export type ErroOAuth =
 export function erroOAuth(error: ErroOAuth, descricao?: string) {
   return descricao ? { error, error_description: descricao } : { error };
 }
+
+const NOME_PADRAO: Record<TipoRedirect, string> = {
+  claude: "Claude",
+  chatgpt: "ChatGPT",
+  loopback: "Programa neste computador",
+};
 
 export interface ClienteRegistrado {
   nome: string;
@@ -71,7 +77,7 @@ export function validarRegistro(
     return {
       ok: false,
       erro: "invalid_redirect_uri",
-      descricao: "Não misture endereços do Claude e locais",
+      descricao: "Não misture endereços de aplicativos diferentes",
     };
   }
   const gt = c.grant_types;
@@ -97,7 +103,7 @@ export function validarRegistro(
           .trim()
           .slice(0, 100)
       : "";
-  const nome = bruto || (tipo === "claude" ? "Claude" : "Programa neste computador");
+  const nome = bruto || NOME_PADRAO[tipo];
   return { ok: true, cliente: { nome, redirect_uris: uris as string[], tipo } };
 }
 
@@ -112,6 +118,7 @@ export function nomeDoApp(
 ): string {
   if (tipoAutorizacao === "manual") return "Chave do Claude Code";
   if (tipoCliente === "loopback") return "Programa neste computador";
+  if (tipoCliente === "chatgpt") return "ChatGPT";
   return "Claude";
 }
 

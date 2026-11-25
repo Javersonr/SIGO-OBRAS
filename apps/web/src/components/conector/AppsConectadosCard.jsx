@@ -13,7 +13,7 @@ import {
 } from "@/lib/conector";
 
 /**
- * Meu Perfil → Claude (IA): conectar o próprio Claude ao SIGO, gerar chave
+ * Meu Perfil → Claude e ChatGPT (IA): conectar o próprio Claude (ou ChatGPT) ao SIGO, gerar chave
  * para o Claude Code e desconectar. Cada usuário conecta o seu; a empresa
  * precisa estar liberada (SaaS Admin → Conector Claude).
  *
@@ -59,7 +59,7 @@ export default function AppsConectadosCard({ empresaAtiva }) {
   const revogar = async (a) => {
     if (
       !window.confirm(
-        `Desconectar "${a.app}" da empresa ${a.empresa}? O Claude perde o acesso na hora.`
+        `Desconectar "${a.app}" da empresa ${a.empresa}? O aplicativo perde o acesso na hora.`
       )
     ) {
       return;
@@ -99,18 +99,19 @@ export default function AppsConectadosCard({ empresaAtiva }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Bot className="w-5 h-5" /> Claude (IA)
+          <Bot className="w-5 h-5" /> Claude e ChatGPT (IA)
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-slate-600">
-          Conecte o seu Claude ao SIGO para analisar editais e cadastrar o acervo técnico. O Claude
-          só acessa a empresa escolhida na autorização, e você pode desconectar quando quiser.
+          Conecte o seu Claude ou o seu ChatGPT ao SIGO para analisar editais e cadastrar o acervo
+          técnico. O assistente só acessa a empresa escolhida na autorização, e você pode
+          desconectar quando quiser.
         </p>
 
         {erroCarga && (
           <p className="text-xs text-slate-500">
-            Não foi possível carregar as conexões do Claude.{" "}
+            Não foi possível carregar as conexões.{" "}
             <button type="button" className="underline" onClick={carregar} disabled={carregando}>
               Tentar de novo
             </button>
@@ -119,7 +120,7 @@ export default function AppsConectadosCard({ empresaAtiva }) {
 
         {!dados ? null : !liberada ? (
           <p className="text-sm text-slate-500">
-            Para conectar um Claude novo, entre numa empresa com o conector liberado. Você ainda
+            Para conectar um assistente novo, entre numa empresa com o conector liberado. Você ainda
             pode desconectar as conexões abaixo.
           </p>
         ) : (
@@ -143,6 +144,15 @@ export default function AppsConectadosCard({ empresaAtiva }) {
               )}
               Gerar chave do Claude Code
             </Button>
+            <Button variant="outline" onClick={() => copiar(URL_MCP, "Endereço do conector")}>
+              <Copy className="w-4 h-4 mr-2" /> Endereço para o ChatGPT
+            </Button>
+            <p className="w-full text-xs text-slate-500">
+              No ChatGPT (site), adicione um servidor MCP personalizado com esse endereço e entre no
+              SIGO quando ele pedir (em conta de empresa, o administrador do ChatGPT precisa
+              liberar). O ChatGPT costuma pedir confirmação antes de gravar. Se ele disser que o
+              aplicativo não é reconhecido, apague o conector no ChatGPT e crie de novo.
+            </p>
           </div>
         )}
 
