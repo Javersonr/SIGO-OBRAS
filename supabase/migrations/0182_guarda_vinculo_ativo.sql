@@ -225,6 +225,12 @@ grant execute on function public.sigo_pre_request() to anon, authenticated, serv
 -- bane nem derruba (inserir um cadastro só pode aumentar o acesso).
 -- Cada passo tem o próprio bloco de exceção: desativar um usuário nunca falha
 -- por causa do Auth, e a falha de um passo não desfaz os outros.
+
+-- Um rascunho desta função tinha 4 argumentos. Se ele existir no banco, as
+-- chamadas dos gatilhos ficam ambíguas (42725) e toda escrita em
+-- usuario_empresa/usuario_custom cai: tira antes de criar a de 5.
+drop function if exists public.sigo_sincroniza_auth_do_usuario(text, uuid, boolean, uuid);
+
 create or replace function public.sigo_sincroniza_auth_do_usuario(
   p_email text,
   p_empresa_id uuid,

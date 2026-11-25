@@ -369,6 +369,8 @@ begin
   perform public.smoke_lote3_pre_request('erro inesperado (a guarda engole e deixa passar)', null);
   reset role;
   v_n := v_n + 1;
+  -- o token inválido não pode ficar valendo para o resto do teste
+  perform set_config('request.jwt.claims', '', true);
   raise notice '[guarda] OK linha apagada não vale; erro inesperado não derruba a requisição';
 
   -- 2. BLOQUEIO NO AUTH ==========================================================================================
