@@ -10,6 +10,7 @@ import {
   ehLimiteDoAuth,
   revogarSessoesAuth,
   senhaAleatoriaAuth,
+  sessaoDoLogin,
 } from "./sessoes-auth.ts";
 
 // Dados sintéticos.
@@ -151,6 +152,94 @@ test("revogarSessoesAuth: erro do Auth é lançado (o chamador registra e segue)
   await assert.rejects(revogarSessoesAuth(admin, { email: "x@exemplo.test", authUserId: AUTH_ID }));
 });
 
+// ------------------------------------------------------------ sessaoDoLogin (revisão E1)
+const sessaoDe = (id: string, token = "token-sintetico-novo") => ({
+  access_token: token,
+  user: { id },
+});
+const OUTRO_ID = "00000000-0000-4000-8000-0000000000b2";
+
+const login = (admin: unknown, emitir: () => Promise<unknown>, empresaAnterior: string | null) =>
+  sessaoDoLogin(admin, {
+    emitir,
+    authUserId: AUTH_ID,
+    email: "fulano@exemplo.test",
+    empresaAnterior,
+    empresaNova: EMPRESA_B,
+  });
+
+test("sessaoDoLogin: empresa mudou → emite e derruba as OUTRAS com o token novo", async () => {
+  const admin = adminFalso();
+  const s = await login(admin, async () => sessaoDe(AUTH_ID), EMPRESA_A);
+  assert.equal(s.user.id, AUTH_ID);
+  assert.deepEqual(admin.chamadas, [{ fn: "signOut", args: ["token-sintetico-novo", "others"] }]);
+});
+
+test("sessaoDoLogin: mesma empresa ou primeira sessão → só emite", async () => {
+  for (const anterior of [EMPRESA_B, null]) {
+    const admin = adminFalso();
+    await login(admin, async () => sessaoDe(AUTH_ID), anterior);
+    assert.deepEqual(admin.chamadas, []);
+  }
+});
+
+test("sessaoDoLogin: emissão falhou e a empresa mudou → derruba TODAS antes de relançar", async () => {
+  const admin = adminFalso();
+  const erro = Object.assign(new Error("limite"), { status: 429 });
+  await assert.rejects(
+    login(admin, () => Promise.reject(erro), EMPRESA_A),
+    (e) => e === erro
+  );
+  assert.equal(admin.chamadas.length, 1);
+  assert.equal(admin.chamadas[0].fn, "updateUserById");
+  assert.equal(admin.chamadas[0].args[0], AUTH_ID);
+});
+
+test("sessaoDoLogin: emissão falhou na mesma empresa → não mexe nas sessões", async () => {
+  const admin = adminFalso();
+  await assert.rejects(login(admin, () => Promise.reject(new Error("rede")), EMPRESA_B));
+  assert.deepEqual(admin.chamadas, []);
+});
+
+test("sessaoDoLogin: revogar falhando não esconde o erro original", async () => {
+  const admin = adminFalso({ updateErro: { message: "fora do ar" } });
+  const erro = new Error("rede");
+  const { logs } = await semConsoleError(async () => {
+    await assert.rejects(
+      login(admin, () => Promise.reject(erro), EMPRESA_A),
+      (e) => e === erro
+    );
+  });
+  assert.ok(logs.length > 0);
+});
+
+test("sessaoDoLogin: sessão de OUTRA conta é encerrada (local) e as do usuário caem se a empresa mudou", async () => {
+  const admin = adminFalso();
+  await assert.rejects(
+    login(admin, async () => sessaoDe(OUTRO_ID, "token-sintetico-alheio"), EMPRESA_A),
+    /não pertence/
+  );
+  assert.deepEqual(admin.chamadas[0], {
+    fn: "signOut",
+    args: ["token-sintetico-alheio", "local"],
+  });
+  assert.equal(admin.chamadas[1].fn, "updateUserById");
+  assert.equal(admin.chamadas[1].args[0], AUTH_ID);
+
+  // mesma empresa: só encerra a sessão alheia; encerrar falhando não lança outra coisa
+  const mesma = adminFalso({ signOut: () => Promise.reject(new Error("x")) });
+  await semConsoleError(async () => {
+    await assert.rejects(
+      login(mesma, async () => sessaoDe(OUTRO_ID), EMPRESA_B),
+      /não pertence/
+    );
+  });
+  assert.deepEqual(
+    mesma.chamadas.map((c) => c.fn),
+    ["signOut"]
+  );
+});
+
 // ------------------------------------------------------------ ehLimiteDoAuth
 test("ehLimiteDoAuth: reconhece o 429 do GoTrue", () => {
   assert.equal(ehLimiteDoAuth({ status: 429, message: "rate limit" }), true);
@@ -161,7 +250,28 @@ test("ehLimiteDoAuth: reconhece o 429 do GoTrue", () => {
 
 // ------------------------------------------------------------ guarda do código
 // O ponto do Lote 3: a senha do SIGO nunca mais vai para o Auth. Varre o código das funções (sem os
-// testes) e só aceita `password:` com a senha aleatória; `signInWithPassword` não pode voltar.
+// testes) e só aceita `password` com a senha aleatória — inclusive a chave entre aspas e a forma
+// curta `{ password }`; `signInWithPassword` não pode voltar.
+function problemasDeSenha(texto: string): string[] {
+  const achados: string[] = [];
+  if (/signInWithPassword/.test(texto)) achados.push("signInWithPassword");
+  for (const m of texto.matchAll(/(?:["'`]password["'`]|\bpassword)\s*:\s*([^,}\n]+)/g)) {
+    if (m[1].trim() !== "senhaAleatoriaAuth()") achados.push(`password: ${m[1].trim()}`);
+  }
+  for (const _ of texto.matchAll(/[{,]\s*password\s*(?=[,}])/g)) achados.push("{ password }");
+  return achados;
+}
+
+test("guarda: reconhece as formas de mandar senha (valor, aspas, forma curta)", () => {
+  assert.deepEqual(problemasDeSenha("updateUserById(id, { password: senhaAleatoriaAuth() })"), []);
+  assert.deepEqual(problemasDeSenha("createUser({ email, password: senha })"), ["password: senha"]);
+  assert.deepEqual(problemasDeSenha('x({ "password": senha })'), ["password: senha"]);
+  assert.deepEqual(problemasDeSenha("x({ 'password': opts.senha })"), ["password: opts.senha"]);
+  assert.deepEqual(problemasDeSenha("updateUserById(id, { email, password })"), ["{ password }"]);
+  assert.deepEqual(problemasDeSenha("x({ password, email_confirm: true })"), ["{ password }"]);
+  assert.deepEqual(problemasDeSenha("anon.auth.signInWithPassword(c)"), ["signInWithPassword"]);
+});
+
 test("nenhuma função envia ao Auth outra senha que não a aleatória", () => {
   const raiz = join(dirname(fileURLToPath(import.meta.url)), "..");
   const arquivos: string[] = [];
@@ -176,13 +286,8 @@ test("nenhuma função envia ao Auth outra senha que não a aleatória", () => {
   andar(raiz);
   const problemas: string[] = [];
   for (const arq of arquivos) {
-    const texto = readFileSync(arq, "utf8");
     const rel = relative(raiz, arq).replace(/\\/g, "/");
-    if (/signInWithPassword/.test(texto)) problemas.push(`${rel}: signInWithPassword`);
-    for (const m of texto.matchAll(/\bpassword\s*:\s*([^,}\n]+)/g)) {
-      if (m[1].trim() !== "senhaAleatoriaAuth()")
-        problemas.push(`${rel}: password: ${m[1].trim()}`);
-    }
+    for (const p of problemasDeSenha(readFileSync(arq, "utf8"))) problemas.push(`${rel}: ${p}`);
   }
   assert.deepEqual(problemas, []);
 });

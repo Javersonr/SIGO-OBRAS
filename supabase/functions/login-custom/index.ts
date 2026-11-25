@@ -44,9 +44,11 @@ import {
 // Login certo devolve a do IP (escritório inteiro atrás de um NAT) e a do
 // e-mail, e zera a do par. O bloqueio fino é o do PAR: um terceiro errando a
 // senha de alguém tranca só o par dele, não a conta da vítima (C-05). O teto
-// geral da conta segura a força bruta distribuída. Resíduo assumido: quem tiver
-// muitos endereços diferentes ainda alcança esse teto geral e tranca a conta
-// por até 15 min.
+// geral da conta segura a força bruta distribuída. Barrado no par, o pedido
+// não soma na conta (consumo em duas fases), então cada endereço põe no máximo
+// 8 erros por janela no teto geral. Resíduo assumido: com 7 endereços
+// diferentes (7 × 8 = 56 > 50; IPv6 conta por /64) o atacante ainda tranca a
+// conta por até 15 min.
 const JANELA_SEG = 15 * 60;
 const MAX_POR_IP = 30;
 const MAX_POR_PAR = 8;

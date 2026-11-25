@@ -17,12 +17,7 @@
  * seguir o login como antes (sem sessão).
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import {
-  derrubarOutrasSessoes,
-  deveDerrubarOutrasSessoes,
-  findAuthUserIdByEmail,
-  senhaAleatoriaAuth,
-} from "./sessoes-auth.ts";
+import { findAuthUserIdByEmail, senhaAleatoriaAuth, sessaoDoLogin } from "./sessoes-auth.ts";
 
 // Reexporta para quem já importava daqui.
 export { findAuthUserIdByEmail, senhaAleatoriaAuth };
@@ -210,12 +205,14 @@ export async function montarSessao(
   }
   // Pelo e-mail da PRÓPRIA conta do Auth (o do cadastro pode divergir) e
   // conferindo o id: o magic link nunca pode abrir a sessão de outra conta.
-  const session = await emitirSessaoSemSenha(admin, conta.emailAuth || opts.email);
-  if (!session?.access_token || session.user?.id !== conta.authUserId) {
-    throw new Error("sessão emitida não pertence ao usuário do login");
-  }
-  if (deveDerrubarOutrasSessoes(conta.empresaAnterior, opts.empresa_id)) {
-    await derrubarOutrasSessoes(admin, session.access_token);
-  }
-  return session;
+  // sessaoDoLogin decide a derrubada das outras sessões ANTES de emitir e cuida
+  // das falhas (ver lá).
+  const emailAuth = conta.emailAuth || opts.email;
+  return await sessaoDoLogin(admin, {
+    emitir: () => emitirSessaoSemSenha(admin, emailAuth),
+    authUserId: conta.authUserId,
+    email: emailAuth,
+    empresaAnterior: conta.empresaAnterior,
+    empresaNova: opts.empresa_id,
+  });
 }

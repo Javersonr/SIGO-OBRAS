@@ -7,7 +7,7 @@
  * admin-side (auth-bridge.emitirSessaoSemSenha).
  *
  * Fatos do GoTrue em que isto se apoia:
- *  - `admin.updateUserById(id, { password })` encerra TODAS as sessões do
+ *  - `admin.updateUserById` com senha nova encerra TODAS as sessões do
  *    usuário — é o "logout por id" que a API não oferece;
  *  - `admin.signOut(jwt, "others")` encerra as outras sessões do dono do jwt e
  *    mantém a dele.
@@ -104,6 +104,63 @@ export async function revogarSessoesAuth(
   if (!id) return; // sem espelho no Auth = nenhuma sessão emitida
   const { error } = await admin.auth.admin.updateUserById(id, { password: senhaAleatoriaAuth() });
   if (error) throw error;
+}
+
+// deno-lint-ignore no-explicit-any
+type Sessao = any;
+
+/**
+ * Emite a sessão do login com as salvaguardas de aparelhos. Quando chega aqui o
+ * app_metadata JÁ foi gravado com a empresa nova, então a decisão de derrubar
+ * as outras sessões é tomada ANTES de emitir: se a emissão falhar (429, rede)
+ * ou a sessão vier de outra conta, as sessões caem TODAS (revogarSessoesAuth) —
+ * senão as dos outros aparelhos herdariam a empresa nova no refresh, e no
+ * próximo login a empresa gravada já seria a nova e elas nunca mais cairiam.
+ * Nesse caminho o usuário está sem sessão mesmo, então derrubar todas não tira
+ * nada dele. Sessão emitida para outra conta é encerrada (best-effort) antes do
+ * erro. O erro original sempre sobe (o login-custom decide a resposta).
+ */
+export async function sessaoDoLogin(
+  admin: Admin,
+  opts: {
+    emitir: () => Promise<Sessao>;
+    authUserId: string;
+    email: string;
+    empresaAnterior: string | null;
+    empresaNova: string;
+  }
+): Promise<Sessao> {
+  const derrubar = deveDerrubarOutrasSessoes(opts.empresaAnterior, opts.empresaNova);
+  const revogarTodas = async () => {
+    if (!derrubar) return;
+    try {
+      await revogarSessoesAuth(admin, { email: opts.email, authUserId: opts.authUserId });
+    } catch (e) {
+      console.error("[sessoes-auth] revogar sessões após falha:", (e as Error)?.message);
+    }
+  };
+
+  let session: Sessao;
+  try {
+    session = await opts.emitir();
+  } catch (e) {
+    await revogarTodas();
+    throw e;
+  }
+  if (!session?.access_token || session.user?.id !== opts.authUserId) {
+    if (session?.access_token) {
+      try {
+        const { error } = await admin.auth.admin.signOut(session.access_token, "local");
+        if (error) console.error("[sessoes-auth] encerrar sessão alheia:", error.message);
+      } catch (e) {
+        console.error("[sessoes-auth] encerrar sessão alheia:", (e as Error)?.message);
+      }
+    }
+    await revogarTodas();
+    throw new Error("sessão emitida não pertence ao usuário do login");
+  }
+  if (derrubar) await derrubarOutrasSessoes(admin, session.access_token);
+  return session;
 }
 
 /** O GoTrue recusou por limite de requisições (HTTP 429)? */

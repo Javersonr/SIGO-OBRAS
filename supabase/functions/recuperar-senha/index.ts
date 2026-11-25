@@ -36,8 +36,10 @@ const JANELA_TENTATIVAS_MIN = 60;
 // Pedidos por hora: 10 por IP, 3 por par e-mail + rede, 8 por e-mail no total.
 // O freio fino é o do par: um terceiro pedindo códigos para o e-mail de alguém
 // esgota só o par dele, e a vítima ainda pede o dela de outra rede (C-05).
-// Resíduo assumido: quem tiver muitos endereços diferentes ainda alcança o teto
-// geral do e-mail.
+// Barrado no par, o pedido não soma no e-mail (consumo em duas fases): cada
+// endereço põe no máximo 3 pedidos por hora no teto geral. Resíduo assumido:
+// com 3 endereços diferentes (3 × 3 = 9 > 8; IPv6 conta por /64) o atacante
+// ainda tranca a recuperação do e-mail por até 1 hora.
 const JANELA_PEDIDOS_SEG = 60 * 60;
 const MAX_PEDIDOS_POR_IP = 10;
 const MAX_PEDIDOS_POR_PAR = 3;

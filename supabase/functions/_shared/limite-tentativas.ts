@@ -9,9 +9,13 @@
  *
  * Tipo "par" (conta + rede): a chave junta a conta e o MESMO IP normalizado do
  * limite "ip" da lista (IP desconhecido = marcador fixo `sem-ip`, um balde só,
- * que falha para o lado seguro). Assim um terceiro errando a senha de alguém
- * tranca só o par dele, não a conta da vítima (C-05). Cada limite escolhe o que
- * acontece no acerto (`aoAcertar`); o padrão por tipo mantém quem já usava.
+ * que falha para o lado seguro). Com "par" na lista o consumo é em duas fases
+ * (ip + par; depois a conta): barrado no par, o pedido NÃO soma na conta. Assim
+ * cada endereço põe no máximo `max` do par por janela no teto geral da conta, e
+ * um terceiro errando a senha de alguém tranca só o par dele (C-05); para
+ * trancar a conta são precisos vários endereços (ceil((teto da conta + 1) / max
+ * do par)). Cada limite escolhe o que acontece no acerto (`aoAcertar`); o
+ * padrão por tipo mantém quem já usava.
  *
  * Chaves vão para o banco como SHA-256 de "escopo:tipo:valor" — IP e e-mail
  * nunca ficam gravados em claro. Sem imports de URL: roda no Node p/ teste.
@@ -148,19 +152,49 @@ export async function consumirTentativa(
   });
   if (chaves.length === 0) return { permitido: true, chaves: porTipo, aoAcertar };
 
-  const { data, error } = await admin.rpc("auth_rate_limit_consumir", {
-    p_chaves: chaves,
-    p_limites: ativos.map((l) => l.max),
-    p_janela_seg: janelaSeg,
-  });
-  if (error) {
-    console.error(`[limite-tentativas] ${escopo}: limitador indisponível:`, error.message);
-    if (opcoes.falharFechado) {
-      return { permitido: false, indisponivel: true, chaves: porTipo, aoAcertar };
+  /** Uma ida à RPC: true/false = veredito; null = limitador fora do ar. */
+  const consumir = async (indices: number[]): Promise<boolean | null> => {
+    if (indices.length === 0) return true;
+    const { data, error } = await admin.rpc("auth_rate_limit_consumir", {
+      p_chaves: indices.map((i) => chaves[i]),
+      p_limites: indices.map((i) => ativos[i].max),
+      p_janela_seg: janelaSeg,
+    });
+    if (error) {
+      console.error(`[limite-tentativas] ${escopo}: limitador indisponível:`, error.message);
+      return null;
     }
-    return { permitido: true, chaves: porTipo, aoAcertar };
+    return data !== false;
+  };
+  const negado = (indisponivel: boolean): Consumo =>
+    indisponivel
+      ? { permitido: false, indisponivel: true, chaves: porTipo, aoAcertar }
+      : { permitido: false, chaves: porTipo, aoAcertar };
+
+  // Sem "par": uma chamada só, exatamente como antes.
+  const todos = ativos.map((_, i) => i);
+  if (!ativos.some((l) => l.tipo === "par")) {
+    const r = await consumir(todos);
+    if (r === null) {
+      return opcoes.falharFechado ? negado(true) : { permitido: true, chaves: porTipo, aoAcertar };
+    }
+    return r ? { permitido: true, chaves: porTipo, aoAcertar } : negado(false);
   }
-  return { permitido: data !== false, chaves: porTipo, aoAcertar };
+
+  // Com "par": DUAS fases. A RPC soma em todas as chaves que recebe, mesmo
+  // quando nega; numa chamada só, um endereço barrado no par seguiria subindo
+  // o contador da conta até trancá-la para todo mundo. Então a conta só conta
+  // as tentativas que passaram pelo freio fino (ip + par). Uma rajada paralela
+  // pode passar do teto da conta por poucas unidades — aceitável.
+  const fase1 = todos.filter((i) => ativos[i].tipo !== "conta");
+  const fase2 = todos.filter((i) => ativos[i].tipo === "conta");
+  const r1 = await consumir(fase1);
+  if (r1 === false) return negado(false);
+  if (r1 === null && opcoes.falharFechado) return negado(true);
+  const r2 = await consumir(fase2);
+  if (r2 === false) return negado(false);
+  if (r2 === null && opcoes.falharFechado) return negado(true);
+  return { permitido: true, chaves: porTipo, aoAcertar };
 }
 
 /**

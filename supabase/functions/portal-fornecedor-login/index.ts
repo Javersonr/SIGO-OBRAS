@@ -45,8 +45,10 @@ import {
 // A cada 15 min (mesmos números do login-custom): 30 por IP; 8 por par
 // e-mail + rede; 50 por e-mail no total. Login certo devolve a do IP e a do
 // e-mail e zera a do par: um terceiro errando a senha do fornecedor tranca só
-// o par dele (C-05). Resíduo assumido: quem tiver muitos endereços diferentes
-// ainda alcança o teto geral do e-mail.
+// o par dele (C-05). Barrado no par, o pedido não soma no e-mail (consumo em
+// duas fases): cada endereço põe no máximo 8 erros por janela no teto geral.
+// Resíduo assumido: com 7 endereços diferentes (7 × 8 = 56 > 50; IPv6 conta
+// por /64) o atacante ainda tranca o e-mail por até 15 min.
 const JANELA_SEG = 15 * 60;
 const MAX_POR_IP = 30;
 const MAX_POR_PAR = 8;

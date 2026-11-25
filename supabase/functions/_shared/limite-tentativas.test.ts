@@ -175,12 +175,11 @@ test("par: chave = conta + o MESMO IP do limite 'ip'; outra rede = outro balde",
   assert.equal(a.r.chaves.par, await chaveLimite("login", "par", `fulano@exemplo.test|200.1.2.3`));
   assert.notEqual(a.r.chaves.par, a.r.chaves.conta);
   assert.notEqual(a.r.chaves.par, a.r.chaves.ip);
-  assert.deepEqual(a.admin.chamadas[0].args.p_limites, [30, 8, 50]);
-  assert.deepEqual(a.admin.chamadas[0].args.p_chaves, [
-    a.r.chaves.ip,
-    a.r.chaves.par,
-    a.r.chaves.conta,
-  ]);
+  // duas fases: ip + par primeiro, a conta depois
+  assert.deepEqual(a.admin.chamadas[0].args.p_limites, [30, 8]);
+  assert.deepEqual(a.admin.chamadas[0].args.p_chaves, [a.r.chaves.ip, a.r.chaves.par]);
+  assert.deepEqual(a.admin.chamadas[1].args.p_limites, [50]);
+  assert.deepEqual(a.admin.chamadas[1].args.p_chaves, [a.r.chaves.conta]);
 
   const b = await consumir("198.51.100.7");
   assert.notEqual(b.r.chaves.par, a.r.chaves.par);
@@ -264,6 +263,145 @@ test("aoAcertar: o limite escolhe devolver, zerar ou manter, e o consumo carrega
     aoAcertar: { conta: "manter" },
   });
   assert.equal(nada.chamadas.length, 0);
+});
+
+// ------------------------------------------------------------ duas fases com "par" (revisão E1)
+/**
+ * RPC simulada que se comporta como a real (0112): soma 1 em TODAS as chaves recebidas, mesmo
+ * quando nega, e nega se alguma passou do seu teto. Janela única (o teste inteiro cabe nela).
+ */
+function rpcComoAReal() {
+  const contagem = new Map<string, number>();
+  const chamadas: string[][] = [];
+  return {
+    contagem,
+    chamadas,
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      if (fn !== "auth_rate_limit_consumir") return { data: null, error: null };
+      const chaves = args.p_chaves as string[];
+      const limites = args.p_limites as number[];
+      chamadas.push(chaves);
+      let ok = true;
+      chaves.forEach((k, i) => {
+        const n = (contagem.get(k) ?? 0) + 1;
+        contagem.set(k, n);
+        if (n > limites[i]) ok = false;
+      });
+      return { data: ok, error: null };
+    },
+  };
+}
+
+const tentarLogin = (admin: unknown, ip: string, email = "vitima@exemplo.test") =>
+  consumirTentativa(admin, "login", 900, [
+    { tipo: "ip", valor: ip, max: 30 },
+    { tipo: "par", valor: email, max: 8 },
+    { tipo: "conta", valor: email, max: 50, aoAcertar: "devolver" },
+  ]);
+
+test("duas fases: 60 erros de UM IP não trancam o mesmo e-mail vindo de outro IP", async () => {
+  const admin = rpcComoAReal();
+  let negadas = 0;
+  for (let i = 0; i < 60; i++) if (!(await tentarLogin(admin, "203.0.113.9")).permitido) negadas++;
+  assert.equal(negadas, 52); // as 8 primeiras passam pelo par; o resto é barrado
+  const daVitima = await tentarLogin(admin, "198.51.100.7");
+  assert.equal(daVitima.permitido, true);
+  // a conta só contou o que passou pelo freio fino: 8 do atacante + 1 da vítima
+  assert.equal(admin.contagem.get(daVitima.chaves.conta!), 9);
+});
+
+test("duas fases: cada IP soma no máximo o max do par na conta; só vários endereços trancam", async () => {
+  const admin = rpcComoAReal();
+  const chaveConta = await chaveLimite("login", "conta", "vitima@exemplo.test");
+  // 6 endereços × 20 erros: cada um contribui com 8 → 48, ainda abaixo do teto 50
+  for (let e = 1; e <= 6; e++) {
+    for (let i = 0; i < 20; i++) await tentarLogin(admin, `203.0.113.${e}`);
+    assert.equal(admin.contagem.get(chaveConta), 8 * e);
+  }
+  assert.equal((await tentarLogin(admin, "198.51.100.7")).permitido, true); // 49
+  // o 7º endereço passa do teto da conta (7 × 8 = 56 > 50)
+  for (let i = 0; i < 8; i++) await tentarLogin(admin, "203.0.113.7");
+  assert.equal((await tentarLogin(admin, "198.51.100.8")).permitido, false);
+});
+
+test("duas fases: recuperação (par 3, conta 8) — um IP não tranca; três endereços sim", async () => {
+  const admin = rpcComoAReal();
+  const pedir = (ip: string) =>
+    consumirTentativa(admin, "recuperar-senha", 3600, [
+      { tipo: "ip", valor: ip, max: 10 },
+      { tipo: "par", valor: "vitima@exemplo.test", max: 3 },
+      { tipo: "conta", valor: "vitima@exemplo.test", max: 8 },
+    ]);
+  for (let i = 0; i < 10; i++) await pedir("203.0.113.1");
+  assert.equal((await pedir("198.51.100.7")).permitido, true); // conta em 4
+  // segundo IP da vítima: já gastou 1; mais 2 do par → conta em 6; um terceiro endereço passa de 8
+  for (let i = 0; i < 2; i++) await pedir("198.51.100.7");
+  for (let i = 0; i < 3; i++) await pedir("203.0.113.2");
+  assert.equal((await pedir("192.0.2.50")).permitido, false);
+});
+
+test("duas fases: barrado na fase 1 não chama a fase 2; chaves trazem as duas fases", async () => {
+  const admin = rpcComoAReal();
+  for (let i = 0; i < 8; i++) await tentarLogin(admin, "203.0.113.9");
+  const antes = admin.chamadas.length;
+  const r = await tentarLogin(admin, "203.0.113.9");
+  assert.equal(r.permitido, false);
+  assert.equal(admin.chamadas.length, antes + 1);
+  assert.deepEqual(admin.chamadas.at(-1), [r.chaves.ip, r.chaves.par]);
+  assert.ok(r.chaves.conta);
+  // permitido: duas chamadas, a segunda só com a conta
+  const ok = await tentarLogin(admin, "198.51.100.7");
+  assert.deepEqual(admin.chamadas.slice(-2), [[ok.chaves.ip, ok.chaves.par], [ok.chaves.conta]]);
+});
+
+test("sem 'par' na lista: uma chamada só, como antes", async () => {
+  const admin = rpcComoAReal();
+  const r = await consumirTentativa(admin, "login", 900, [
+    { tipo: "ip", valor: "203.0.113.9", max: 30 },
+    { tipo: "conta", valor: "a@exemplo.test", max: 8 },
+  ]);
+  assert.equal(r.permitido, true);
+  assert.deepEqual(admin.chamadas, [[r.chaves.ip, r.chaves.conta]]);
+});
+
+test("duas fases: falharFechado vale nas duas fases; sem ele, erro libera", async () => {
+  const erroNa = (fase: number) => {
+    let n = 0;
+    return {
+      rpc: async () => {
+        n++;
+        return n === fase
+          ? { data: null, error: { message: "fora do ar" } }
+          : { data: true, error: null };
+      },
+    };
+  };
+  const original = console.error;
+  console.error = () => {};
+  try {
+    for (const fase of [1, 2]) {
+      const fechado = await consumirTentativa(
+        erroNa(fase),
+        "x",
+        900,
+        [
+          { tipo: "par", valor: "a@exemplo.test", max: 8 },
+          { tipo: "conta", valor: "a@exemplo.test", max: 50 },
+        ],
+        { falharFechado: true }
+      );
+      assert.equal(fechado.permitido, false, `fase ${fase}`);
+      assert.equal(fechado.indisponivel, true, `fase ${fase}`);
+      const aberto = await consumirTentativa(erroNa(fase), "x", 900, [
+        { tipo: "par", valor: "a@exemplo.test", max: 8 },
+        { tipo: "conta", valor: "a@exemplo.test", max: 50 },
+      ]);
+      assert.equal(aberto.permitido, true, `fase ${fase}`);
+      assert.ok(!aberto.indisponivel);
+    }
+  } finally {
+    console.error = original;
+  }
 });
 
 test("consumirTentativa: com falharFechado, limitador com erro NEGA (conector do Claude)", async () => {
