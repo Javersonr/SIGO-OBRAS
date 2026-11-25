@@ -15,7 +15,7 @@ import {
 /**
  * Meu Perfil → Claude e ChatGPT (IA): conectar o próprio Claude (ou ChatGPT) ao SIGO, gerar chave
  * para o Claude Code e desconectar. Cada usuário conecta o seu; a empresa
- * precisa estar liberada (SaaS Admin → Conector Claude).
+ * precisa estar liberada (SaaS Admin → Conector de IA).
  *
  * Piloto: o card NÃO aparece quando a empresa ativa não está liberada — a não
  * ser que o usuário já tenha conexões (de outra empresa), para poder sempre
