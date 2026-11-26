@@ -13,16 +13,122 @@
  */
 import { createClient as createSupaClient } from "@sigoobras/sdk";
 import { ehBase44 } from "@/lib/anexo-ref";
+import {
+  deveIrParaLogin,
+  deveTratarRecusa,
+  guardarAvisoDoLogin,
+  temIdentidadeInterna,
+} from "@/lib/acesso-desativado";
+import { ehPaginaPublica, paginaDoCaminho } from "@/lib/paginas-publicas";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
+// ---------------------------------------------------------------------------
+// Acesso tirado pelo servidor (Lote 3, C-02): quem é desativado, vira "Cliente"
+// ou perde o super admin cai NA HORA, com aviso, e volta ao login.
+// ---------------------------------------------------------------------------
+// Logout do próprio app em andamento (encerrarSessao): o SIGNED_OUT dele não é
+// "sessão encerrada pelo servidor".
+let saidaPeloApp = false;
+// Já está levando ao login: age uma vez só (várias requisições em voo recebem a
+// recusa juntas) e o SIGNED_OUT do próprio encerramento não dispara de novo.
+let levandoAoLogin = false;
+
+/** Página atual é pública ou portal? Sem `window` (ou erro), não age: trata como pública. */
+function paginaPublicaAgora() {
+  try {
+    return ehPaginaPublica(paginaDoCaminho(window.location.pathname));
+  } catch {
+    return true;
+  }
+}
+
+function identidadeInternaNaAba() {
+  try {
+    return temIdentidadeInterna(sessionStorage.getItem("custom_auth"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Limpa a identidade da tela, deixa o aviso para a página de login e vai para
+ * ela com recarga completa (zera o estado do React e os pedidos em voo). O login
+ * é página pública: lá nada disto age de novo, então não há laço.
+ * `encerrar`: encerra antes a sessão local do Supabase (na recusa da guarda; no
+ * SIGNED_OUT ela já acabou). Espera no máximo 3 s: rede travada não segura a
+ * pessoa na tela.
+ */
+async function levarAoLogin(codigoAviso, encerrar) {
+  if (levandoAoLogin) return;
+  levandoAoLogin = true;
+  try {
+    sessionStorage.removeItem("custom_auth");
+    sessionStorage.removeItem("empresa_ativa");
+  } catch {
+    /* ok */
+  }
+  if (typeof sessionStorage !== "undefined") guardarAvisoDoLogin(sessionStorage, codigoAviso);
+  if (encerrar) {
+    await Promise.race([encerrarSessao(), new Promise((ok) => setTimeout(ok, 3000))]);
+  }
+  window.location.replace("/EntrarSistema");
+}
+
+/**
+ * `fetch` do cliente Supabase: o ponto único por onde passa toda chamada da
+ * Data API. Só olha o corpo das respostas 403 (cópia, a resposta segue intacta
+ * para quem pediu); um 403 comum de RLS segue o tratamento de sempre.
+ */
+async function fetchComGuardaDeAcesso(entrada, opcoes) {
+  const resposta = await fetch(entrada, opcoes);
+  if (resposta.status === 403 && !levandoAoLogin) {
+    let corpo = null;
+    try {
+      corpo = await resposta.clone().json();
+    } catch {
+      /* corpo não-JSON: não é a recusa da guarda */
+    }
+    if (
+      deveTratarRecusa({
+        status: resposta.status,
+        corpo,
+        paginaPublica: paginaPublicaAgora(),
+        jaTratando: levandoAoLogin,
+      })
+    ) {
+      levarAoLogin("acesso_desativado", true);
+    }
+  }
+  return resposta;
+}
+
 const supa =
-  supabaseUrl && supabaseAnonKey ? createSupaClient({ supabaseUrl, supabaseAnonKey }) : null;
+  supabaseUrl && supabaseAnonKey
+    ? createSupaClient({ supabaseUrl, supabaseAnonKey, fetch: fetchComGuardaDeAcesso })
+    : null;
 
 if (!supa) {
   console.error("[sigoClient] VITE_SUPABASE_URL/ANON_KEY ausentes — backend indisponível");
 }
+
+// Sessão encerrada pelo servidor (o gatilho da 0182 apaga as sessões no Auth e
+// o refresh falha) ou logout em outra aba deste navegador: o supabase-js emite
+// SIGNED_OUT. O callback roda dentro do lock do Auth: aqui só se mexe em
+// armazenamento e na URL, nunca no supabase.
+supa?._supabase?.auth.onAuthStateChange((evento) => {
+  if (
+    deveIrParaLogin({
+      evento,
+      temIdentidade: identidadeInternaNaAba(),
+      paginaPublica: paginaPublicaAgora(),
+      logoutProprio: saidaPeloApp || levandoAoLogin,
+    })
+  ) {
+    levarAoLogin("sessao_terminou", false);
+  }
+});
 
 // Funções migradas pra Edge Functions Supabase (camelCase → kebab-case)
 const SUPABASE_FUNCTIONS_REWRITE = {
@@ -275,12 +381,17 @@ export async function aplicarSessao(session) {
 /**
  * Encerra a sessão do Supabase Auth (logout). `scope: "local"` limpa só este
  * dispositivo/aba — não revoga as outras sessões do usuário. Best-effort.
+ * Marca a saída como do próprio app: o SIGNED_OUT que ela gera nesta aba não
+ * mostra o aviso de "sessão terminou" (nas outras abas mostra: é desejado).
  */
 export async function encerrarSessao() {
   if (!supabase) return;
+  saidaPeloApp = true;
   try {
     await supabase.auth.signOut({ scope: "local" });
   } catch (e) {
     console.warn("[sigoClient] encerrarSessao falhou (não-fatal):", e?.message);
+  } finally {
+    saidaPeloApp = false;
   }
 }

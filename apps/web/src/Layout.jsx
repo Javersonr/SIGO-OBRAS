@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { sigo, aplicarSessao, encerrarSessao } from "@/api/sigoClient";
 import { createPageUrl } from "./utils";
 import { safeParseJSON } from "@/lib/json-utils";
+import { PAGINAS_FORNECEDOR, PAGINAS_PUBLICAS } from "@/lib/paginas-publicas";
+import { empresasDoSeletor } from "@/lib/empresas-do-seletor";
 import {
   Building2,
   LayoutDashboard,
@@ -132,29 +134,12 @@ export default function Layout({ children, currentPageName }) {
   const [grupoAtivo, setGrupoAtivo] = useState(null);
   const [empresasDoGrupo, setEmpresasDoGrupo] = useState([]);
 
-  // Páginas de fornecedor - NÃO requerem autenticação do sistema principal
-  const fornecedorPages = ["FornecedorLogin", "AcessoFornecedor", "HistoricoCotacoes"];
-
-  // Outras páginas públicas
-  const publicPages = [
-    "ClientePortal",
-    "PortalFuncionario",
-    "ValidarCertificado",
-    "ReciboPagamento",
-    "AcessoNegado",
-    "PrimeiroAcesso",
-    "EntrarSistema",
-    "Registro",
-    "EsqueciSenha",
-    "RedefinirSenha",
-    // Sem menu/sidebar; a própria página exige o login (custom_auth)
-    "TrocarSenha",
-    "AutorizarConector",
-    // Envio de arquivos do conector do Claude: a própria página exige a sessão (como a acima)
-    "EnviarArquivos",
-    "index",
-    "Index",
-  ];
+  // Páginas de fornecedor e outras páginas públicas: NÃO requerem autenticação do
+  // sistema principal. A lista mora em lib/paginas-publicas.js porque o sigoClient
+  // também a usa (não leva portal nem página pública ao login quando o servidor
+  // encerra a sessão).
+  const fornecedorPages = PAGINAS_FORNECEDOR;
+  const publicPages = PAGINAS_PUBLICAS;
 
   const isFornecedorPage = fornecedorPages.includes(currentPageName);
   const isPublicPage = publicPages.includes(currentPageName) || isFornecedorPage;
@@ -472,8 +457,10 @@ export default function Layout({ children, currentPageName }) {
         throw new Error("Nenhuma empresa ativa encontrada");
       }
 
-      // Configurar empresas disponíveis
-      setEmpresas(empresasAtivas);
+      // Configurar empresas disponíveis ("Minhas Empresas"): sem as de vínculo
+      // "Cliente", cuja troca o servidor recusa. A empresa do login é procurada
+      // na lista inteira abaixo (o cliente ainda vai para o ClientePortal).
+      setEmpresas(empresasDoSeletor(empresasAtivas, vinculosUsuario));
 
       // Buscar empresa ESPECÍFICA do login
       const empresaLogin = empresasAtivas.find((e) => e.id === userData.empresa_id);

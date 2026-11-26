@@ -95,9 +95,15 @@ export async function ensureAuthUser(
   const conta = await lerConta(admin, id);
   if (adotar) await adotarContaPorEmail(admin, id);
 
+  // ban_duration "none": autocorreção (Lote 3). O gatilho da 0182 bane a conta
+  // de quem perde o acesso e tira o banimento quando ele volta, mas há caminhos
+  // que o gatilho não vê (ex.: usuário apagado e cadastrado de novo com o mesmo
+  // e-mail). Quem chega aqui já passou pela conferência do vínculo ativo do
+  // login, então a conta não pode continuar banida.
   const { error } = await admin.auth.admin.updateUserById(id, {
     email_confirm: true,
     app_metadata: appMetadata,
+    ban_duration: "none",
   });
   if (error) throw error;
   return { authUserId: id, emailAuth: conta.email, empresaAnterior: conta.empresaAnterior };
@@ -110,12 +116,14 @@ export async function ensureAuthUser(
  * vai gravar. Então troca a senha por uma aleatória SEM app_metadata — o GoTrue
  * encerra todas as sessões e refresh tokens nessa troca, e quem criou a conta
  * perde também a senha que conhecia. Falha lança antes do app_metadata ser
- * gravado — o próximo login tenta de novo.
+ * gravado — o próximo login tenta de novo. Tira também o banimento (ver
+ * ensureAuthUser): o login já conferiu o vínculo ativo antes de chegar aqui.
  */
 async function adotarContaPorEmail(admin: Admin, id: string) {
   const { error } = await admin.auth.admin.updateUserById(id, {
     password: senhaAleatoriaAuth(),
     email_confirm: true,
+    ban_duration: "none",
   });
   if (error) throw error;
 }

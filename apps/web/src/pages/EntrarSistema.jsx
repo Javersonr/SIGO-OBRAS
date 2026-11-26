@@ -4,6 +4,7 @@ import { safeParseJSON } from "@/lib/json-utils";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "../utils";
 import { destinoSeguro } from "@/lib/conector";
+import { apagarAvisoDoLogin, lerAvisoDoLogin } from "@/lib/acesso-desativado";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -86,6 +87,13 @@ export default function EntrarSistema() {
   );
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [error, setError] = useState("");
+  // Aviso de quem caiu porque o servidor tirou o acesso ou encerrou a sessão
+  // (sigoClient). Mostrado uma vez: lido no 1º render e apagado do
+  // sessionStorage logo depois.
+  const [avisoSessao] = useState(() => lerAvisoDoLogin(window.sessionStorage));
+  React.useEffect(() => {
+    apagarAvisoDoLogin(window.sessionStorage);
+  }, []);
 
   React.useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -525,6 +533,15 @@ export default function EntrarSistema() {
               <h1 className="text-2xl font-bold text-slate-900 mb-2">Acesse sua conta</h1>
               <p className="text-slate-600">Entre com suas credenciais para continuar</p>
             </div>
+
+            {avisoSessao && (
+              <div
+                role="status"
+                className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800"
+              >
+                {avisoSessao}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
