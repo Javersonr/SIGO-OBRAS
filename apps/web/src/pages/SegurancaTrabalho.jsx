@@ -41,6 +41,7 @@ import SstDashboardTab from "@/components/seguranca/SstDashboardTab";
 import ContratacaoTab from "@/components/seguranca/ContratacaoTab";
 import TreinamentosEadTab from "@/components/seguranca/TreinamentosEadTab";
 import FichaFuncionarioSheet from "@/components/seguranca/FichaFuncionarioSheet";
+import RegistrePontoCard from "@/components/seguranca/RegistrePontoCard";
 import { acessoPortal, statusAcesso } from "@/lib/portal-funcionario-acesso";
 import {
   Shield,
@@ -1289,6 +1290,15 @@ export default function SegurancaTrabalho() {
 
         {/* Aba Funcionários */}
         <TabsContent value="funcionarios">
+          {/* Envio do cadastro ao Registre Ponto (a RPC confere a permissão de novo) */}
+          {(perfil === "Admin" || temPermissao("Segurança do Trabalho", "RH")) && (
+            <RegistrePontoCard
+              empresaAtiva={empresaAtiva}
+              podeEditar={
+                perfil === "Admin" || temPermissao("Segurança do Trabalho", "RH", "editar")
+              }
+            />
+          )}
           {/* Barra de ações em massa */}
           {funcionariosSelecionadosMassa.length > 0 && (
             <div className="mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between">
