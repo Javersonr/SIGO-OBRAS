@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   COMPARACOES_NO_LOGIN,
+  datasDeNascimentoDaPessoa,
   ESCOPO_ATIVACAO,
   ESCOPO_ESCOLHA,
   ESCOPO_SESSAO,
@@ -690,19 +691,21 @@ test("decidirLogin: nada confere = credenciais; conta a falha só se a credencia
   );
 });
 
-test("falhaDeLogin: bloqueia na 5ª por 15 min e zera o contador; antes só soma", () => {
+test("falhaDeLogin: só soma; nunca bloqueia a credencial (E4, D-05: um terceiro com o CPF não tranca a pessoa)", () => {
   assert.deepEqual(falhaDeLogin({ credencial: credencial({ tentativas: 2 }), agora: AGORA }), {
     tentativa: 3,
     bloqueou: false,
     tentativas: 3,
     bloqueado_ate: null,
   });
-  assert.deepEqual(falhaDeLogin({ credencial: credencial({ tentativas: 4 }), agora: AGORA }), {
-    tentativa: 5,
-    bloqueou: true,
-    tentativas: 0,
-    bloqueado_ate: iso(AGORA + 15 * 60_000),
-  });
+  // a 5ª falha (que antes trancava por 15 min) e as seguintes só contam
+  for (const antes of [4, 5, 49, 500]) {
+    assert.deepEqual(
+      falhaDeLogin({ credencial: credencial({ tentativas: antes }), agora: AGORA }),
+      { tentativa: antes + 1, bloqueou: false, tentativas: antes + 1, bloqueado_ate: null },
+      String(antes)
+    );
+  }
 });
 
 test("eventosDaFalhaDeLogin: trilha só dos vínculos liberados, sem IP; registro do operador com o bloqueio", () => {
@@ -1515,4 +1518,62 @@ test("statusDoVinculo: selo da Ficha; Bloqueado só em vínculo liberado (defesa
     agora: AGORA,
   });
   assert.equal(cpfMudou.precisa_provisoria, true);
+});
+
+// ------------------------------------------------------------------- data de nascimento (E4, regra da senha)
+
+/** Banco falso só de leitura: devolve as linhas de cada tabela e anota os filtros usados. */
+function bancoDeLeitura(tabelas: Record<string, { data: unknown; error: unknown }>) {
+  const filtros: string[] = [];
+  return {
+    filtros,
+    from(tabela: string) {
+      const resposta = tabelas[tabela] ?? { data: [], error: null };
+      const q = {
+        select: (colunas: string) => (filtros.push(`${tabela}.select(${colunas})`), q),
+        eq: (c: string, v: unknown) => (filtros.push(`${tabela}.eq(${c},${v})`), q),
+        in: (c: string, v: unknown[]) => (filtros.push(`${tabela}.in(${c},${v.join("|")})`), q),
+        then: (ok: (r: unknown) => unknown, erro?: (e: unknown) => unknown) =>
+          Promise.resolve(resposta).then(ok, erro),
+      };
+      return q;
+    },
+  };
+}
+
+test("datasDeNascimentoDaPessoa: as datas de TODOS os cadastros da credencial, sem as vazias", async () => {
+  const banco = bancoDeLeitura({
+    funcionario_portal_acesso: {
+      data: [{ funcionario_id: "func-a" }, { funcionario_id: "func-b" }],
+      error: null,
+    },
+    funcionario: {
+      data: [{ data_nascimento: "1987-06-25" }, { data_nascimento: null }],
+      error: null,
+    },
+  });
+  assert.deepEqual(await datasDeNascimentoDaPessoa(banco, "cred-1"), ["1987-06-25"]);
+  assert.ok(banco.filtros.includes("funcionario_portal_acesso.eq(credencial_id,cred-1)"));
+  assert.ok(banco.filtros.includes("funcionario.in(id,func-a|func-b)"));
+  assert.ok(banco.filtros.includes("funcionario.select(data_nascimento)"));
+});
+
+test("datasDeNascimentoDaPessoa: erro de leitura não derruba a troca (só a regra da data fica de fora)", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const erroNoVinculo = bancoDeLeitura({
+    funcionario_portal_acesso: { data: null, error: { message: "fora do ar" } },
+  });
+  assert.deepEqual(await datasDeNascimentoDaPessoa(erroNoVinculo, "cred-1"), []);
+  const erroNoCadastro = bancoDeLeitura({
+    funcionario_portal_acesso: { data: [{ funcionario_id: "func-a" }], error: null },
+    funcionario: { data: null, error: { message: "fora do ar" } },
+  });
+  assert.deepEqual(await datasDeNascimentoDaPessoa(erroNoCadastro, "cred-1"), []);
+  // sem vínculo, nem consulta o cadastro
+  const semVinculo = bancoDeLeitura({ funcionario_portal_acesso: { data: [], error: null } });
+  assert.deepEqual(await datasDeNascimentoDaPessoa(semVinculo, "cred-1"), []);
+  assert.equal(
+    semVinculo.filtros.some((f) => f.startsWith("funcionario.")),
+    false
+  );
 });

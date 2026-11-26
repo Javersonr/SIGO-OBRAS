@@ -106,6 +106,7 @@ import {
   ativacaoValida,
   conferirLogin,
   criarComparador,
+  datasDeNascimentoDaPessoa,
   decidirLogin,
   efeitoDaConfirmacao,
   efeitoDaSenhaNova,
@@ -276,14 +277,14 @@ import {
   liberarTentativas,
   MSG_MUITAS_TENTATIVAS,
 } from "../_shared/limite-tentativas.ts";
+import { JANELA_LOGIN_SEG, MAX_LOGIN_POR_IP, limitesDoLogin } from "./limite-login.ts";
 
 const TTL_SESSAO = 60 * 60 * 12;
 const TTL_ARQUIVO = 60 * 60 * 3; // URLs assinadas de vídeo/legenda/PDF
 const TEMPO_MINIMO_PADRAO = 60; // aula de PDF/texto sem tempo definido
-// limitador atômico do login (mesmos tetos do login-custom)
-const JANELA_LOGIN_SEG = 15 * 60;
-const MAX_LOGIN_POR_IP = 30;
-const MAX_LOGIN_POR_CONTA = 8;
+// Senha atual na ativação (caso 2): por credencial, 8 na janela do login. Só chega aqui quem tem o token da
+// ativação (entrou com a provisória), então um terceiro que só sabe o CPF não gasta este teto.
+const MAX_ATIVAR_POR_CREDENCIAL = 8;
 // Antes de a senha conferir, TODA falha de login responde igual (401): a
 // resposta não revela se o CPF existe, está bloqueado ou desativado.
 const MSG_CREDENCIAIS = "Credenciais inválidas: confira o usuário (CPF) e a senha.";
@@ -543,8 +544,14 @@ Deno.serve(
       const token = await tokenDaSessao(credencial.id, credencial.sessao_versao, item, ttl);
       return respostaDaSessao(token, item);
     };
-    // Senha errada (no login ou na senha atual da ativação): conta na credencial (bloqueia na 5ª) e grava
-    // `login_falha` na trilha dos vínculos liberados, sem IP e dispositivo, e no registro do operador, com os dois.
+    // O que a regra da senha precisa saber da pessoa (E4): as datas de nascimento dos cadastros dela. Só ao DEFINIR ou
+    // TROCAR a senha (ativar e trocar_senha); o login não confere a regra, e a senha antiga continua entrando.
+    const dadosDaPessoa = async (credencialId: string) => ({
+      datasDeNascimento: await datasDeNascimentoDaPessoa(supabase, credencialId),
+    });
+    // Senha errada (no login ou na senha atual da ativação): conta na credencial (não bloqueia mais, E4: o freio é o
+    // limitador) e grava `login_falha` na trilha dos vínculos liberados, sem IP e dispositivo, e no registro do
+    // operador, com os dois.
     const contarFalhaDeSenha = async (
       credencial: CredencialDoPortal,
       itens: ItemDoVinculo[],
@@ -585,14 +592,16 @@ Deno.serve(
       const senha = body.senha ?? "";
       if (!usuario || !senha) return fail("Informe usuário e senha", 400);
 
-      // Limite de tentativas por IP e por CPF (padrão do login-custom): consumido
-      // ANTES de conferir a senha — rajada paralela não passa do teto (o
-      // contador `tentativas` da credencial é lido-e-gravado, não segura concorrência).
+      // Limite de tentativas por IP, por par CPF + rede e por CPF (padrão do login-custom, E4): consumido
+      // ANTES de conferir a senha — rajada paralela não passa do teto. É o único freio por janela: a
+      // credencial não tranca mais na 5ª falha (D-05; ver `limite-login.ts`, inclusive o resíduo assumido).
       // CPF não cadastrado também conta: o 429 não revela quem existe.
-      const limite = await consumirTentativa(supabase, "funcionario-login", JANELA_LOGIN_SEG, [
-        { tipo: "ip", valor: ipDaRequisicao(req), max: MAX_LOGIN_POR_IP },
-        { tipo: "conta", valor: usuario, max: MAX_LOGIN_POR_CONTA },
-      ]);
+      const limite = await consumirTentativa(
+        supabase,
+        "funcionario-login",
+        JANELA_LOGIN_SEG,
+        limitesDoLogin(ipDaRequisicao(req), usuario)
+      );
       if (!limite.permitido) return fail(MSG_MUITAS_TENTATIVAS, 429, { codigo: "LIMITE" });
 
       // A pessoa e os vínculos dela (cada um com o cadastro), lidos sempre; depois, SEMPRE as 4 comparações (a
@@ -768,7 +777,11 @@ Deno.serve(
           await gravarEventos(supabase, req, credencial.id, eventoDoResetRecusado(item));
           return fail(MSG_RESET_NEGADO, 403, { codigo: "RESET_NEGADO" });
         }
-        const motivo = motivoSenhaInvalida(nova, credencial.usuario);
+        const motivo = motivoSenhaInvalida(
+          nova,
+          credencial.usuario,
+          await dadosDaPessoa(credencial.id)
+        );
         if (motivo) return fail(motivo, 400);
         const efeito = efeitoDaSenhaNova({ credencial, item, itens, agora });
         // trava otimista na geração lida: duas ativações ao mesmo tempo, só a primeira grava
@@ -800,7 +813,7 @@ Deno.serve(
       // sem senha paga o mesmo bcrypt (fictício) e responde igual à senha errada.
       const limite = await consumirTentativa(supabase, "funcionario-ativar", JANELA_LOGIN_SEG, [
         { tipo: "ip", valor: ipDaRequisicao(req), max: MAX_LOGIN_POR_IP },
-        { tipo: "conta", valor: credencial.id, max: MAX_LOGIN_POR_CONTA },
+        { tipo: "conta", valor: credencial.id, max: MAX_ATIVAR_POR_CREDENCIAL },
       ]);
       if (!limite.permitido) return fail(MSG_MUITAS_TENTATIVAS, 429, { codigo: "LIMITE" });
       const confere =
@@ -843,7 +856,11 @@ Deno.serve(
 
       // confirmar e trocar: a geração não sobe (as outras empresas continuam liberadas), todas as sessões caem e a
       // origem só zera quando a provisória é de outra empresa (origemDepoisDaTroca)
-      const motivo = motivoSenhaInvalida(nova, credencial.usuario);
+      const motivo = motivoSenhaInvalida(
+        nova,
+        credencial.usuario,
+        await dadosDaPessoa(credencial.id)
+      );
       if (motivo) return fail(motivo, 400);
       if (nova === atual) return fail("A nova senha tem de ser diferente da atual", 400);
       const efeito = efeitoDaConfirmacao({ credencial, item, agora, troca: true });
@@ -998,7 +1015,11 @@ Deno.serve(
       const reconfirmacao = await reconfirmar(body.senha_atual);
       if (reconfirmacao === "limite") return muitasTentativas();
       if (reconfirmacao === "incorreta") return fail("Senha atual incorreta", 400);
-      const motivo = motivoSenhaInvalida(nova, credencial.usuario);
+      const motivo = motivoSenhaInvalida(
+        nova,
+        credencial.usuario,
+        await dadosDaPessoa(credencial.id)
+      );
       if (motivo) return fail(motivo, 400);
       if (credencial.senha_hash && (await verifyPassword(nova, credencial.senha_hash)).ok) {
         return fail("A nova senha tem de ser diferente da atual", 400);

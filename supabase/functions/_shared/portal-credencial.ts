@@ -41,9 +41,6 @@ export const VALIDADE_PROVISORIA_DIAS = 7;
 /** Comparações de senha em TODO login (uma pessoal + três provisórias), para o tempo não dizer o que existe. */
 export const COMPARACOES_NO_LOGIN = 4;
 export const PROVISORIAS_NO_LOGIN = COMPARACOES_NO_LOGIN - 1;
-/** Bloqueio por senhas erradas: 5 erros, 15 min (é da credencial, vale em todas as empresas). */
-export const MAX_FALHAS_LOGIN = 5;
-export const BLOQUEIO_MIN = 15;
 
 /**
  * Eventos do registro do operador (`portal_credencial_evento`). Nenhum vai para a trilha da empresa: lá eles
@@ -298,6 +295,40 @@ export async function lerPessoaDoBanco(
   return { ok: true, credencial, itens: ids.length ? montarItens(vinculos, cadastros) : [] };
 }
 
+/**
+ * As datas de nascimento (`funcionario.data_nascimento`) de todos os cadastros ligados à credencial, para a regra da
+ * senha recusar a data da pessoa (E4). Só se lê ao DEFINIR ou TROCAR a senha, nunca no login (o tempo do login não
+ * muda). Erro de leitura NÃO impede a troca: devolve lista vazia e registra o erro; a regra da data fica de fora e as
+ * outras continuam valendo (ela é uma proteção a mais, não a única).
+ */
+export async function datasDeNascimentoDaPessoa(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  credencialId: string
+): Promise<string[]> {
+  const { data: vinculos, error } = await supabase
+    .from("funcionario_portal_acesso")
+    .select("funcionario_id")
+    .eq("credencial_id", credencialId);
+  if (error) {
+    console.error("[portal-credencial] nascimento: vínculos:", error.message);
+    return [];
+  }
+  const ids = (vinculos ?? []).map((v: { funcionario_id: string }) => v.funcionario_id);
+  if (!ids.length) return [];
+  const { data: cadastros, error: erroCadastros } = await supabase
+    .from("funcionario")
+    .select("data_nascimento")
+    .in("id", ids);
+  if (erroCadastros) {
+    console.error("[portal-credencial] nascimento: cadastros:", erroCadastros.message);
+    return [];
+  }
+  return (cadastros ?? [])
+    .map((c: { data_nascimento?: string | null }) => c.data_nascimento)
+    .filter((d: unknown): d is string => typeof d === "string" && d !== "");
+}
+
 // ----------------------------------------------------------------------------------------- situação (§3.2)
 
 /** O cadastro existe, está ativo e não foi apagado (a mesma regra de `funcionarioPodeEntrar`). */
@@ -461,16 +492,17 @@ export function decidirLogin(p: {
   return { tipo: "credenciais", contarFalha: !bloqueada };
 }
 
-/** A falha de senha conta na credencial: bloqueia na 5ª por 15 min e zera o contador (como antes da T38). */
+/**
+ * A falha de senha conta na credencial (o número vai ao registro do operador e à trilha), mas NÃO bloqueia mais
+ * (E4, D-05). O bloqueio de 15 min na 5ª falha era da credencial, valia em todas as empresas e qualquer um que
+ * soubesse o CPF o acionava de qualquer lugar. O freio por janela ficou com o limitador do login (par CPF + rede 8,
+ * IP 30, teto de 50 por CPF: `portal-funcionario/limite-login.ts`), que tranca quem tenta, não a pessoa. O contador
+ * zera no acerto, como antes. `bloqueou` fica sempre false (o detalhe do evento mantém o formato); um `bloqueado_ate`
+ * antigo, gravado antes desta mudança, continua respeitado por `decidirLogin` até vencer.
+ */
 export function falhaDeLogin(p: { credencial: CredencialDoPortal; agora: number }) {
   const tentativa = (Number(p.credencial.tentativas) || 0) + 1;
-  const bloqueou = tentativa >= MAX_FALHAS_LOGIN;
-  return {
-    tentativa,
-    bloqueou,
-    tentativas: bloqueou ? 0 : tentativa,
-    bloqueado_ate: bloqueou ? iso(p.agora + BLOQUEIO_MIN * 60_000) : null,
-  };
+  return { tentativa, bloqueou: false, tentativas: tentativa, bloqueado_ate: null };
 }
 
 /** Evento da trilha de uma empresa (o funcionário é o cadastro daquela empresa). */

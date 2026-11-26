@@ -13,13 +13,43 @@ export function normalizarUsuario(bruto: string): string {
 /**
  * Senha provisória fácil de digitar no celular: 8 caracteres maiúsculos e
  * dígitos, sem os que se confundem (0/O, 1/I). Vale só até o primeiro acesso.
+ *
+ * Sorteia de novo até a senha passar na regra de `motivoSenhaInvalida` (E4): o sistema não entrega uma provisória que
+ * ele mesmo recusaria como senha. Quem chama não informa a pessoa, então o gerador também recusa 6 dígitos seguidos:
+ * sem eles, a regra do CPF e a da data de nascimento (que precisam de 6 dígitos seguidos) nunca recusam a provisória,
+ * seja de quem for. O descarte não enviesa o sorteio entre as senhas que sobram.
  */
 export function gerarSenhaProvisoria(): string {
   const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = crypto.getRandomValues(new Uint32Array(8));
-  return Array.from(bytes, (b) => alfabeto[b % alfabeto.length]).join("");
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint32Array(8));
+    const senha = Array.from(bytes, (b) => alfabeto[b % alfabeto.length]).join("");
+    if (!/\d{6}/.test(senha) && motivoSenhaInvalida(senha, "") === null) return senha;
+  }
 }
 
+// ------------------------------------------------------------------------------- regra da senha (E4, D-06)
+//
+// Vale SÓ ao definir ou trocar a senha (ativação e troca). O login não confere a regra: as senhas antigas, de 6
+// caracteres, continuam entrando até a pessoa trocar. O espelho da tela é `apps/web/src/lib/portal-senha.js`
+// (`portal-senha.test.js` roda as duas sobre as mesmas entradas); mudou aqui, mude lá.
+
+/** Mínimo de caracteres. Só muda com OK do Javerson (e junto com a tela). */
+export const TAMANHO_MINIMO_SENHA = 8;
+/** Teto em BYTES (UTF-8): o bcrypt só usa os 72 primeiros; o resto seria ignorado em silêncio. */
+export const TAMANHO_MAXIMO_SENHA_BYTES = 72;
+
+export const MSG_SENHA_CURTA = `A senha precisa ter pelo menos ${TAMANHO_MINIMO_SENHA} caracteres`;
+export const MSG_SENHA_LONGA = "Senha longa demais";
+export const MSG_SENHA_LETRA_NUMERO = "A senha precisa ter pelo menos uma letra e um número";
+export const MSG_SENHA_USUARIO = "A senha não pode ser o seu usuário/CPF";
+export const MSG_SENHA_CPF = "A senha não pode ter números do seu CPF";
+export const MSG_SENHA_FACIL = "Senha fácil demais — escolha outra";
+export const MSG_SENHA_REPETICAO = "A senha não pode ter 4 caracteres iguais seguidos (como aaaa)";
+export const MSG_SENHA_SEQUENCIA = "A senha não pode ter sequências (como 1234, 4321 ou abcd)";
+export const MSG_SENHA_NASCIMENTO = "A senha não pode ter a sua data de nascimento";
+
+/** Conferida em minúsculas. As de menos de 8 caracteres ficam (já caem no tamanho, mas documentam o que é fraco). */
 const SENHAS_FRACAS = new Set([
   "123456",
   "1234567",
@@ -35,16 +65,112 @@ const SENHAS_FRACAS = new Set([
   "senha123",
   "abc123",
   "qwerty",
+  "senha1234",
+  "senha12345",
+  "senha@123",
+  "minhasenha1",
+  "mudar123",
+  "mudar@123",
+  "trocar123",
+  "teste123",
+  "teste1234",
+  "admin123",
+  "admin1234",
+  "portal123",
+  "portal2026",
+  "sigo1234",
+  "sigoobras1",
+  "sigo2026",
+  "password1",
+  "passw0rd",
+  "qwerty123",
+  "q1w2e3r4",
+  "1q2w3e4r",
+  "a1b2c3d4",
+  "abc12345",
+  "brasil123",
+  "brasil2026",
+  "iloveyou1",
+  "funcionario1",
+  "trabalho1",
+  "empresa123",
+  "obra2026",
 ]);
 
-/** null = senha aceita; senão, o motivo da recusa. */
-export function motivoSenhaInvalida(nova: string, usuario: string): string | null {
-  if (!nova || nova.length < 6) return "A senha precisa ter pelo menos 6 caracteres";
-  if (nova.length > 72) return "Senha longa demais";
+const SEPARADORES_DE_DATA = /[./\-\s]/g;
+
+/** 4 ou mais caracteres iguais seguidos (aaaa, 1111, ####). Quem chama passa o texto já em minúsculas. */
+export function temRepeticao(s: string): boolean {
+  return /(.)\1{3}/u.test(s);
+}
+
+const ehDigito = (c: string) => c >= "0" && c <= "9";
+const ehLetraAZ = (c: string) => c >= "a" && c <= "z";
+
+/**
+ * 4 ou mais caracteres consecutivos crescentes ou decrescentes, todos dígitos ou todos letras de a a z (1234, 4321,
+ * abcd, dcba). Não dá a volta (9012 não é) nem mistura classes (89ab, 789: não são). Texto já em minúsculas.
+ */
+export function temSequencia(s: string): boolean {
+  const c = Array.from(s);
+  for (let i = 0; i + 3 < c.length; i++) {
+    const janela = c.slice(i, i + 4);
+    if (!(janela.every(ehDigito) || janela.every(ehLetraAZ))) continue;
+    const passo = janela[1].charCodeAt(0) - janela[0].charCodeAt(0);
+    if (passo !== 1 && passo !== -1) continue;
+    if (
+      janela.every((x, j) => j === 0 || x.charCodeAt(0) - janela[j - 1].charCodeAt(0) === passo)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A data (AAAA-MM-DD, como o PostgREST devolve um `date`) em ddmmaaaa, ddmmaa e aaaammdd. Inválida = nenhum. */
+export function formatosDaDataDeNascimento(data: string | null | undefined): string[] {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(data ?? "").trim());
+  if (!m) return [];
+  const [, a, mes, d] = m;
+  return [`${d}${mes}${a}`, `${d}${mes}${a.slice(2)}`, `${a}${mes}${d}`];
+}
+
+/** 6 ou mais dígitos seguidos do CPF dentro da senha (o CPF é o usuário só com dígitos). */
+function temPedacoDoCpf(n: string, usuario: string): boolean {
+  if (!/^\d{11}$/.test(usuario)) return false;
+  for (let i = 0; i + 6 <= usuario.length; i++) {
+    if (n.includes(usuario.slice(i, i + 6))) return true;
+  }
+  return false;
+}
+
+/** O que o servidor sabe da pessoa (os cadastros dela). Sem isso, as regras que dependem dele não se aplicam. */
+export interface DadosDaPessoa {
+  /** `funcionario.data_nascimento` de cada cadastro da pessoa (uma por empresa); nulo/vazio é ignorado. */
+  datasDeNascimento?: (string | null | undefined)[];
+}
+
+/**
+ * null = senha aceita; senão, o motivo da recusa (um texto por motivo). `usuario` é o usuário já normalizado
+ * (`normalizarUsuario`); vazio = não conferir as regras do usuário e do CPF. A ordem é a da lista da tela.
+ */
+export function motivoSenhaInvalida(
+  nova: string,
+  usuario: string,
+  dados: DadosDaPessoa = {}
+): string | null {
+  if (!nova || Array.from(nova).length < TAMANHO_MINIMO_SENHA) return MSG_SENHA_CURTA;
+  if (new TextEncoder().encode(nova).length > TAMANHO_MAXIMO_SENHA_BYTES) return MSG_SENHA_LONGA;
+  if (!/\p{L}/u.test(nova) || !/\d/.test(nova)) return MSG_SENHA_LETRA_NUMERO;
   const n = nova.toLowerCase();
-  if (n === usuario || n.replace(/\D/g, "") === usuario)
-    return "A senha não pode ser o seu usuário/CPF";
-  if (SENHAS_FRACAS.has(n) || /^(.)\1+$/.test(n)) return "Senha fácil demais — escolha outra";
+  if (usuario && (n === usuario || n.replace(/\D/g, "") === usuario)) return MSG_SENHA_USUARIO;
+  if (usuario && temPedacoDoCpf(n, usuario)) return MSG_SENHA_CPF;
+  if (SENHAS_FRACAS.has(n)) return MSG_SENHA_FACIL;
+  if (temRepeticao(n)) return MSG_SENHA_REPETICAO;
+  if (temSequencia(n)) return MSG_SENHA_SEQUENCIA;
+  const semSeparadores = n.replace(SEPARADORES_DE_DATA, "");
+  const datas = (dados.datasDeNascimento ?? []).flatMap(formatosDaDataDeNascimento);
+  if (datas.some((d) => n.includes(d) || semSeparadores.includes(d))) return MSG_SENHA_NASCIMENTO;
   return null;
 }
 
