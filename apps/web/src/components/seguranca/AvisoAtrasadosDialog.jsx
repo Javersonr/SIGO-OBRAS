@@ -17,6 +17,7 @@ import {
   deveInterromperOLote,
   guardarAvisadosHoje,
   idsAvisadosHoje,
+  pedidoDeAtraso,
   prepararLoteDeAtrasados,
   resumirLote,
   rotuloDoMotivoPulado,
@@ -140,10 +141,8 @@ export default function AvisoAtrasadosDialog({
         let classe;
         try {
           classe = classificarEnvio(
-            await sigo.functions.invoke("enviarWhatsApp", {
-              numero: alvo.numero,
-              texto: alvo.texto,
-            })
+            // por modelo: o servidor lê o telefone e os cursos do banco e monta o mesmo texto do lote
+            await sigo.functions.invoke("enviarWhatsApp", pedidoDeAtraso(alvo))
           );
         } catch (e) {
           console.error("[atrasados] envio falhou:", e);

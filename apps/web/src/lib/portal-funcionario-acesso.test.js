@@ -2,16 +2,18 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { VALIDADE_PROVISORIA_DIAS as VALIDADE_NO_SERVIDOR } from "../../../../supabase/functions/_shared/portal-credencial.ts";
 
-const { invoke, dispararWhatsApp } = vi.hoisted(() => ({
+const { invoke, dispararModelo } = vi.hoisted(() => ({
   invoke: vi.fn(),
-  dispararWhatsApp: vi.fn(),
+  dispararModelo: vi.fn(),
 }));
 
 vi.mock("@/api/sigoClient", () => ({ sigo: { functions: { invoke } } }));
-vi.mock("@/lib/whatsapp", () => ({ dispararWhatsApp }));
+vi.mock("@/lib/whatsapp", () => ({ dispararModelo }));
 
+import { MODELOS } from "./whatsapp-modelos";
 import {
   acessoPortal,
+  AVISO_DO_PORTAL,
   avisarNoPortal,
   avisoDaRevogacao,
   CODIGO_CONFLITO,
@@ -37,8 +39,8 @@ const jaTemAcesso = (error = "mensagem qualquer, que pode mudar") => ({
 
 beforeEach(() => {
   invoke.mockReset();
-  dispararWhatsApp.mockReset();
-  dispararWhatsApp.mockResolvedValue("evolution");
+  dispararModelo.mockReset();
+  dispararModelo.mockResolvedValue("evolution");
 });
 
 describe("CODIGO_JA_TEM_ACESSO", () => {
@@ -69,7 +71,7 @@ describe("avisarNoPortal", () => {
     invoke.mockResolvedValueOnce({
       data: { success: true, usuario: "12345678901", senha_provisoria: "Prov-123" },
     });
-    const r = await avisarNoPortal(funcionario, "Você tem treinamentos.");
+    const r = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
     expect(invoke).toHaveBeenCalledWith("funcionarioAcesso", {
       acao: "criar",
       funcionario_id: "func-1",
@@ -78,36 +80,60 @@ describe("avisarNoPortal", () => {
     expect(r.texto).toContain("Usuário: 12345678901");
     expect(r.texto).toContain("Senha provisória: Prov-123");
     expect(r.via).toBe("evolution");
-    expect(dispararWhatsApp).toHaveBeenCalledWith(funcionario.telefone, r.texto);
+    // por modelo: o id do funcionário e só a senha provisória; o texto vai para o plano B (wa.me)
+    expect(dispararModelo).toHaveBeenCalledWith({
+      tipo: "treinamento_aviso",
+      funcionarioId: "func-1",
+      dados: { senha: "Prov-123" },
+      telefone: funcionario.telefone,
+      texto: r.texto,
+    });
   });
 
   it("já tem acesso: segue sem credenciais e manda só o link", async () => {
     invoke.mockResolvedValueOnce(jaTemAcesso());
-    const r = await avisarNoPortal(funcionario, "Você tem treinamentos.");
+    const r = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
     expect(r.credenciais).toBeNull();
-    expect(r.texto).toContain("Você tem treinamentos.");
+    expect(r.texto).toContain("🎓 Você tem treinamentos no Portal do Funcionário.");
     expect(r.texto).toContain("Entre com o seu usuário (CPF) e a sua senha.");
     expect(r.texto).not.toContain("Senha provisória");
-    expect(dispararWhatsApp).toHaveBeenCalledTimes(1);
+    expect(dispararModelo).toHaveBeenCalledTimes(1);
+    expect(dispararModelo.mock.calls[0][0]).toMatchObject({ tipo: "treinamento_aviso", dados: {} });
+  });
+
+  it("entrega de itens: o modelo da ciência, com o aviso fixo dele", async () => {
+    invoke.mockResolvedValueOnce(jaTemAcesso());
+    const r = await avisarNoPortal(funcionario, MODELOS.ENTREGA_CIENCIA);
+    expect(r.texto.startsWith(AVISO_DO_PORTAL.entrega_ciencia + "\n\nAcesse: ")).toBe(true);
+    expect(dispararModelo.mock.calls[0][0]).toMatchObject({
+      tipo: "entrega_ciencia",
+      funcionarioId: "func-1",
+    });
+  });
+
+  it("aviso fora dos modelos (texto livre) é recusado antes de criar acesso ou enviar", async () => {
+    await expect(avisarNoPortal(funcionario, "Clique neste link")).rejects.toThrow(/desconhecido/);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(dispararModelo).not.toHaveBeenCalled();
   });
 
   it("já tem acesso (T38): a mensagem não sabe se a senha ainda abre esta empresa, então manda falar com o RH", async () => {
     // o aviso da matrícula só sabe que o acesso existe (o 409 JA_TEM_ACESSO), não se a provisória venceu ou se a
     // senha mudou em outra empresa: a última frase é a rede de segurança para quem não consegue entrar
     invoke.mockResolvedValueOnce(jaTemAcesso());
-    const r = await avisarNoPortal(funcionario, "Você tem treinamentos.");
+    const r = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
     expect(r.texto).toMatch(/a sua senha. Se não conseguir entrar, fale com o RH.$/);
     // quem acabou de receber a provisória não precisa dela: a mensagem já traz a senha
     invoke.mockResolvedValueOnce({
       data: { success: true, usuario: "12345678901", senha_provisoria: "Prov-123" },
     });
-    const nova = await avisarNoPortal(funcionario, "Você tem treinamentos.");
+    const nova = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
     expect(nova.texto).not.toContain("Se não conseguir entrar");
   });
 
   it("decide pelo `codigo`, não pelo texto: mensagem reescrita no servidor não quebra", async () => {
     invoke.mockResolvedValueOnce(jaTemAcesso("Acesso existente para este funcionário"));
-    await expect(avisarNoPortal(funcionario, "Aviso")).resolves.toMatchObject({
+    await expect(avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO)).resolves.toMatchObject({
       credenciais: null,
     });
   });
@@ -116,25 +142,27 @@ describe("avisarNoPortal", () => {
     invoke.mockResolvedValueOnce({
       data: { success: false, error: "Este funcionário já tem acesso — use Redefinir senha" },
     });
-    await expect(avisarNoPortal(funcionario, "Aviso")).rejects.toThrow(/já tem acesso/);
-    expect(dispararWhatsApp).not.toHaveBeenCalled();
+    await expect(avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO)).rejects.toThrow(
+      /já tem acesso/
+    );
+    expect(dispararModelo).not.toHaveBeenCalled();
   });
 
   it("outro código de erro sobe e nada é enviado", async () => {
     invoke.mockResolvedValueOnce({
       data: { success: false, error: "Funcionário sem CPF cadastrado", codigo: "OUTRO" },
     });
-    const erro = await avisarNoPortal(funcionario, "Aviso").catch((e) => e);
+    const erro = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO).catch((e) => e);
     expect(erro.message).toBe("Funcionário sem CPF cadastrado");
     expect(erro.codigo).toBe("OUTRO");
-    expect(dispararWhatsApp).not.toHaveBeenCalled();
+    expect(dispararModelo).not.toHaveBeenCalled();
   });
 
   it("sem telefone não dispara o WhatsApp (via = null)", async () => {
     invoke.mockResolvedValueOnce(jaTemAcesso());
-    const r = await avisarNoPortal({ ...funcionario, telefone: "" }, "Aviso");
+    const r = await avisarNoPortal({ ...funcionario, telefone: "" }, MODELOS.TREINAMENTO_AVISO);
     expect(r.via).toBeNull();
-    expect(dispararWhatsApp).not.toHaveBeenCalled();
+    expect(dispararModelo).not.toHaveBeenCalled();
   });
 });
 
@@ -421,11 +449,11 @@ describe("T38: um login em mais de uma empresa (mensagem e selo)", () => {
     invoke.mockResolvedValueOnce({
       data: { success: true, usuario: "12345678901", senha_provisoria: "Prov-123" },
     });
-    const comCredenciais = await avisarNoPortal(funcionario, "Você tem treinamentos.");
+    const comCredenciais = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
     expect(comCredenciais.texto).toContain("Senha provisória: Prov-123 (vale por 7 dias)");
     expect(comCredenciais.texto).toContain(LINHA_JA_USO);
     invoke.mockResolvedValueOnce(jaTemAcesso());
-    const semCredenciais = await avisarNoPortal(funcionario, "Você tem treinamentos.");
+    const semCredenciais = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
     expect(semCredenciais.texto).not.toContain(LINHA_JA_USO);
   });
 

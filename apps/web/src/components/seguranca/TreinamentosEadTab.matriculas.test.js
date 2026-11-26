@@ -137,7 +137,10 @@ describe("matricular e renovar", () => {
 describe("aviso em lote aos atrasados", () => {
   it("manda só pelo canal automático (nada de abrir janela do WhatsApp) e sem a senha", () => {
     expect(lote).toContain('sigo.functions.invoke("enviarWhatsApp"');
-    expect(lote).not.toMatch(/dispararWhatsApp|window\.open|wa\.me/);
+    expect(lote).not.toMatch(/dispararWhatsApp|dispararModelo|window\.open|wa\.me/);
+    // por modelo (Lote 3, E3): o servidor lê o telefone e monta o texto; nada de número ou texto no pedido
+    expect(lote).toContain('sigo.functions.invoke("enviarWhatsApp", pedidoDeAtraso(alvo))');
+    expect(lote).not.toMatch(/numero: alvo\.numero|texto: alvo\.texto/);
     expect(lote).not.toMatch(/senha_provisoria/);
   });
 

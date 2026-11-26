@@ -14,13 +14,12 @@
  * Os testes ficam em ead-aviso-matricula.test.js.
  */
 import { digitosTelefone, telefoneValido } from "./telefone";
+import { MAX_CURSO, MODELOS, limparCampo, primeiroNomeLimpo } from "./whatsapp-modelos";
 
 const COLADOR = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
 const dataBR = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "");
-const primeiroNome = (nome) =>
-  String(nome ?? "")
-    .trim()
-    .split(/\s+/)[0] || "";
+// o nome e o curso vêm do cadastro: limpos como o servidor do WhatsApp limpa (mesmo texto nos dois lados)
+const primeiroNome = primeiroNomeLimpo;
 
 // ------------------------------------------------------------------------- aviso a um funcionário
 
@@ -108,7 +107,7 @@ export function textoDeAtraso({ nome, itens, urlPortal, primeiroAcessoPendente =
   const saudacao = primeiroNome(nome) ? `Olá, ${primeiroNome(nome)}!` : "Olá!";
   const linhas = lista
     .slice(0, ITENS_NO_TEXTO)
-    .map((i) => `- ${i.cursoNome} (prazo: ${dataBR(i.limite)})`);
+    .map((i) => `- ${limparCampo(i.cursoNome, MAX_CURSO)} (prazo: ${dataBR(i.limite)})`);
   if (n > ITENS_NO_TEXTO) linhas.push(`e mais ${n - ITENS_NO_TEXTO}`);
   return [
     `${saudacao} Você tem ${n} ${n === 1 ? "treinamento atrasado" : "treinamentos atrasados"} ` +
@@ -220,6 +219,8 @@ export function prepararLoteDeAtrasados({
       itens: [],
     };
     grupo.itens.push({
+      // o servidor do WhatsApp lê o curso pela matrícula (`pedidoDeAtraso`)
+      matriculaId: l.id,
       cursoNome: l.cursoNome,
       limite: l.prazo?.limite ?? "",
       diasDeAtraso: l.prazo?.diasDeAtraso ?? 0,
@@ -262,6 +263,22 @@ export function prepararLoteDeAtrasados({
   }
   const excedente = Math.max(0, enviar.length - limite);
   return { enviar: enviar.slice(0, limite), pulados, excedente, despublicados };
+}
+
+/**
+ * O pedido do envio automático de UM lembrete (`sigo.functions.invoke("enviarWhatsApp", ...)`), no contrato por
+ * modelo (Lote 3, E3): o funcionário e, de cada curso atrasado, a matrícula e o prazo. O servidor lê o nome, o
+ * telefone, os cursos e o estado do acesso do banco e monta o MESMO texto de `textoDeAtraso` (o prazo vai daqui
+ * porque depende do prazo padrão escolhido na tela). `alvo` = um item de `prepararLoteDeAtrasados().enviar`.
+ */
+export function pedidoDeAtraso(alvo) {
+  return {
+    tipo: MODELOS.TREINAMENTO_ATRASADO,
+    funcionario_id: alvo.funcionarioId,
+    dados: {
+      itens: (alvo.itens ?? []).map((i) => ({ matricula_id: i.matriculaId, limite: i.limite })),
+    },
+  };
 }
 
 /**

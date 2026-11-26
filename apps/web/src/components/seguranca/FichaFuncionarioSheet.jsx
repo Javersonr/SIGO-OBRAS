@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { avisarNoPortal } from "@/lib/portal-funcionario-acesso";
+import { MODELOS } from "@/lib/whatsapp-modelos";
 import { renovacaoParaExibir } from "@/lib/portal-curso";
 import { certificadoDaFicha } from "@/lib/ead-dossie";
 import { avisoAssinaturasNaoCarregadas } from "@/lib/ead-assinatura";
@@ -244,10 +245,7 @@ export default function FichaFuncionarioSheet({
       setNovaCiencia(null);
       toast.success("Entrega registrada — aguardando ciência do funcionário");
       if (enviarWhats) {
-        const r = await avisarNoPortal(
-          funcionario,
-          "📋 Você recebeu itens da empresa. Entre no Portal do Funcionário e DÊ CIÊNCIA da entrega."
-        );
+        const r = await avisarNoPortal(funcionario, MODELOS.ENTREGA_CIENCIA);
         if (r.via === "evolution") toast.success("📲 Mensagem enviada automaticamente");
         // sem telefone (null: vazio ou sem dígitos) ou telefone inválido: a
         // mensagem (que pode ter a senha provisória recém-criada) não pode se

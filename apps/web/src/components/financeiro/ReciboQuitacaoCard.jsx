@@ -4,13 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ReceiptText, MessageCircle, Copy, Loader2, Download } from "lucide-react";
 import { toast } from "sonner";
-import { dispararWhatsApp } from "@/lib/whatsapp";
+import { dispararModelo } from "@/lib/whatsapp";
+import { MODELOS, textoReciboQuitacao, tokenDoLink } from "@/lib/whatsapp-modelos";
 import { urlPublica } from "@/lib/url-publica";
 import { baixarReciboQuitado, urlReciboQuitado } from "@/lib/recibo-quitado";
-
-const fmtMoeda = (v) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v || 0);
-const fmtData = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "");
 
 const STATUS = {
   pendente: ["Aguardando quitação", "bg-amber-100 text-amber-700 border-amber-200"],
@@ -78,12 +75,6 @@ export default function ReciboQuitacaoCard({ despesa, onAnexosAlterados }) {
     }
   };
 
-  const textoWhatsApp = (r, url) =>
-    `🧾 Recibo de pagamento — ${r.dados?.empresa?.nome || ""}\n` +
-    `${fmtMoeda(r.dados?.pagamento?.valor)} em ${fmtData(r.dados?.pagamento?.data_pagamento)}` +
-    ` · referente a: ${r.dados?.pagamento?.descricao || ""}\n\n` +
-    `Confira e dê quitação neste link:\n${url}\n\nCódigo: ${r.codigo}`;
-
   const emitirEEnviar = async (porWhatsApp) => {
     setOcupado(true);
     try {
@@ -97,7 +88,7 @@ export default function ReciboQuitacaoCard({ despesa, onAnexosAlterados }) {
       // (sem pdf_ref a geração automática do PDF dispararia de novo)
       setRecibo((prev) => (prev?.id === r.id ? { ...prev, ...r } : r));
       const url = urlPublica(data.url_path);
-      const texto = textoWhatsApp(r, url);
+      const texto = textoReciboQuitacao(r, url);
       const copiou = await navigator.clipboard.writeText(texto).then(
         () => true,
         () => false
@@ -127,8 +118,16 @@ export default function ReciboQuitacaoCard({ despesa, onAnexosAlterados }) {
           );
           return;
         }
-        // "wa.me"/"invalido": o próprio dispararWhatsApp já avisou o motivo
-        const via = await dispararWhatsApp(tel, texto);
+        // o servidor confere o token (deste recibo, desta empresa), lê o recibo e o telefone do fornecedor do banco
+        // e monta o link de novo: a tela não manda URL nem texto.
+        // "wa.me"/"invalido": o próprio dispararModelo já avisou o motivo
+        const via = await dispararModelo({
+          tipo: MODELOS.RECIBO_QUITACAO,
+          fornecedorId: despesa.fornecedor_id,
+          dados: { recibo_id: r.id, token: tokenDoLink(data.url_path) },
+          telefone: tel,
+          texto,
+        });
         if (via === "evolution") toast.success("📲 Recibo enviado pelo WhatsApp");
       } else {
         avisarCopia("Mensagem com o link copiada", "Não consegui copiar automaticamente");

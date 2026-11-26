@@ -4,7 +4,8 @@
  * o servidor guarda apenas o hash, e o funcionário troca no primeiro acesso.
  */
 import { sigo } from "@/api/sigoClient";
-import { dispararWhatsApp } from "@/lib/whatsapp";
+import { dispararModelo } from "@/lib/whatsapp";
+import { MODELOS, primeiroNomeLimpo } from "@/lib/whatsapp-modelos";
 import { urlPublica } from "@/lib/url-publica";
 
 export const urlPortal = () => urlPublica("/PortalFuncionario");
@@ -155,7 +156,8 @@ export function avisoDaRevogacao(resposta) {
   return { tipo, texto };
 }
 
-const primeiroNome = (nome) => (nome || "").trim().split(/\s+/)[0] || "";
+// o nome vem do cadastro: limpo como o servidor do WhatsApp limpa (mesmo texto nos dois lados)
+const primeiroNome = primeiroNomeLimpo;
 
 /** A senha provisória vence em 7 dias (T38, P3; `VALIDADE_PROVISORIA_DIAS` do servidor). */
 export const VALIDADE_PROVISORIA_DIAS = 7;
@@ -181,8 +183,32 @@ export function textoCredenciais({ nome, usuario, senha }) {
 }
 
 /**
+ * O aviso de cada modelo que passa por `avisarNoPortal` (o texto é fixo: o servidor do WhatsApp tem a mesma
+ * lista, em supabase/functions/enviar-whatsapp/modelos.ts, e não aceita aviso vindo da tela).
+ */
+export const AVISO_DO_PORTAL = Object.freeze({
+  [MODELOS.TREINAMENTO_AVISO]: "🎓 Você tem treinamentos no Portal do Funcionário.",
+  [MODELOS.ENTREGA_CIENCIA]:
+    "📋 Você recebeu itens da empresa. Entre no Portal do Funcionário e DÊ CIÊNCIA da entrega.",
+});
+
+/** A mensagem do `avisarNoPortal`: o aviso, o link e, se o acesso acabou de ser criado, usuário e senha. */
+export function textoAvisoNoPortal(aviso, credenciais) {
+  return [
+    aviso,
+    `Acesse: ${urlPortal()}`,
+    credenciais
+      ? `Usuário: ${credenciais.usuario}\n${linhaDaProvisoria(credenciais.senha_provisoria)}\n` +
+        "(no primeiro acesso você cria a sua senha pessoal)\n\n" +
+        LINHA_JA_USO_O_PORTAL
+      : "Entre com o seu usuário (CPF) e a sua senha. Se não conseguir entrar, fale com o RH.",
+  ].join("\n\n");
+}
+
+/**
  * Manda um aviso com o link do portal. Se o funcionário ainda não tem acesso,
  * cria agora e junta usuário e senha provisória na mesma mensagem.
+ * `modelo` = `MODELOS.TREINAMENTO_AVISO` ou `MODELOS.ENTREGA_CIENCIA` (o texto do aviso é o de `AVISO_DO_PORTAL`).
  *
  * Limitação (T38): com o acesso já existente (409 `JA_TEM_ACESSO`) esta função NÃO sabe o estado dele. A provisória
  * dura 7 dias, então o acesso pode já "precisar de nova senha provisória" (`precisa_provisoria` do `status`), e a
@@ -191,23 +217,26 @@ export function textoCredenciais({ nome, usuario, senha }) {
  * esses casos; consultar o `status` da empresa inteira a cada aviso individual seria caro demais.
  * @returns {{ via: "evolution"|"wa.me"|null, texto: string, credenciais: object|null }}
  */
-export async function avisarNoPortal(funcionario, aviso) {
+export async function avisarNoPortal(funcionario, modelo) {
+  const aviso = AVISO_DO_PORTAL[modelo];
+  if (!aviso) throw new Error(`Aviso do portal desconhecido: ${modelo}`);
   let credenciais = null;
   try {
     credenciais = await acessoPortal.criar(funcionario.id);
   } catch (e) {
     if (e?.codigo !== CODIGO_JA_TEM_ACESSO) throw e;
   }
-  const partes = [aviso, `Acesse: ${urlPortal()}`];
-  partes.push(
-    credenciais
-      ? `Usuário: ${credenciais.usuario}\n${linhaDaProvisoria(credenciais.senha_provisoria)}\n` +
-          "(no primeiro acesso você cria a sua senha pessoal)\n\n" +
-          LINHA_JA_USO_O_PORTAL
-      : "Entre com o seu usuário (CPF) e a sua senha. Se não conseguir entrar, fale com o RH."
-  );
-  const texto = partes.join("\n\n");
-  const via = funcionario.telefone ? await dispararWhatsApp(funcionario.telefone, texto) : null;
+  const texto = textoAvisoNoPortal(aviso, credenciais);
+  // o servidor lê o usuário do banco; da senha provisória só o banco guarda o hash, então ela vai no pedido
+  const via = funcionario.telefone
+    ? await dispararModelo({
+        tipo: modelo,
+        funcionarioId: funcionario.id,
+        dados: credenciais ? { senha: credenciais.senha_provisoria } : {},
+        telefone: funcionario.telefone,
+        texto,
+      })
+    : null;
   return { via, texto, credenciais };
 }
 

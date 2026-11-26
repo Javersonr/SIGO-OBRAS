@@ -4,7 +4,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { KeyRound, Loader2, Copy, MessageCircle, RefreshCw, Power } from "lucide-react";
 import { toast } from "sonner";
-import { copiarOuOferecer, copiarTexto, dispararWhatsApp } from "@/lib/whatsapp";
+import { copiarOuOferecer, copiarTexto, dispararModelo } from "@/lib/whatsapp";
+import { MODELOS } from "@/lib/whatsapp-modelos";
 import { acessoPortal, textoCredenciais, statusAcesso } from "@/lib/portal-funcionario-acesso";
 import { useConfirmar } from "@/components/shared/ConfirmarDialog";
 
@@ -111,8 +112,15 @@ export default function AcessoPortalCard({ funcionario, empresaAtiva, onMudou })
 
   const enviarWhats = async () => {
     // null = sem telefone OU só lixo sem dígitos ("-", "não tem"): mesma coisa
+    // o servidor lê nome e usuário do banco; a senha provisória (o banco só guarda o hash) vai no pedido
     const via = funcionario.telefone
-      ? await dispararWhatsApp(funcionario.telefone, mensagem)
+      ? await dispararModelo({
+          tipo: MODELOS.PORTAL_CREDENCIAIS,
+          funcionarioId: funcionario.id,
+          dados: { senha: credenciais.senha },
+          telefone: funcionario.telefone,
+          texto: mensagem,
+        })
       : null;
     if (via === "evolution") toast.success("📲 Acesso enviado pelo WhatsApp");
     // a senha provisória não pode se perder: copia (ou oferece copiar num clique)

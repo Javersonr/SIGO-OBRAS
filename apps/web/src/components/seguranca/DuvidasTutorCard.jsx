@@ -7,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { MessageCircleQuestion, Loader2, Send, Pencil, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { dispararWhatsApp } from "@/lib/whatsapp";
+import { dispararModelo } from "@/lib/whatsapp";
+import { MODELOS, textoDuvidaRespondida } from "@/lib/whatsapp-modelos";
 import { acessoPortal, falhaDaAcaoDoRH, urlPortal } from "@/lib/portal-funcionario-acesso";
 import {
   contarPendentes,
@@ -238,10 +239,14 @@ export default function DuvidasTutorCard({
     const f = funcPorId?.get(d.funcionario_id);
     if (!f?.telefone) return;
     const curso = cursoPorId.get(d.curso_id);
-    const via = await dispararWhatsApp(
-      f.telefone,
-      `💬 Sua dúvida no curso "${curso?.nome || ""}" foi respondida. Veja no Portal do Funcionário:\n${urlPortal()}`
-    );
+    // o servidor confere que a dúvida é deste aluno e já tem resposta, e lê o nome do curso do banco
+    const via = await dispararModelo({
+      tipo: MODELOS.DUVIDA_RESPONDIDA,
+      funcionarioId: d.funcionario_id,
+      dados: { duvida_id: d.id },
+      telefone: f.telefone,
+      texto: textoDuvidaRespondida({ cursoNome: curso?.nome || "", urlPortal: urlPortal() }),
+    });
     if (via === "evolution") toast.success("📲 Funcionário avisado pelo WhatsApp");
   };
 

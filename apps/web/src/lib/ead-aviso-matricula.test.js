@@ -16,6 +16,7 @@ import {
   rotuloDoMotivoPulado,
   dicaDoAvisoDaLinha,
   LIMITE_DO_LOTE,
+  pedidoDeAtraso,
 } from "./ead-aviso-matricula";
 
 describe("decidirAvisoAoRH", () => {
@@ -448,6 +449,37 @@ describe("prepararLoteDeAtrasados", () => {
       [acesso("f1")]
     );
     expect(r.enviar[0].itens.map((i) => i.cursoNome)).toEqual(["Antigo", "Novo"]);
+  });
+});
+
+describe("pedidoDeAtraso (Lote 3, E3)", () => {
+  const linha = (id, limite) => ({
+    id,
+    funcionarioId: "f1",
+    atrasada: true,
+    cursoNome: `Curso ${id}`,
+    prazo: { limite, diasDeAtraso: 5 },
+    funcionario: { id: "f1", nome_completo: "Pessoa Um", telefone: "(38) 99999-9999" },
+  });
+
+  it("manda o modelo, o funcionário e, de cada curso, só a matrícula e o prazo, na ordem do texto", () => {
+    const { enviar } = prepararLoteDeAtrasados({
+      linhas: [linha("m2", "2026-10-05"), linha("m1", "2026-09-20")],
+      acessos: [{ funcionario_id: "f1", ativo: true }],
+      urlPortal: "https://exemplo.test/PortalFuncionario",
+    });
+    expect(pedidoDeAtraso(enviar[0])).toEqual({
+      tipo: "treinamento_atrasado",
+      funcionario_id: "f1",
+      dados: {
+        itens: [
+          { matricula_id: "m1", limite: "2026-09-20" },
+          { matricula_id: "m2", limite: "2026-10-05" },
+        ],
+      },
+    });
+    // nada de número, texto ou nome do curso no pedido: o servidor lê do banco
+    expect(JSON.stringify(pedidoDeAtraso(enviar[0]))).not.toMatch(/numero|texto|Curso|9999/);
   });
 });
 

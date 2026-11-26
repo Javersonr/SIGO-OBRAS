@@ -101,6 +101,7 @@ import {
 } from "@/lib/ead-pre-requisito";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { avisarNoPortal } from "@/lib/portal-funcionario-acesso";
+import { MODELOS } from "@/lib/whatsapp-modelos";
 import { decidirAvisoAoRH } from "@/lib/ead-aviso-matricula";
 import { lerEmPaginas } from "@/lib/leitura-em-paginas";
 import { avisoDoDossie, textoDoAndamento } from "@/lib/ead-dossie";
@@ -1694,10 +1695,7 @@ export default function TreinamentosEadTab({
   const avisarFuncionario = async (funcionario) => {
     if (!funcionario || funcionario.ativo === false || funcionario.deleted_at) return;
     await gravar(`avisar-${funcionario.id}`, "Erro ao avisar", async () => {
-      const r = await avisarNoPortal(
-        funcionario,
-        "🎓 Você tem treinamentos no Portal do Funcionário."
-      );
+      const r = await avisarNoPortal(funcionario, MODELOS.TREINAMENTO_AVISO);
       const decisao = decidirAvisoAoRH({ via: r.via, credenciais: r.credenciais });
       if (decisao.aviso) toast[decisao.aviso.tipo](decisao.aviso.texto);
       if (decisao.dialogo) {

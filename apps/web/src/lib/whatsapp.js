@@ -1,22 +1,34 @@
 /**
- * Disparo de WhatsApp dos fluxos internos (RH, recibo de fornecedor etc.).
+ * Disparo de WhatsApp dos fluxos internos (RH, recibo de fornecedor etc.), por MODELO (Lote 3, E3).
  *
- * 1º tenta o envio AUTOMÁTICO pela Evolution API (edge function
- * enviar-whatsapp, canal do SaaS). Se a Evolution não estiver configurada
- * (503) ou falhar, cai no wa.me: abre o WhatsApp do usuário com a mensagem
- * pronta pra ele enviar manualmente — e AVISA o motivo, pra não parecer que
- * o automático "não existe".
+ * 1º tenta o envio AUTOMÁTICO pela Evolution API (edge function enviar-whatsapp, canal do SaaS). O servidor
+ * só aceita um dos seis modelos (`MODELOS` de lib/whatsapp-modelos.js) e o id do destinatário: o telefone e o
+ * texto saem do banco da empresa da sessão, nunca desta tela (o número do SIGO é um só para todas as
+ * empresas; texto livre para qualquer número era o achado C-06). Se a Evolution não estiver configurada
+ * (503), o servidor recusar ou o envio falhar, cai no wa.me: abre o WhatsApp do usuário com a mensagem
+ * pronta (`texto`, montado aqui pelos mesmos montadores do servidor) para ele enviar manualmente, e AVISA
+ * o motivo, pra não parecer que o automático "não existe".
  *
- * Telefone inválido (ex.: 12 dígitos) não vai nem pro automático nem pro
- * wa.me (mandaria pro número errado): avisa pra corrigir o cadastro.
+ * Telefone inválido (ex.: 12 dígitos) não vai nem pro automático nem pro wa.me (mandaria pro número errado):
+ * avisa pra corrigir o cadastro.
  *
+ * @param {{ tipo: string, funcionarioId?: string, fornecedorId?: string, dados?: object,
+ *   telefone: string, texto: string }} p
  * @returns {Promise<"evolution"|"wa.me"|"invalido"|null>} canal usado (null = sem telefone)
  */
 import { sigo } from "@/api/sigoClient";
 import { toast } from "sonner";
 import { digitosTelefone, mensagemTelefoneInvalido, telefoneValido } from "@/lib/telefone";
+import { pedidoDoModelo } from "@/lib/whatsapp-modelos";
 
-export async function dispararWhatsApp(telefone, texto) {
+export async function dispararModelo({
+  tipo,
+  funcionarioId,
+  fornecedorId,
+  dados,
+  telefone,
+  texto,
+}) {
   // valida o valor BRUTO (o mesmo que a tela valida) e normaliza UMA vez só:
   // digitosTelefone não é idempotente — "(55) 99999-99999" (12 dígitos,
   // inválido) viraria "(99) 9999-9999" numa 2ª passada
@@ -28,14 +40,13 @@ export async function dispararWhatsApp(telefone, texto) {
     });
     return "invalido";
   }
-  // válido ⇒ `fone` = DDD + número (10/11 dígitos, sem o 55): o servidor
-  // (normalizarTelefoneBR) põe o 55 na frente — mesmo número do wa.me abaixo
+  // o servidor lê o telefone do cadastro pela mesma regra (numeroDoCadastro): o mesmo número do wa.me abaixo
   let motivo = "";
   try {
-    const { data } = await sigo.functions.invoke("enviarWhatsApp", {
-      numero: fone,
-      texto,
-    });
+    const { data } = await sigo.functions.invoke(
+      "enviarWhatsApp",
+      pedidoDoModelo({ tipo, funcionarioId, fornecedorId, dados })
+    );
     if (data?.success !== false) return "evolution";
     motivo =
       data?.error === "EVOLUTION_NAO_CONFIGURADA"
