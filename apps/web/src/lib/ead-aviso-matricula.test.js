@@ -62,6 +62,17 @@ describe("decidirAvisoAoRH", () => {
     expect(r.dialogo).toBe(true);
   });
 
+  it("servidor recusou a credencial (CREDENCIAIS_INVALIDAS/SEM_ACESSO): sem janela e sem senha na tela", () => {
+    // o dispararModelo já mostrou o motivo do servidor ("gere a senha provisória de novo"); a janela
+    // mostraria a senha morta mandando entregá-la
+    for (const credenciais of [creds, null]) {
+      const r = decidirAvisoAoRH({ via: "recusado", credenciais });
+      expect(r.situacao).toBe("recusado");
+      expect(r.dialogo).toBe(false);
+      expect(r.aviso).toBeNull();
+    }
+  });
+
   it("credencial sem senha provisória não conta como senha", () => {
     expect(decidirAvisoAoRH({ via: "evolution", credenciais: { usuario: "u" } }).temSenha).toBe(
       false

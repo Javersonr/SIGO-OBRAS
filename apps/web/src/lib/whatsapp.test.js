@@ -103,6 +103,59 @@ describe("dispararModelo", () => {
     );
   });
 
+  // M2 da revisão final: a mensagem leva a senha que o servidor acabou de dizer que não vale (ou vai a quem não
+  // tem acesso): o wa.me entregaria uma senha morta. Não abre; mostra o motivo do servidor.
+  for (const [codigo, status, error] of [
+    [
+      "CREDENCIAIS_INVALIDAS",
+      400,
+      "As credenciais da mensagem não conferem: gere a senha provisória de novo",
+    ],
+    ["SEM_ACESSO", 409, "O funcionário não tem acesso ao portal"],
+  ]) {
+    it(`servidor recusa com ${codigo}: NÃO abre o wa.me, mostra o motivo e devolve 'recusado'`, async () => {
+      invoke.mockResolvedValueOnce({
+        data: { success: false, error, codigo },
+        error: { context: { status } },
+      });
+      await expect(
+        dispararModelo({ ...base, tipo: "portal_credenciais", dados: { senha: "ABCD2345" } })
+      ).resolves.toBe("recusado");
+      expect(abrir).not.toHaveBeenCalled();
+      expect(toast.warning).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(toast.error.mock.calls[0][0]).toBe(`Mensagem não enviada: ${error}`);
+    });
+  }
+
+  it("recusa sem texto do servidor ainda explica (não abre o wa.me)", async () => {
+    invoke.mockResolvedValueOnce({ data: { success: false, codigo: "SEM_ACESSO" } });
+    await expect(dispararModelo(base)).resolves.toBe("recusado");
+    expect(abrir).not.toHaveBeenCalled();
+    expect(toast.error.mock.calls[0][0]).toBe(
+      "Mensagem não enviada: o servidor recusou a mensagem."
+    );
+  });
+
+  it("os outros códigos seguem caindo no wa.me (SEM_TELEFONE, LIMITE, 503, 502, FORMATO_ANTIGO)", async () => {
+    for (const data of [
+      {
+        success: false,
+        error: "Destinatário sem telefone válido no cadastro",
+        codigo: "SEM_TELEFONE",
+      },
+      { success: false, error: "Limite de mensagens", codigo: "LIMITE" },
+      { success: false, error: "Envio automático indisponível no momento" },
+      { success: false, error: "Falha no envio: Evolution 500" },
+      { success: false, error: "Formato antigo", codigo: "FORMATO_ANTIGO" },
+    ]) {
+      invoke.mockResolvedValueOnce({ data });
+      await expect(dispararModelo(base)).resolves.toBe("wa.me");
+    }
+    expect(abrir).toHaveBeenCalledTimes(5);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it("o invoke lançou: também cai no wa.me", async () => {
     invoke.mockRejectedValueOnce(new Error("rede"));
     await expect(dispararModelo(base)).resolves.toBe("wa.me");

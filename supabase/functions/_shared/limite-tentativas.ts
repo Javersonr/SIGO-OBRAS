@@ -5,7 +5,11 @@
  * Contador por janela fixa em public.auth_rate_limit (migração 0112), mexido
  * só pelas RPCs atômicas: a tentativa é CONSUMIDA antes de conferir a senha,
  * então uma rajada paralela não passa do limite. Autenticação certa devolve a
- * tentativa do IP (escritório atrás de um NAT não se tranca) e zera a da conta.
+ * tentativa do IP (escritório atrás de um NAT não se tranca); o que acontece com
+ * a da conta e a do par depende do `aoAcertar` de cada limite (padrão: zerar).
+ * Os logins (login-custom, portal do fornecedor e portal do funcionário) usam
+ * "devolver" na conta: o acerto tira só a tentativa dele, e os erros de quem
+ * tenta adivinhar a senha continuam contando na janela.
  *
  * Tipo "par" (conta + rede): a chave junta a conta e o MESMO IP normalizado do
  * limite "ip" da lista (IP desconhecido = marcador fixo `sem-ip`, um balde só,
@@ -123,10 +127,13 @@ export async function chaveLimite(
 }
 
 /**
- * Consome 1 tentativa de cada limite (IP e/ou conta) numa janela de
- * `janelaSeg`. Limitador fora do ar NÃO derruba a autenticação (a conferência
- * da senha segue valendo) — só registra o erro. Com `falharFechado` (conector
- * do Claude), limitador fora do ar NEGA e marca `indisponivel: true`.
+ * Consome 1 tentativa de cada limite (IP, conta e/ou par) numa janela de
+ * `janelaSeg`. Sem "par" na lista, é uma ida só à RPC. Com "par", são DUAS
+ * fases: primeiro ip + par; só se passarem, a conta (barrado no par, o pedido
+ * não soma na conta — ver o cabeçalho). Limitador fora do ar NÃO derruba a
+ * autenticação (a conferência da senha segue valendo) — só registra o erro.
+ * Com `falharFechado` (conector do Claude, envio de WhatsApp), limitador fora
+ * do ar NEGA e marca `indisponivel: true`, em qualquer das fases.
  */
 export async function consumirTentativa(
   // deno-lint-ignore no-explicit-any

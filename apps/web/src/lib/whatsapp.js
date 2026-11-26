@@ -12,14 +12,22 @@
  * Telefone inválido (ex.: 12 dígitos) não vai nem pro automático nem pro wa.me (mandaria pro número errado):
  * avisa pra corrigir o cadastro.
  *
+ * Recusa por CREDENCIAIS_INVALIDAS (a senha da mensagem não é a provisória guardada, ou venceu) ou SEM_ACESSO (o
+ * funcionário não tem acesso ativo ao portal) também NÃO abre o wa.me: o texto da tela levaria uma senha que o
+ * servidor acabou de dizer que não vale. Mostra o motivo do servidor e devolve "recusado" (nada foi enviado nem
+ * aberto; quem chama não copia a mensagem).
+ *
  * @param {{ tipo: string, funcionarioId?: string, fornecedorId?: string, dados?: object,
  *   telefone: string, texto: string }} p
- * @returns {Promise<"evolution"|"wa.me"|"invalido"|null>} canal usado (null = sem telefone)
+ * @returns {Promise<"evolution"|"wa.me"|"invalido"|"recusado"|null>} canal usado (null = sem telefone)
  */
 import { sigo } from "@/api/sigoClient";
 import { toast } from "sonner";
 import { digitosTelefone, mensagemTelefoneInvalido, telefoneValido } from "@/lib/telefone";
 import { pedidoDoModelo } from "@/lib/whatsapp-modelos";
+
+/** Recusas do servidor em que o plano B (wa.me com o texto da tela) entregaria credencial morta. */
+const RECUSAS_SEM_PLANO_B = new Set(["CREDENCIAIS_INVALIDAS", "SEM_ACESSO"]);
 
 export async function dispararModelo({
   tipo,
@@ -48,6 +56,12 @@ export async function dispararModelo({
       pedidoDoModelo({ tipo, funcionarioId, fornecedorId, dados })
     );
     if (data?.success !== false) return "evolution";
+    if (RECUSAS_SEM_PLANO_B.has(data?.codigo)) {
+      toast.error(`Mensagem não enviada: ${data?.error || "o servidor recusou a mensagem."}`, {
+        duration: 10000,
+      });
+      return "recusado";
+    }
     motivo =
       data?.error === "EVOLUTION_NAO_CONFIGURADA"
         ? "canal automático não configurado"

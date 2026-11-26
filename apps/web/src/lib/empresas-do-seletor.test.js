@@ -41,3 +41,31 @@ describe("empresasDoSeletor (Minhas Empresas)", () => {
     ).toEqual([A]);
   });
 });
+
+describe("empresasDoSeletor (seletor de empresa do grupo)", () => {
+  // o initAuth carrega as empresas ativas do grupo; o Layout filtra a lista com os vínculos do usuário
+  const G1 = { id: "e1", nome: "Empresa A", grupo_id: "g1" };
+  const G2 = { id: "e2", nome: "Empresa B", grupo_id: "g1" };
+  const G3 = { id: "e3", nome: "Empresa C", grupo_id: "g1" };
+
+  it("empresa do grupo com vínculo Cliente sai da lista (o servidor recusaria a troca)", () => {
+    const vinculos = [
+      { empresa_id: "e1", perfil: "Admin Holding", ativo: true },
+      { empresa_id: "e2", perfil: "Cliente", ativo: true },
+      { empresa_id: "e3", perfil: "Financeiro", ativo: true },
+    ];
+    expect(empresasDoSeletor([G1, G2, G3], vinculos)).toEqual([G1, G3]);
+  });
+
+  it("empresa do grupo sem vínculo ativo do usuário também sai; a ordem do grupo se mantém", () => {
+    const vinculos = [
+      { empresa_id: "e3", perfil: "Admin", ativo: true },
+      { empresa_id: "e1", perfil: "Admin", ativo: true },
+    ];
+    expect(empresasDoSeletor([G1, G2, G3], vinculos)).toEqual([G1, G3]);
+  });
+
+  it("lista do grupo vazia (erro ao carregar) continua vazia", () => {
+    expect(empresasDoSeletor([], [{ empresa_id: "e1", perfil: "Admin", ativo: true }])).toEqual([]);
+  });
+});

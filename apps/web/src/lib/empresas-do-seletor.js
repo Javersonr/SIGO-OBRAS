@@ -1,5 +1,6 @@
 /**
- * empresas-do-seletor — empresas que o "Minhas Empresas" do Layout oferece.
+ * empresas-do-seletor — empresas que os seletores do Layout oferecem: o
+ * "Minhas Empresas" e o seletor de empresa do grupo (E2A-M1).
  *
  * Só as empresas em que o usuário tem vínculo ATIVO (`ativo === true`) com
  * perfil interno: vínculo "Cliente" fica de fora, porque o servidor passou a

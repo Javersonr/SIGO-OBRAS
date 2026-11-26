@@ -66,21 +66,54 @@ Deno.serve(
       return fail(lido.mensagem, lido.status, lido.codigo ? { codigo: lido.codigo } : undefined);
     }
     const pedido = lido.pedido;
+    // a empresa é a da sessão, também para o super admin: o registro tem de ser dela
+    if (pedido.formato === "modelo" && !usuario.empresa_id) {
+      return fail("Sessão sem empresa ativa", 400);
+    }
 
     const supabase = createAdminClient();
+
+    // Teto por usuário E por empresa (as duas chaves no mesmo consumo atômico).
+    // Limitador fora do ar NEGA: o frontend cai no wa.me, e o canal não fica
+    // sem freio. Vem ANTES de montar a mensagem: todo pedido conta no teto,
+    // inclusive as recusas da montagem (404, 409, 400 CREDENCIAIS_INVALIDAS),
+    // e a conferência da senha (bcrypt) não roda sem freio. A recusa do
+    // formato antigo (acima) não chega aqui.
+    const limite = await consumirTentativa(
+      supabase,
+      "enviar-whatsapp",
+      JANELA_SEG,
+      [
+        { tipo: "conta", valor: `usuario:${usuario.email}`, max: MAX_POR_USUARIO },
+        {
+          tipo: "conta",
+          valor: usuario.empresa_id ? `empresa:${usuario.empresa_id}` : null,
+          max: MAX_POR_EMPRESA,
+        },
+      ],
+      { falharFechado: true }
+    );
+    if (!limite.permitido) {
+      if (limite.indisponivel) return fail("Envio automático indisponível no momento", 503);
+      console.warn("[enviar-whatsapp] limite por hora atingido:", usuario.email);
+      return fail(
+        "Limite de mensagens automáticas por hora atingido. Aguarde um pouco ou envie pelo seu WhatsApp.",
+        429,
+        { codigo: "LIMITE" }
+      );
+    }
 
     // destino e texto: os do modelo (do banco da empresa da sessão) ou, na convivência, os do corpo
     let numero: string;
     let texto: string;
     const tipo = pedido.formato === "modelo" ? pedido.tipo : "texto_livre";
     if (pedido.formato === "modelo") {
-      // a empresa é a da sessão, também para o super admin: o registro tem de ser dela
-      if (!usuario.empresa_id) return fail("Sessão sem empresa ativa", 400);
       try {
         const pronta = await montarPedido(
           supabase,
           {
-            empresaId: usuario.empresa_id,
+            // conferida antes do freio: pedido por modelo sem empresa já saiu com 400
+            empresaId: usuario.empresa_id as string,
             origem: req.headers.get("origin"),
             agora: Date.now(),
             verificarToken: verifyPortalToken,
@@ -109,33 +142,6 @@ Deno.serve(
     } else {
       numero = pedido.numero;
       texto = pedido.texto;
-    }
-
-    // Teto por usuário E por empresa (as duas chaves no mesmo consumo atômico).
-    // Limitador fora do ar NEGA: o frontend cai no wa.me, e o canal não fica
-    // sem freio.
-    const limite = await consumirTentativa(
-      supabase,
-      "enviar-whatsapp",
-      JANELA_SEG,
-      [
-        { tipo: "conta", valor: `usuario:${usuario.email}`, max: MAX_POR_USUARIO },
-        {
-          tipo: "conta",
-          valor: usuario.empresa_id ? `empresa:${usuario.empresa_id}` : null,
-          max: MAX_POR_EMPRESA,
-        },
-      ],
-      { falharFechado: true }
-    );
-    if (!limite.permitido) {
-      if (limite.indisponivel) return fail("Envio automático indisponível no momento", 503);
-      console.warn("[enviar-whatsapp] limite por hora atingido:", usuario.email);
-      return fail(
-        "Limite de mensagens automáticas por hora atingido. Aguarde um pouco ou envie pelo seu WhatsApp.",
-        429,
-        { codigo: "LIMITE" }
-      );
     }
 
     const destino = mascararNumero(numero);

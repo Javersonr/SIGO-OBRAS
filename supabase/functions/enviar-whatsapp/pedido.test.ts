@@ -276,6 +276,30 @@ test("index.ts: a chave da convivência existe e é ela que o index passa a inte
   assert.doesNotMatch(index, /body\.(numero|texto)/);
 });
 
+/** Posição da 1ª ocorrência (falha se não achar: o texto conferido mudou de forma). */
+function posicao(texto: string, trecho: RegExp): number {
+  const m = trecho.exec(texto);
+  assert.ok(m, `não achei ${trecho} no index.ts`);
+  return m.index;
+}
+
+test("index.ts: interpretar → recusa do formato antigo → freio → montar (banco e bcrypt) → enviar", () => {
+  const index = readFileSync(fileURLToPath(new URL("./index.ts", import.meta.url)), "utf8");
+  const interpretar = posicao(index, /interpretarPedido\(body,/);
+  // a recusa do formato antigo (426) sai do `if (!lido.ok)`, antes de qualquer consumo
+  const recusa = posicao(index, /if \(!lido\.ok\) \{/);
+  const freio = posicao(index, /await consumirTentativa\(/);
+  const montar = posicao(index, /await montarPedido\(/);
+  const enviar = posicao(index, /await enviarWhatsAppTexto\(/);
+  assert.ok(interpretar < recusa, "interpreta antes de recusar");
+  assert.ok(recusa < freio, "a recusa do formato antigo não gasta o freio");
+  // M1 da revisão final: toda recusa da montagem conta no teto e o bcrypt não roda sem freio
+  assert.ok(freio < montar, "o freio vem antes de montar a mensagem");
+  assert.ok(montar < enviar, "monta antes de enviar");
+  // um consumo só (o freio não é gasto duas vezes no mesmo pedido)
+  assert.equal(index.match(/consumirTentativa\(/g)?.length, 1);
+});
+
 test("ids em maiúsculas viram minúsculas (o banco devolve uuid minúsculo e as conferências comparam texto)", () => {
   const p = aceito(
     interpretarPedido(

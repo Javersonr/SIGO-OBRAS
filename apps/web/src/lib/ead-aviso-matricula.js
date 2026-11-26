@@ -25,10 +25,12 @@ const primeiroNome = primeiroNomeLimpo;
 
 /**
  * O que fazer depois de `avisarNoPortal`: `via` é o canal ("evolution" = automático; "wa.me" = o WhatsApp do
- * RH foi aberto; "invalido" = telefone inválido; null = sem telefone) e `credenciais` o acesso recém-criado
- * (com `senha_provisoria`).
+ * RH foi aberto; "invalido" = telefone inválido; "recusado" = o servidor recusou a credencial, CREDENCIAIS_INVALIDAS
+ * ou SEM_ACESSO; null = sem telefone) e `credenciais` o acesso recém-criado (com `senha_provisoria`).
+ * "recusado" não abre a janela: ela mostraria a senha que o servidor disse que não vale, mandando entregá-la; o
+ * `dispararModelo` já mostrou o motivo do servidor (gerar a senha provisória de novo).
  * @returns {{
- *   situacao: "enviado"|"aberto"|"telefone_invalido"|"sem_telefone",
+ *   situacao: "enviado"|"aberto"|"telefone_invalido"|"sem_telefone"|"recusado",
  *   temSenha: boolean,
  *   dialogo: boolean,
  *   aviso: { tipo: "success", texto: string } | null,
@@ -42,13 +44,16 @@ export function decidirAvisoAoRH({ via, credenciais } = {}) {
         ? "aberto"
         : via === "invalido"
           ? "telefone_invalido"
-          : "sem_telefone";
+          : via === "recusado"
+            ? "recusado"
+            : "sem_telefone";
   const temSenha = !!credenciais?.senha_provisoria;
   const naoEntregue = situacao === "telefone_invalido" || situacao === "sem_telefone";
   return {
     situacao,
     temSenha,
-    dialogo: temSenha || naoEntregue,
+    // recusado: nem com senha nova (ela é justamente a que não vale)
+    dialogo: situacao !== "recusado" && (temSenha || naoEntregue),
     aviso:
       situacao === "enviado" ? { tipo: "success", texto: "Aviso enviado pelo WhatsApp" } : null,
   };

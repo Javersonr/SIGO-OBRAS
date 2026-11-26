@@ -14,8 +14,9 @@
  *      da que estava gravada derruba as OUTRAS sessões do usuário (o
  *      app_metadata é do usuário: elas receberiam a empresa nova no refresh).
  *
- * Best-effort na emissão de sessão: se falhar, devolve needs_refresh=true para o
- * front chamar supabase.auth.refreshSession() (o refresh relê o app_metadata).
+ * Best-effort na emissão de sessão: se falhar (ou a sessão vier de outra conta,
+ * que é encerrada), devolve needs_refresh=true para o front chamar
+ * supabase.auth.refreshSession() (o refresh relê o app_metadata).
  *
  * Segurança: service role + --no-verify-jwt (o gateway não valida o JWT), então
  * a validação do token é feita aqui via getCallerFromJWT.
@@ -27,7 +28,12 @@ import { atualizarAppMetadataEmpresa, emitirSessaoSemSenha } from "../_shared/au
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
 import { mapaLogosAssinados } from "../_shared/logos-assinados.ts";
 import { derrubarOutrasSessoes, deveDerrubarOutrasSessoes } from "../_shared/sessoes-auth.ts";
-import { bearerDaRequisicao, vinculoParaTroca } from "./regras.ts";
+import {
+  bearerDaRequisicao,
+  encerrarSessaoAlheia,
+  sessaoEhDoChamador,
+  vinculoParaTroca,
+} from "./regras.ts";
 
 interface TrocarBody {
   empresa_id?: string;
@@ -158,7 +164,17 @@ Deno.serve(
       return ok({ usuario: usuarioResp, session: null, needs_refresh: true, logos_assinados });
     }
 
-    if (derrubar) await derrubarOutrasSessoes(supabase, session?.access_token ?? "");
+    // A sessão tem de ser do auth user do token: o magic link sai pelo e-mail, e
+    // uma sessão de outra conta entregaria a identidade dela. Encerra a sessão
+    // alheia e responde como a falha de emissão acima (o log não leva token).
+    if (!sessaoEhDoChamador(session, caller.user_id)) {
+      console.error("[trocar-empresa] sessão emitida não é do chamador", usuario.id);
+      await encerrarSessaoAlheia(supabase, session?.access_token ?? "");
+      if (derrubar) await derrubarOutrasSessoes(supabase, bearerDaRequisicao(req));
+      return ok({ usuario: usuarioResp, session: null, needs_refresh: true, logos_assinados });
+    }
+
+    if (derrubar) await derrubarOutrasSessoes(supabase, session.access_token);
 
     return ok({ usuario: usuarioResp, session, logos_assinados });
   })

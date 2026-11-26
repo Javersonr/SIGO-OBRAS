@@ -461,6 +461,9 @@ export default function Layout({ children, currentPageName }) {
       // "Cliente", cuja troca o servidor recusa. A empresa do login é procurada
       // na lista inteira abaixo (o cliente ainda vai para o ClientePortal).
       setEmpresas(empresasDoSeletor(empresasAtivas, vinculosUsuario));
+      // O seletor do grupo (carregado no initAuth, antes daqui) passa pelo mesmo
+      // filtro: sem ele oferecia a empresa de vínculo "Cliente" e a troca dava erro.
+      setEmpresasDoGrupo((lista) => empresasDoSeletor(lista, vinculosUsuario));
 
       // Buscar empresa ESPECÍFICA do login
       const empresaLogin = empresasAtivas.find((e) => e.id === userData.empresa_id);

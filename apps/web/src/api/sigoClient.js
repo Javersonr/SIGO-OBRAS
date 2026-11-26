@@ -14,9 +14,9 @@
 import { createClient as createSupaClient } from "@sigoobras/sdk";
 import { ehBase44 } from "@/lib/anexo-ref";
 import {
+  criarLevarAoLogin,
   deveIrParaLogin,
   deveTratarRecusa,
-  guardarAvisoDoLogin,
   temIdentidadeInterna,
 } from "@/lib/acesso-desativado";
 import { ehPaginaPublica, paginaDoCaminho } from "@/lib/paginas-publicas";
@@ -31,9 +31,6 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 // Logout do próprio app em andamento (encerrarSessao): o SIGNED_OUT dele não é
 // "sessão encerrada pelo servidor".
 let saidaPeloApp = false;
-// Já está levando ao login: age uma vez só (várias requisições em voo recebem a
-// recusa juntas) e o SIGNED_OUT do próprio encerramento não dispara de novo.
-let levandoAoLogin = false;
 
 /** Página atual é pública ou portal? Sem `window` (ou erro), não age: trata como pública. */
 function paginaPublicaAgora() {
@@ -52,29 +49,28 @@ function identidadeInternaNaAba() {
   }
 }
 
-/**
- * Limpa a identidade da tela, deixa o aviso para a página de login e vai para
- * ela com recarga completa (zera o estado do React e os pedidos em voo). O login
- * é página pública: lá nada disto age de novo, então não há laço.
- * `encerrar`: encerra antes a sessão local do Supabase (na recusa da guarda; no
- * SIGNED_OUT ela já acabou). Espera no máximo 3 s: rede travada não segura a
- * pessoa na tela.
- */
-async function levarAoLogin(codigoAviso, encerrar) {
-  if (levandoAoLogin) return;
-  levandoAoLogin = true;
+function armazenamentoDaAba() {
   try {
-    sessionStorage.removeItem("custom_auth");
-    sessionStorage.removeItem("empresa_ativa");
+    return typeof sessionStorage !== "undefined" ? sessionStorage : null;
   } catch {
-    /* ok */
+    return null;
   }
-  if (typeof sessionStorage !== "undefined") guardarAvisoDoLogin(sessionStorage, codigoAviso);
-  if (encerrar) {
-    await Promise.race([encerrarSessao(), new Promise((ok) => setTimeout(ok, 3000))]);
-  }
-  window.location.replace("/EntrarSistema");
 }
+
+/**
+ * Limpa a identidade da tela, encerra a sessão local do Supabase (na recusa da
+ * guarda; no SIGNED_OUT ela já acabou; no máximo 3 s), deixa o aviso para a
+ * página de login e vai para ela com recarga completa (zera o estado do React e
+ * os pedidos em voo). Uma vez só. A ordem e o "uma vez" estão em
+ * lib/acesso-desativado.js (criarLevarAoLogin), com teste.
+ */
+const saidaParaOLogin = criarLevarAoLogin({
+  armazenamento: armazenamentoDaAba(),
+  encerrar: () => encerrarSessao(),
+  irPara: (url) => window.location.replace(url),
+});
+const levarAoLogin = saidaParaOLogin.levar;
+const levandoAoLogin = () => saidaParaOLogin.emAndamento();
 
 /**
  * `fetch` do cliente Supabase: o ponto único por onde passa toda chamada da
@@ -83,7 +79,7 @@ async function levarAoLogin(codigoAviso, encerrar) {
  */
 async function fetchComGuardaDeAcesso(entrada, opcoes) {
   const resposta = await fetch(entrada, opcoes);
-  if (resposta.status === 403 && !levandoAoLogin) {
+  if (resposta.status === 403 && !levandoAoLogin()) {
     let corpo = null;
     try {
       corpo = await resposta.clone().json();
@@ -95,7 +91,7 @@ async function fetchComGuardaDeAcesso(entrada, opcoes) {
         status: resposta.status,
         corpo,
         paginaPublica: paginaPublicaAgora(),
-        jaTratando: levandoAoLogin,
+        jaTratando: levandoAoLogin(),
       })
     ) {
       levarAoLogin("acesso_desativado", true);
@@ -123,7 +119,7 @@ supa?._supabase?.auth.onAuthStateChange((evento) => {
       evento,
       temIdentidade: identidadeInternaNaAba(),
       paginaPublica: paginaPublicaAgora(),
-      logoutProprio: saidaPeloApp || levandoAoLogin,
+      logoutProprio: saidaPeloApp || levandoAoLogin(),
     })
   ) {
     levarAoLogin("sessao_terminou", false);

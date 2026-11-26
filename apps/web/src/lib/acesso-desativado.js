@@ -110,3 +110,47 @@ export function apagarAvisoDoLogin(armazenamento) {
     /* ok */
   }
 }
+
+/** Quanto se espera o `signOut` local antes de ir ao login mesmo assim (rede travada). */
+export const ESPERA_MAX_ENCERRAR_MS = 3000;
+
+/**
+ * A sequência "encerra a sessão local, grava o aviso, substitui a página",
+ * uma vez só (várias requisições em voo recebem a recusa juntas, e o
+ * SIGNED_OUT do próprio encerramento não pode disparar de novo). Antes de tudo
+ * limpa a identidade da tela. O login é página pública: lá nada disto age de
+ * novo, então não há laço. As dependências são injetadas (o sigoClient passa o
+ * sessionStorage, o encerrarSessao e o location.replace).
+ *
+ * @param {{ armazenamento?: Storage|null, encerrar: () => Promise<void>,
+ *   irPara: (url: string) => void, esperar?: (ms: number) => Promise<void> }} deps
+ * @returns {{ levar: (codigoAviso: string, encerrarAntes: boolean) => Promise<void>,
+ *   emAndamento: () => boolean }}
+ */
+export function criarLevarAoLogin({ armazenamento, encerrar, irPara, esperar }) {
+  const aguardar = esperar ?? ((ms) => new Promise((ok) => setTimeout(ok, ms)));
+  let emAndamento = false;
+  async function levar(codigoAviso, encerrarAntes) {
+    if (emAndamento) return;
+    emAndamento = true;
+    try {
+      armazenamento?.removeItem("custom_auth");
+      armazenamento?.removeItem("empresa_ativa");
+    } catch {
+      /* ok */
+    }
+    if (encerrarAntes) {
+      try {
+        await Promise.race([Promise.resolve().then(encerrar), aguardar(ESPERA_MAX_ENCERRAR_MS)]);
+      } catch {
+        /* signOut falhou: segue para o login do mesmo jeito */
+      }
+    }
+    // O aviso só agora, colado no replace: durante o signOut (rede) o Layout já
+    // pode ter navegado pelo React Router para o login, que lê e APAGA o aviso;
+    // gravado antes, a recarga abriria o login sem mensagem (E2A-I1).
+    guardarAvisoDoLogin(armazenamento, codigoAviso);
+    irPara("/EntrarSistema");
+  }
+  return { levar, emAndamento: () => emAndamento };
+}
