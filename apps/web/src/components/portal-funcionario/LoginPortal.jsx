@@ -22,6 +22,7 @@ import {
   podeTrocarSenha,
   regrasDaSenha,
   senhaNovaIgualAtual,
+  TEXTO_REGRA_SENHA,
 } from "@/lib/portal-senha";
 import {
   TEXTOS_DO_LOGIN,
@@ -126,6 +127,8 @@ function CamposDaSenhaNova({ nova, setNova, confirma, setConfirma, usuario, atua
             {avisoDeSenhaLonga(nova)}
           </p>
         )}
+        {/* o texto único da regra (E4), igual em todas as telas que definem ou trocam a senha */}
+        <p className="text-xs text-slate-600">{TEXTO_REGRA_SENHA}</p>
         <RegrasDaSenha regras={regrasDaSenha(nova, usuario)} />
         {atual && senhaNovaIgualAtual(nova, atual) && (
           <p className="text-xs text-amber-700">Escolha uma senha diferente da atual</p>

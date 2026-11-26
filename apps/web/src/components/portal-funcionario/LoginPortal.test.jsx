@@ -84,12 +84,18 @@ describe("AtivarAcessoPortal: entrou com a senha provisória (T38)", () => {
     expect(campo(html, "senha-atual")).toBe("");
   });
 
-  it("mostra as regras da senha antes de enviar, sem repetir só o 'mínimo 6'", () => {
+  it("mostra o texto único da regra (E4) e as regras da senha antes de enviar", () => {
     const html = tela(<AtivarAcessoPortal {...props} usuario="11122233344" />);
-    expect(html).toContain("Pelo menos 6 caracteres");
+    expect(html).toContain(
+      "Mínimo de 8 caracteres, com letra e número. Não use datas nem sequências."
+    );
+    expect(html).toContain("Pelo menos 8 caracteres");
+    expect(html).toContain("Pelo menos uma letra e um número");
     expect(html).toContain("Diferente do seu CPF ou usuário");
     expect(html).toContain("senha fácil");
-    expect(html).not.toContain("mínimo 6 caracteres");
+    expect(html).toContain("Sem sequências");
+    expect(html).toContain("Sem a sua data de nascimento (o servidor confere ao salvar)");
+    expect(html).not.toMatch(/6 caracteres/);
   });
 
   it("não corta a senha colada em silêncio: sem maxLength, com o aviso do limite de 72 (T27, m4)", () => {
@@ -152,7 +158,10 @@ describe("TrocarSenhaPortal: troca voluntária (T38: sempre com a senha atual)",
 
   it("mostra as regras e começa com o botão desligado", () => {
     const html = tela(<TrocarSenhaPortal {...props} usuario="11122233344" />);
-    expect(html).toContain("Pelo menos 6 caracteres");
+    expect(html).toContain(
+      "Mínimo de 8 caracteres, com letra e número. Não use datas nem sequências."
+    );
+    expect(html).toContain("Pelo menos 8 caracteres");
     expect(botaoDeEnviar(html)).toContain("disabled");
   });
 

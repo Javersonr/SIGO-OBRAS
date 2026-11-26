@@ -11,54 +11,111 @@ import {
   senhaNovaIgualAtual,
   TAMANHO_MAXIMO_SENHA,
   TAMANHO_MINIMO_SENHA,
+  TEXTO_REGRA_SENHA,
 } from "./portal-senha";
 import {
   motivoSenhaInvalida as motivoDoServidor,
   normalizarUsuario as normalizarNoServidor,
+  TAMANHO_MAXIMO_SENHA_BYTES as MAXIMO_NO_SERVIDOR,
+  TAMANHO_MINIMO_SENHA as MINIMO_NO_SERVIDOR,
 } from "../../../../supabase/functions/_shared/portal-funcionario.ts";
 
-// Dados sintéticos: nenhum CPF, nome ou senha real.
+// Dados sintéticos: nenhum CPF, nome, data ou senha real.
 const CPF = "11122233344";
 
-describe("portal-senha: o mínimo continua 6 caracteres", () => {
-  it("constantes", () => {
-    expect(TAMANHO_MINIMO_SENHA).toBe(6);
+describe("portal-senha: regra nova (E4): 8 caracteres, até 72 bytes, letra e número", () => {
+  it("constantes iguais às do servidor", () => {
+    expect(TAMANHO_MINIMO_SENHA).toBe(8);
     expect(TAMANHO_MAXIMO_SENHA).toBe(72);
+    expect(TAMANHO_MINIMO_SENHA).toBe(MINIMO_NO_SERVIDOR);
+    expect(TAMANHO_MAXIMO_SENHA).toBe(MAXIMO_NO_SERVIDOR);
+  });
+
+  it("o texto único das telas", () => {
+    expect(TEXTO_REGRA_SENHA).toBe(
+      "Mínimo de 8 caracteres, com letra e número. Não use datas nem sequências."
+    );
   });
 });
 
 describe("portal-senha: motivoSenhaInvalida (cópia da regra do servidor)", () => {
   it("aceita uma senha boa", () => {
     expect(motivoSenhaInvalida("Obra#2026x", CPF)).toBeNull();
+    expect(motivoSenhaInvalida("canteiro7", "maria.souza")).toBeNull();
   });
 
-  it("recusa menos de 6 caracteres e mais de 72", () => {
-    expect(motivoSenhaInvalida("", CPF)).toBe("A senha precisa ter pelo menos 6 caracteres");
-    expect(motivoSenhaInvalida("abc12", CPF)).toBe("A senha precisa ter pelo menos 6 caracteres");
-    expect(motivoSenhaInvalida("ab".repeat(37), CPF)).toBe("Senha longa demais");
+  it("recusa menos de 8 caracteres e mais de 72 bytes", () => {
+    expect(motivoSenhaInvalida("", CPF)).toBe("A senha precisa ter pelo menos 8 caracteres");
+    expect(motivoSenhaInvalida("Obra#26", CPF)).toBe("A senha precisa ter pelo menos 8 caracteres");
+    expect(motivoSenhaInvalida("a1".repeat(36) + "b", CPF)).toBe("Senha longa demais");
+    // 49 caracteres e 73 bytes (letra acentuada ocupa 2)
+    expect(motivoSenhaInvalida("éx".repeat(24) + "9", CPF)).toBe("Senha longa demais");
   });
 
-  it("recusa o próprio usuário/CPF, com ou sem pontuação, e o usuário com letras", () => {
-    expect(motivoSenhaInvalida(CPF, CPF)).toBe("A senha não pode ser o seu usuário/CPF");
-    expect(motivoSenhaInvalida("111.222.333-44", CPF)).toBe(
+  it("exige letra e número", () => {
+    expect(motivoSenhaInvalida("canteirodeobra", CPF)).toBe(
+      "A senha precisa ter pelo menos uma letra e um número"
+    );
+    expect(motivoSenhaInvalida("97531864", CPF)).toBe(
+      "A senha precisa ter pelo menos uma letra e um número"
+    );
+  });
+
+  it("recusa o próprio usuário/CPF e 6 números seguidos do CPF", () => {
+    expect(motivoSenhaInvalida("x111.222.333-44", CPF)).toBe(
       "A senha não pode ser o seu usuário/CPF"
     );
-    expect(motivoSenhaInvalida("Maria.Souza", "maria.souza")).toBe(
+    expect(motivoSenhaInvalida("Maria.Souza1", "maria.souza1")).toBe(
       "A senha não pode ser o seu usuário/CPF"
     );
+    expect(motivoSenhaInvalida("obra222333", CPF)).toBe("A senha não pode ter números do seu CPF");
+    expect(motivoSenhaInvalida("x33344abc", CPF)).toBeNull();
   });
 
-  it("recusa senha fácil e caractere repetido", () => {
-    expect(motivoSenhaInvalida("123456", CPF)).toBe("Senha fácil demais — escolha outra");
+  it("recusa senha fácil, repetição e sequência", () => {
     expect(motivoSenhaInvalida("SENHA123", CPF)).toBe("Senha fácil demais — escolha outra");
-    expect(motivoSenhaInvalida("aaaaaaaa", CPF)).toBe("Senha fácil demais — escolha outra");
+    expect(motivoSenhaInvalida("obra7777x", CPF)).toBe(
+      "A senha não pode ter 4 caracteres iguais seguidos (como aaaa)"
+    );
+    expect(motivoSenhaInvalida("obra4321x", CPF)).toBe(
+      "A senha não pode ter sequências (como 1234, 4321 ou abcd)"
+    );
+    expect(motivoSenhaInvalida("abcd9obra", CPF)).toBe(
+      "A senha não pode ter sequências (como 1234, 4321 ou abcd)"
+    );
   });
 
   it("sem o usuário conhecido (tela recarregada), só confere o que dá para conferir", () => {
     expect(motivoSenhaInvalida("Obra#2026x", "")).toBeNull();
-    expect(motivoSenhaInvalida("123456", "")).toBe("Senha fácil demais — escolha outra");
+    expect(motivoSenhaInvalida("obra222333", "")).toBeNull();
+    expect(motivoSenhaInvalida("senha123", "")).toBe("Senha fácil demais — escolha outra");
+  });
+
+  it("a data de nascimento fica com o servidor (a tela não a conhece)", () => {
+    expect(motivoSenhaInvalida("obra25061987", CPF)).toBeNull();
+    expect(motivoDoServidor("obra25061987", CPF, { datasDeNascimento: ["1987-06-25"] })).toBe(
+      "A senha não pode ter a sua data de nascimento"
+    );
   });
 });
+
+/** Sorteio determinístico (sem Math.random): as mesmas entradas em toda execução. */
+function* senhasSorteadas(n) {
+  const alfabeto = "abcdxyzABCD0123456789éçã#.-/ ";
+  let x = 2463534242;
+  const proximo = () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return x >>> 0;
+  };
+  for (let i = 0; i < n; i++) {
+    let s = "";
+    const tamanho = proximo() % 14;
+    for (let j = 0; j < tamanho; j++) s += alfabeto[proximo() % alfabeto.length];
+    yield s;
+  }
+}
 
 describe("portal-senha: sincronia com a regra do servidor", () => {
   // O servidor é quem manda (`_shared/portal-funcionario.ts`). Este teste roda as duas regras sobre as
@@ -71,34 +128,66 @@ describe("portal-senha: sincronia com a regra do servidor", () => {
     "aaaaaa",
     "111111",
     "123456",
-    "1234567",
     "12345678",
     "123456789",
     "654321",
-    "123123",
     "000000",
     "SENHA1",
     "Senha123",
-    "ABC123",
-    "Qwerty",
+    "Senha1234",
+    "Qwerty123",
     "Obra#2026x",
+    "Obra#260",
     "Trocar#9",
-    "ab".repeat(36),
-    "ab".repeat(37),
+    "canteiro7",
+    "canteirodeobra",
+    "97531864",
+    "#$%&*!@?",
+    "obra1234x",
+    "obra4321x",
+    "abcd9obra",
+    "xDCBA9ob",
+    "obra123x9",
+    "obra7777x",
+    "ZzZz9obra",
+    "obra777x9",
+    "789:obra",
+    "9012obra",
+    "obra222333",
+    "x33344abc",
+    "a122233344",
+    "obra25061987",
+    "obra25/06/87",
+    "ação2580ok",
+    "a1".repeat(36),
+    "a1".repeat(36) + "b",
+    "éx".repeat(23) + "9ab",
+    "éx".repeat(24) + "9",
     "a".repeat(72),
     CPF,
     "111.222.333-44",
+    "x111.222.333-44",
     "111 222 333 44",
     "Maria.Souza",
-    "maria.souza",
-    "  maria.souza  ",
+    "Maria.Souza1",
+    "maria.souza1",
+    "  maria.souza1  ",
   ];
-  // o servidor nunca confere com usuário vazio (todo acesso tem usuário), então esse caso fica de fora
-  const usuarios = [CPF, "maria.souza"];
+  const usuarios = [CPF, "maria.souza1", ""];
 
-  it("mesma resposta para as mesmas entradas", () => {
+  it("mesma resposta para as mesmas entradas (lista fixa)", () => {
     for (const usuario of usuarios) {
       for (const nova of casos) {
+        expect(motivoSenhaInvalida(nova, usuario), JSON.stringify([nova, usuario])).toBe(
+          motivoDoServidor(nova, usuario)
+        );
+      }
+    }
+  });
+
+  it("mesma resposta para 2000 senhas sorteadas (com acento, separador e sequência)", () => {
+    for (const nova of senhasSorteadas(2000)) {
+      for (const usuario of usuarios) {
         expect(motivoSenhaInvalida(nova, usuario), JSON.stringify([nova, usuario])).toBe(
           motivoDoServidor(nova, usuario)
         );
@@ -131,7 +220,7 @@ describe("portal-senha: sincronia com a regra do servidor", () => {
     const bloco = fonte.match(/SENHAS_FRACAS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
     expect(bloco, "lista SENHAS_FRACAS não encontrada no servidor").not.toBeNull();
     const fracas = [...bloco[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    expect(fracas.length).toBeGreaterThanOrEqual(10);
+    expect(fracas.length).toBeGreaterThanOrEqual(30);
     for (const senha of fracas) {
       expect(motivoSenhaInvalida(senha, CPF), senha).toBe(motivoDoServidor(senha, CPF));
       expect(motivoSenhaInvalida(senha, CPF), senha).not.toBeNull();
@@ -141,53 +230,53 @@ describe("portal-senha: sincronia com a regra do servidor", () => {
 
 describe("portal-senha: regrasDaSenha (lista mostrada antes de enviar)", () => {
   const ok = (lista) => Object.fromEntries(lista.map((r) => [r.id, r.ok]));
+  const IDS = ["tamanho", "letra_numero", "usuario", "facil", "sequencia", "nascimento"];
 
-  it("tem as três regras, na ordem em que o servidor confere", () => {
-    expect(regrasDaSenha("", CPF).map((r) => r.id)).toEqual(["tamanho", "usuario", "facil"]);
+  it("tem as regras na ordem em que o servidor confere", () => {
+    expect(regrasDaSenha("", CPF).map((r) => r.id)).toEqual(IDS);
     for (const r of regrasDaSenha("", CPF)) expect(r.texto).toBeTruthy();
   });
 
-  it("nada digitado: nenhuma regra aparece como cumprida", () => {
-    expect(ok(regrasDaSenha("", CPF))).toEqual({ tamanho: false, usuario: false, facil: false });
+  it("nada digitado ou curta demais: nenhuma regra aparece como cumprida", () => {
+    for (const s of ["", "ab1"]) {
+      expect(Object.values(ok(regrasDaSenha(s, CPF))).some(Boolean), s).toBe(false);
+    }
   });
 
-  it("curta demais: as outras regras esperam o mínimo digitado", () => {
-    expect(ok(regrasDaSenha("abc", CPF))).toEqual({
-      tamanho: false,
-      usuario: false,
-      facil: false,
-    });
-  });
-
-  it("senha boa cumpre as três", () => {
+  it("senha boa cumpre todas, menos a da data, que o servidor confere ao salvar", () => {
     expect(ok(regrasDaSenha("Obra#2026x", CPF))).toEqual({
       tamanho: true,
+      letra_numero: true,
       usuario: true,
       facil: true,
+      sequencia: true,
+      nascimento: false,
     });
+    const data = regrasDaSenha("Obra#2026x", CPF).find((r) => r.id === "nascimento");
+    expect(data.aoSalvar).toBe(true);
+    expect(data.texto).toMatch(/servidor confere/i);
   });
 
-  it("igual ao CPF falha só a regra do usuário", () => {
-    expect(ok(regrasDaSenha(CPF, CPF))).toEqual({ tamanho: true, usuario: false, facil: true });
+  it("cada motivo falha a sua regra", () => {
+    expect(ok(regrasDaSenha("canteirodeobra", CPF)).letra_numero).toBe(false);
+    expect(ok(regrasDaSenha("obra222333", CPF)).usuario).toBe(false);
+    expect(ok(regrasDaSenha("x111.222.333-44", CPF)).usuario).toBe(false);
+    expect(ok(regrasDaSenha("senha123", CPF)).facil).toBe(false);
+    expect(ok(regrasDaSenha("obra1234x", CPF)).sequencia).toBe(false);
+    expect(ok(regrasDaSenha("obra7777x", CPF)).sequencia).toBe(false);
+    expect(ok(regrasDaSenha("obra1234x", CPF)).facil).toBe(true);
   });
 
-  it("fácil falha só a regra da senha fácil", () => {
-    expect(ok(regrasDaSenha("123456", CPF))).toEqual({
-      tamanho: true,
-      usuario: true,
-      facil: false,
-    });
-    expect(ok(regrasDaSenha("zzzzzzzz", CPF))).toEqual({
-      tamanho: true,
-      usuario: true,
-      facil: false,
-    });
-  });
-
-  it("todas cumpridas se, e somente se, o servidor aceitaria a senha", () => {
-    for (const nova of ["", "abc", "123456", CPF, "Obra#2026x", "ab".repeat(37), "SENHA123"]) {
-      const cumpridas = regrasDaSenha(nova, CPF).every((r) => r.ok);
-      expect(cumpridas, nova).toBe(motivoDoServidor(nova, CPF) === null);
+  it("todas as que a tela confere cumpridas se, e somente se, o servidor aceitaria (sem a data)", () => {
+    for (const nova of [...senhasSorteadas(500), "Obra#2026x", "senha123", "obra1234x", CPF]) {
+      for (const usuario of [CPF, "maria.souza1"]) {
+        const cumpridas = regrasDaSenha(nova, usuario)
+          .filter((r) => !r.aoSalvar)
+          .every((r) => r.ok);
+        expect(cumpridas, JSON.stringify([nova, usuario])).toBe(
+          motivoDoServidor(nova, usuario) === null
+        );
+      }
     }
   });
 });
@@ -205,32 +294,27 @@ describe("portal-senha: usuário desconhecido (tela recarregada) não mostra 'cu
     }
   });
 
-  it("nem a senha igual ao CPF faz a regra aparecer cumprida (o aluno não vê tudo verde à toa)", () => {
-    const regras = regrasDaSenha(CPF, "");
-    expect(usuarioDe(regras).ok).toBe(false);
-    expect(regras.filter((r) => r.id !== "usuario").every((r) => r.ok)).toBe(true);
-  });
-
   it("com o usuário conhecido nada muda: é uma regra comum, avaliada na hora", () => {
     const boa = usuarioDe(regrasDaSenha("Obra#2026x", CPF));
     expect(boa.ok).toBe(true);
     expect(boa.aoSalvar).toBe(false);
     expect(boa.texto).toBe("Diferente do seu CPF ou usuário");
-    expect(usuarioDe(regrasDaSenha(CPF, CPF)).ok).toBe(false);
+    expect(usuarioDe(regrasDaSenha("obra222333", CPF)).ok).toBe(false);
   });
 
-  it("a regra que fica para o servidor não trava o botão (senão a tela recarregada nunca salvaria)", () => {
+  it("as regras que ficam para o servidor não travam o botão (senão a tela recarregada nunca salvaria)", () => {
     const dados = { atual: "", nova: "Obra#2026x", confirma: "Obra#2026x", obrigatoria: true };
     expect(podeTrocarSenha({ ...dados, usuario: "" })).toBe(true);
+    expect(podeTrocarSenha({ ...dados, usuario: CPF })).toBe(true);
     // as outras regras continuam valendo sem o usuário
-    expect(podeTrocarSenha({ ...dados, usuario: "", nova: "123456", confirma: "123456" })).toBe(
+    expect(podeTrocarSenha({ ...dados, usuario: "", nova: "senha123", confirma: "senha123" })).toBe(
       false
     );
     expect(podeTrocarSenha({ ...dados, usuario: "", nova: "abc", confirma: "abc" })).toBe(false);
   });
 
   it("todas as regras que a tela consegue conferir cumpridas = o servidor aceitaria (usuário desconhecido)", () => {
-    for (const nova of ["", "abc", "123456", "Obra#2026x", "ab".repeat(37), "SENHA123"]) {
+    for (const nova of [...senhasSorteadas(300), "Obra#2026x", "senha123", "obra4321x"]) {
       const cumpridas = regrasDaSenha(nova, "")
         .filter((r) => !r.aoSalvar)
         .every((r) => r.ok);
@@ -240,18 +324,25 @@ describe("portal-senha: usuário desconhecido (tela recarregada) não mostra 'cu
 });
 
 describe("portal-senha: senha longa demais avisa em vez de truncar em silêncio (T27, m4)", () => {
-  it("até 72 caracteres não há aviso", () => {
+  it("até 72 bytes não há aviso", () => {
     expect(avisoDeSenhaLonga("")).toBeNull();
     expect(avisoDeSenhaLonga(undefined)).toBeNull();
     expect(avisoDeSenhaLonga("x".repeat(TAMANHO_MAXIMO_SENHA))).toBeNull();
+    expect(avisoDeSenhaLonga("é".repeat(36))).toBeNull(); // 72 bytes
   });
 
-  it("acima de 72 caracteres o aviso diz quantos foram e qual é o máximo", () => {
+  it("acima do limite o aviso diz quantos foram e qual é o máximo", () => {
     const aviso = avisoDeSenhaLonga("x".repeat(TAMANHO_MAXIMO_SENHA + 1));
     expect(aviso).toContain("73");
     expect(aviso).toContain(String(TAMANHO_MAXIMO_SENHA));
     expect(aviso).toMatch(/mais curta/i);
     expect(avisoDeSenhaLonga("y".repeat(200))).toContain("200");
+  });
+
+  it("acento conta em dobro: 37 letras acentuadas passam do limite e o aviso explica", () => {
+    const aviso = avisoDeSenhaLonga("é".repeat(37));
+    expect(aviso).toContain("37");
+    expect(aviso).toMatch(/acento/);
   });
 
   it("a regra do tamanho não fica cumprida e o botão não liga com a senha acima do limite", () => {
