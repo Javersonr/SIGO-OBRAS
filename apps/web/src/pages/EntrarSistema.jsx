@@ -5,6 +5,8 @@ import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "../utils";
 import { destinoSeguro } from "@/lib/conector";
 import { apagarAvisoDoLogin, lerAvisoDoLogin } from "@/lib/acesso-desativado";
+import { TEXTO_REGRA_SENHA, conferirNovaSenha } from "@/lib/politica-senha";
+import { pedidoDeTrocaDoLogin, resultadoDaTroca } from "@/lib/login-troca-senha";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -24,9 +26,11 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 
 /**
- * Senha provisória (must_change_password do login-custom) → tela TrocarSenha.
- * Cliente fica de fora: entra só com portal_token, sem sessão do Auth para
- * chamar alterar-senha.
+ * Senha provisória na resposta ANTIGA do login-custom (sessão +
+ * must_change_password) → tela TrocarSenha. Cliente fica de fora: entra só com
+ * portal_token, sem sessão do Auth para chamar alterar-senha. Com a função
+ * nova a provisória nem recebe sessão: o passo "Defina sua nova senha" é nesta
+ * própria tela (pedidoDeTrocaDoLogin), para qualquer perfil.
  */
 const precisaTrocarSenha = (usuario) =>
   usuario?.must_change_password === true && usuario?.perfil !== "Cliente";
@@ -115,6 +119,11 @@ export default function EntrarSistema() {
   const [emailReset, setEmailReset] = useState("");
   const [loadingReset, setLoadingReset] = useState(false);
   const [messageReset, setMessageReset] = useState("");
+  // Passo "Defina sua nova senha" (senha provisória, login-custom novo):
+  // { token, email, nome } só em memória — some ao recarregar a página.
+  const [trocaObrigatoria, setTrocaObrigatoria] = useState(null);
+  const [novaSenhaTroca, setNovaSenhaTroca] = useState("");
+  const [confirmarSenhaTroca, setConfirmarSenhaTroca] = useState("");
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -163,45 +172,123 @@ export default function EntrarSistema() {
       });
 
       if (response.data.success) {
-        if (response.data.multiplas_empresas) {
-          setEmpresasDisponiveis(response.data.empresas);
-          setLogosAssinados(response.data.logos_assinados || {});
-          setUsuarioBase({
-            ...response.data.usuario_base,
-            grupos: response.data.grupos || [],
-          });
-          setLoading(false);
-          return;
-        }
-
-        // Etapa 1/2 segurança: aplica a sessão real do Supabase Auth (se veio).
-        // Best-effort — com RLS off ainda, login funciona mesmo sem sessão.
-        await aplicarSessao(response.data.session);
-
-        sessionStorage.setItem("custom_auth", JSON.stringify(response.data.usuario));
-        sessionStorage.setItem("empresa_ativa", response.data.usuario.empresa_id);
-        if (lembrarEmail) {
-          localStorage.setItem("login_email_salvo", email.trim());
-        } else {
-          localStorage.removeItem("login_email_salvo");
-        }
-
-        // Senha provisória: troca obrigatória antes de qualquer outra tela
-        if (precisaTrocarSenha(response.data.usuario)) {
-          navigate(createPageUrl("TrocarSenha"), { replace: true });
-          return;
-        }
-
-        // Cliente externo vai pro portal (usa portal_token, não a sessão tenant)
-        const destino = response.data.usuario?.perfil === "Cliente" ? "ClientePortal" : "Dashboard";
-        navigate(destino === "Dashboard" && voltar ? voltar : createPageUrl(destino), {
-          replace: true,
-        });
+        await concluirLogin(response.data);
       } else {
         setError(response.data.error || "Credenciais inválidas");
       }
     } catch (err) {
       console.error("Erro no login:", err);
+      setError("Erro ao conectar. Verifique sua conexão e tente novamente.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /**
+   * Resposta de sucesso do login-custom → próxima tela. Usada no login normal e
+   * no login automático depois de definir a senha nova.
+   */
+  const concluirLogin = async (data) => {
+    // Senha provisória com a função nova: sem sessão, só o token da troca.
+    // O token fica SÓ no estado do React (nunca em storage nem na URL).
+    const pedido = pedidoDeTrocaDoLogin(data);
+    if (pedido) {
+      setSenha("");
+      setNovaSenhaTroca("");
+      setConfirmarSenhaTroca("");
+      setTrocaObrigatoria(pedido);
+      return;
+    }
+
+    if (data.multiplas_empresas) {
+      setEmpresasDisponiveis(data.empresas);
+      setLogosAssinados(data.logos_assinados || {});
+      setUsuarioBase({
+        ...data.usuario_base,
+        grupos: data.grupos || [],
+      });
+      return;
+    }
+
+    // Etapa 1/2 segurança: aplica a sessão real do Supabase Auth (se veio).
+    // Best-effort — com RLS off ainda, login funciona mesmo sem sessão.
+    await aplicarSessao(data.session);
+
+    sessionStorage.setItem("custom_auth", JSON.stringify(data.usuario));
+    sessionStorage.setItem("empresa_ativa", data.usuario.empresa_id);
+    if (lembrarEmail) {
+      localStorage.setItem("login_email_salvo", email.trim());
+    } else {
+      localStorage.removeItem("login_email_salvo");
+    }
+
+    // Senha provisória com a função ANTIGA (sessão + must_change_password):
+    // troca obrigatória na tela TrocarSenha, como sempre.
+    if (precisaTrocarSenha(data.usuario)) {
+      navigate(createPageUrl("TrocarSenha"), { replace: true });
+      return;
+    }
+
+    // Cliente externo vai pro portal (usa portal_token, não a sessão tenant)
+    const destino = data.usuario?.perfil === "Cliente" ? "ClientePortal" : "Dashboard";
+    navigate(destino === "Dashboard" && voltar ? voltar : createPageUrl(destino), {
+      replace: true,
+    });
+  };
+
+  /** Volta do passo da senha nova ao login (token descartado), com uma mensagem opcional. */
+  const sairDaTroca = (mensagem = "") => {
+    setTrocaObrigatoria(null);
+    setNovaSenhaTroca("");
+    setConfirmarSenhaTroca("");
+    setSenha("");
+    setError(mensagem);
+  };
+
+  const handleDefinirSenhaNova = async (e) => {
+    e.preventDefault();
+    setError("");
+    const motivo = conferirNovaSenha(novaSenhaTroca, confirmarSenhaTroca);
+    if (motivo) {
+      setError(motivo);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await sigo.functions.invoke("alterarSenha", {
+        token_troca: trocaObrigatoria.token,
+        nova_senha: novaSenhaTroca,
+      });
+      const r = resultadoDaTroca(res);
+      if (!r.ok) {
+        if (r.voltarAoLogin) sairDaTroca(r.erro);
+        else setError(r.erro);
+        return;
+      }
+
+      // Senha trocada: entra sozinho com a senha nova e segue o fluxo normal
+      // (inclusive a escolha de empresa, que usa a senha guardada no estado).
+      const novaSenha = novaSenhaTroca;
+      const emailLogin = trocaObrigatoria.email || email.trim();
+      setTrocaObrigatoria(null);
+      setNovaSenhaTroca("");
+      setConfirmarSenhaTroca("");
+      setSenha(novaSenha);
+      const response = await sigo.functions.invoke("loginCustom", {
+        email: emailLogin,
+        senha: novaSenha,
+      });
+      if (response.data.success) {
+        await concluirLogin(response.data);
+      } else {
+        setError(
+          (response.data.error || "Não foi possível entrar") +
+            " — sua senha nova já está valendo; tente acessar com ela."
+        );
+      }
+    } catch (err) {
+      console.error("Erro ao definir a senha nova:", err?.message);
       setError("Erro ao conectar. Verifique sua conexão e tente novamente.");
     } finally {
       setLoading(false);
@@ -230,6 +317,15 @@ export default function EntrarSistema() {
           senha,
           empresa_id: empresa.id,
         });
+        // Senha virou provisória entre o 1º login e a escolha: passo da senha nova
+        if (resp?.data?.success && pedidoDeTrocaDoLogin(resp.data)) {
+          setEmpresasDisponiveis(null);
+          setLogosAssinados({});
+          setUsuarioBase(null);
+          await concluirLogin(resp.data);
+          setLoading(false);
+          return;
+        }
         if (resp?.data?.success && resp.data.usuario) {
           await aplicarSessao(resp.data.session);
           authData = {
@@ -527,116 +623,208 @@ export default function EntrarSistema() {
             </div>
           </div>
 
-          {/* Formulário */}
-          <div className="space-y-6">
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900 mb-2">Acesse sua conta</h1>
-              <p className="text-slate-600">Entre com suas credenciais para continuar</p>
-            </div>
-
-            {avisoSessao && (
-              <div
-                role="status"
-                className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800"
-              >
-                {avisoSessao}
+          {/* Passo da senha nova (senha provisória) — no lugar do formulário de login */}
+          {trocaObrigatoria ? (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-2xl font-bold text-slate-900 mb-2">Defina sua nova senha</h1>
+                <p className="text-slate-600">
+                  {trocaObrigatoria.nome ? `Olá, ${trocaObrigatoria.nome}! ` : ""}
+                  Sua senha atual é provisória. Escolha uma senha nova para entrar.
+                </p>
               </div>
-            )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-700">E-mail corporativo</label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                  <Input
-                    type="email"
-                    placeholder="engenharia@suaempresa.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="h-12 pl-10"
-                    required
-                    autoComplete="email"
-                  />
+              <form onSubmit={handleDefinirSenhaNova} className="space-y-4">
+                <div className="space-y-2">
+                  <label htmlFor="nova-senha-troca" className="text-sm font-medium text-slate-700">
+                    Nova senha
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                    <Input
+                      id="nova-senha-troca"
+                      type={showPassword ? "text" : "password"}
+                      value={novaSenhaTroca}
+                      onChange={(e) => setNovaSenhaTroca(e.target.value)}
+                      className="h-12 pl-10 pr-10"
+                      required
+                      autoComplete="new-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                    >
+                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-500">{TEXTO_REGRA_SENHA}</p>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-700">Senha de acesso</label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                  <Input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="••••••••"
-                    value={senha}
-                    onChange={(e) => setSenha(e.target.value)}
-                    className="h-12 pl-10 pr-10"
-                    required
-                    autoComplete="current-password"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                <div className="space-y-2">
+                  <label
+                    htmlFor="confirmar-senha-troca"
+                    className="text-sm font-medium text-slate-700"
                   >
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
+                    Confirmar nova senha
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                    <Input
+                      id="confirmar-senha-troca"
+                      type={showPassword ? "text" : "password"}
+                      value={confirmarSenhaTroca}
+                      onChange={(e) => setConfirmarSenhaTroca(e.target.value)}
+                      className="h-12 pl-10"
+                      required
+                      autoComplete="new-password"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {!isOnline && (
-                <div className="flex items-center gap-2 bg-orange-50 border border-orange-200 rounded-lg p-3">
-                  <WifiOff className="w-4 h-4 text-orange-600 flex-shrink-0" />
-                  <p className="text-sm text-orange-700">
-                    Sem conexão — conecte-se para fazer login
-                  </p>
-                </div>
-              )}
-
-              {error && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-                  <p className="text-sm text-red-700">{error}</p>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="lembrar"
-                  checked={lembrarEmail}
-                  onCheckedChange={(v) => setLembrarEmail(!!v)}
-                />
-                <label htmlFor="lembrar" className="text-sm text-slate-600 cursor-pointer">
-                  Lembrar meu e-mail neste dispositivo
-                </label>
-              </div>
-
-              <Button
-                type="submit"
-                disabled={loading || !isOnline}
-                className="w-full h-12 bg-slate-900 hover:bg-slate-800 text-white font-medium"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                    Acessando...
-                  </>
-                ) : (
-                  "Acessar sistema"
+                {error && (
+                  <div className="bg-red-50 border border-red-200 rounded-lg p-3" role="alert">
+                    <p className="text-sm text-red-700">{error}</p>
+                  </div>
                 )}
-              </Button>
 
-              <button
-                type="button"
-                onClick={() => setShowEsqueciSenha(true)}
-                className="w-full text-center text-sm text-slate-600 hover:text-slate-900 font-medium py-2"
-              >
-                Esqueceu sua senha?
-              </button>
-            </form>
+                <Button
+                  type="submit"
+                  disabled={loading || !isOnline}
+                  className="w-full h-12 bg-slate-900 hover:bg-slate-800 text-white font-medium"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                      Salvando...
+                    </>
+                  ) : (
+                    "Salvar senha e entrar"
+                  )}
+                </Button>
 
-            <p className="text-xs text-center text-slate-500">
-              © 2024 SIGO OBRAS. Todos os direitos reservados.
-            </p>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => sairDaTroca()}
+                  disabled={loading}
+                  className="w-full text-center text-sm text-slate-600 hover:text-slate-900 font-medium py-2"
+                >
+                  Voltar ao login
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-2xl font-bold text-slate-900 mb-2">Acesse sua conta</h1>
+                <p className="text-slate-600">Entre com suas credenciais para continuar</p>
+              </div>
+
+              {avisoSessao && (
+                <div
+                  role="status"
+                  className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800"
+                >
+                  {avisoSessao}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-slate-700">E-mail corporativo</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                    <Input
+                      type="email"
+                      placeholder="engenharia@suaempresa.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="h-12 pl-10"
+                      required
+                      autoComplete="email"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-slate-700">Senha de acesso</label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                    <Input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="••••••••"
+                      value={senha}
+                      onChange={(e) => setSenha(e.target.value)}
+                      className="h-12 pl-10 pr-10"
+                      required
+                      autoComplete="current-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {!isOnline && (
+                  <div className="flex items-center gap-2 bg-orange-50 border border-orange-200 rounded-lg p-3">
+                    <WifiOff className="w-4 h-4 text-orange-600 flex-shrink-0" />
+                    <p className="text-sm text-orange-700">
+                      Sem conexão — conecte-se para fazer login
+                    </p>
+                  </div>
+                )}
+
+                {error && (
+                  <div className="bg-red-50 border border-red-200 rounded-lg p-3">
+                    <p className="text-sm text-red-700">{error}</p>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="lembrar"
+                    checked={lembrarEmail}
+                    onCheckedChange={(v) => setLembrarEmail(!!v)}
+                  />
+                  <label htmlFor="lembrar" className="text-sm text-slate-600 cursor-pointer">
+                    Lembrar meu e-mail neste dispositivo
+                  </label>
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={loading || !isOnline}
+                  className="w-full h-12 bg-slate-900 hover:bg-slate-800 text-white font-medium"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                      Acessando...
+                    </>
+                  ) : (
+                    "Acessar sistema"
+                  )}
+                </Button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowEsqueciSenha(true)}
+                  className="w-full text-center text-sm text-slate-600 hover:text-slate-900 font-medium py-2"
+                >
+                  Esqueceu sua senha?
+                </button>
+              </form>
+
+              <p className="text-xs text-center text-slate-500">
+                © 2024 SIGO OBRAS. Todos os direitos reservados.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 

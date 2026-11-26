@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { sigo, aplicarSessao } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
+import { TEXTO_REGRA_SENHA, conferirNovaSenha } from "@/lib/politica-senha";
 import ImgStorage from "@/components/ImgStorage";
 import { useEmpresa } from "../Layout";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -124,12 +125,9 @@ export default function MeuPerfilSheet({ open, onOpenChange }) {
       toast.error("❌ Preencha todos os campos");
       return;
     }
-    if (novaSenha !== confirmarSenha) {
-      toast.error("❌ As senhas não coincidem");
-      return;
-    }
-    if (novaSenha.length < 8) {
-      toast.error("❌ A senha deve ter no mínimo 8 caracteres");
+    const motivo = conferirNovaSenha(novaSenha, confirmarSenha);
+    if (motivo) {
+      toast.error("❌ " + motivo);
       return;
     }
     setAlterandoSenha(true);
@@ -416,9 +414,10 @@ export default function MeuPerfilSheet({ open, onOpenChange }) {
                   type="password"
                   value={novaSenha}
                   onChange={(e) => setNovaSenha(e.target.value)}
-                  placeholder="Mín. 6 caracteres"
+                  placeholder="Digite a nova senha"
                   className="mt-1.5"
                 />
+                <p className="text-xs text-slate-500 mt-1">{TEXTO_REGRA_SENHA}</p>
               </div>
               <div>
                 <Label>Confirmar Nova Senha</Label>

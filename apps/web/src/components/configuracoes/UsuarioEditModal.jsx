@@ -22,6 +22,10 @@ import { cn } from "@/lib/utils";
 import EntityCombobox from "@/components/shared/EntityCombobox";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ESTRUTURA_PERMISSOES } from "@/components/shared/PermissoesGranularesEditor";
+import { TEXTO_REGRA_SENHA, motivoSenhaFraca } from "@/lib/politica-senha";
+
+// Senha definida pelo admin é sempre provisória no servidor (redefinir-senha-admin).
+const AVISO_TROCA_NO_ACESSO = "A pessoa vai precisar trocar a senha no primeiro acesso.";
 
 export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, empresaAtiva }) {
   // user vem do Layout — é o admin logado, dono da sessão.
@@ -46,7 +50,6 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
   const [novaSenhaAdmin, setNovaSenhaAdmin] = useState("");
   const [alterandoSenhaAdmin, setAlterandoSenhaAdmin] = useState(false);
   const [mostrarSenhaAdmin, setMostrarSenhaAdmin] = useState(false);
-  const [forcarTrocaSenha, setForcarTrocaSenha] = useState(false);
 
   const loadProjetos = React.useCallback(async () => {
     if (!empresaAtiva?.id) return;
@@ -246,8 +249,10 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
   };
 
   const handleRedefinirSenhaAdmin = async () => {
-    if (!novaSenhaAdmin || novaSenhaAdmin.length < 6) {
-      toast.error("❌ A senha deve ter no mínimo 6 caracteres");
+    // O servidor tira os espaços das pontas antes de aplicar a regra: aqui igual.
+    const motivo = motivoSenhaFraca(novaSenhaAdmin.trim());
+    if (motivo) {
+      toast.error("❌ " + motivo);
       return;
     }
     if (!adminLogado?.id) {
@@ -256,30 +261,25 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
     }
     if (
       !confirm(
-        `Confirmar redefinição de senha para ${usuario.nome_completo}?\n\n` +
-          (forcarTrocaSenha
-            ? "O usuário será OBRIGADO a trocar no primeiro login."
-            : "O usuário poderá usar a senha definida normalmente.")
+        `Confirmar redefinição de senha para ${usuario.nome_completo}?\n\n` + AVISO_TROCA_NO_ACESSO
       )
     ) {
       return;
     }
     setAlterandoSenhaAdmin(true);
     try {
+      // O servidor SEMPRE marca a senha definida pelo admin como provisória
+      // (quem a definiu também a conhece): forcar_troca vai true só para ficar
+      // explícito; desmarcar não desligava mais nada.
       const res = await sigo.functions.invoke("redefinirSenhaAdmin", {
         usuario_email: usuario.usuario_email,
         nova_senha: novaSenhaAdmin,
-        forcar_troca: forcarTrocaSenha,
+        forcar_troca: true,
       });
       if (res.data?.success !== false && !res.error) {
-        toast.success(
-          forcarTrocaSenha
-            ? "✅ Senha redefinida. Usuário trocará no próximo login."
-            : "✅ Senha redefinida. Já pode usar."
-        );
+        toast.success("✅ Senha redefinida. " + AVISO_TROCA_NO_ACESSO);
         setNovaSenhaAdmin("");
         setMostrarSenhaAdmin(false);
-        setForcarTrocaSenha(false);
       } else {
         toast.error("❌ " + (res.data?.error || res.error?.message || "Erro ao redefinir senha"));
       }
@@ -390,7 +390,7 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
                       type={mostrarSenhaAdmin ? "text" : "password"}
                       value={novaSenhaAdmin}
                       onChange={(e) => setNovaSenhaAdmin(e.target.value)}
-                      placeholder="Nova senha (mín. 6 caracteres)"
+                      placeholder="Nova senha"
                       className="flex-1"
                       autoComplete="new-password"
                     />
@@ -405,19 +405,14 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
                     </Button>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                    <Checkbox
-                      checked={forcarTrocaSenha}
-                      onCheckedChange={(v) => setForcarTrocaSenha(!!v)}
-                    />
-                    Forçar usuário a trocar a senha no próximo login
-                  </label>
+                  <p className="text-[11px] text-slate-500">{TEXTO_REGRA_SENHA}</p>
+                  <p className="text-xs text-amber-700">{AVISO_TROCA_NO_ACESSO}</p>
 
                   <div className="flex justify-end">
                     <Button
                       variant="default"
                       onClick={handleRedefinirSenhaAdmin}
-                      disabled={alterandoSenhaAdmin || !novaSenhaAdmin || novaSenhaAdmin.length < 6}
+                      disabled={alterandoSenhaAdmin || !novaSenhaAdmin.trim()}
                     >
                       {alterandoSenhaAdmin ? "Redefinindo..." : "Redefinir senha"}
                     </Button>

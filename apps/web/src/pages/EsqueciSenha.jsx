@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import { createPageUrl } from "../utils";
+import { TEXTO_REGRA_SENHA, conferirNovaSenha } from "@/lib/politica-senha";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -49,12 +50,9 @@ export default function EsqueciSenha() {
   const redefinir = async (e) => {
     e.preventDefault();
     setError("");
-    if (novaSenha !== confirmarSenha) {
-      setError("As senhas não coincidem");
-      return;
-    }
-    if (novaSenha.length < 8) {
-      setError("A senha deve ter no mínimo 8 caracteres");
+    const motivo = conferirNovaSenha(novaSenha, confirmarSenha);
+    if (motivo) {
+      setError(motivo);
       return;
     }
     setLoading(true);
@@ -181,10 +179,11 @@ export default function EsqueciSenha() {
                   type="password"
                   value={novaSenha}
                   onChange={(e) => setNovaSenha(e.target.value)}
-                  placeholder="Mín. 8, com maiúscula, minúscula e número"
+                  placeholder="Digite a nova senha"
                   required
                   className="mt-1"
                 />
+                <p className="text-xs text-slate-500 mt-1">{TEXTO_REGRA_SENHA}</p>
               </div>
 
               <div>

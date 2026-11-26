@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { sigo, aplicarSessao } from "@/api/sigoClient";
 import { createPageUrl } from "../utils";
 import { safeParseJSON } from "@/lib/json-utils";
+import { TEXTO_REGRA_SENHA, conferirNovaSenha } from "@/lib/politica-senha";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,10 +11,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { KeyRound, Loader2 } from "lucide-react";
 
 /**
- * Troca de senha OBRIGATÓRIA — o login-custom devolve must_change_password
- * (senha_provisoria) e o EntrarSistema/Layout mandam o usuário pra cá até ele
- * definir uma senha nova. A troca usa alterar-senha (JWT da sessão + senha
- * atual), que derruba as sessões antigas e devolve uma nova.
+ * Troca de senha OBRIGATÓRIA — o login-custom ANTIGO devolve a sessão com
+ * must_change_password (senha_provisoria) e o EntrarSistema/Layout mandam o
+ * usuário pra cá até ele definir uma senha nova. A troca usa alterar-senha
+ * (JWT da sessão + senha atual), que derruba as sessões antigas e devolve uma
+ * nova. Com o login-custom novo a provisória não recebe sessão e a troca é
+ * feita na própria tela de login; esta página fica para a resposta antiga.
  *
  * Página "pública" no Layout só para não montar menu/sidebar; ela mesma exige
  * o custom_auth do login.
@@ -42,12 +45,9 @@ export default function TrocarSenha() {
     e.preventDefault();
     setError("");
 
-    if (novaSenha.length < 8) {
-      setError("A nova senha deve ter pelo menos 8 caracteres");
-      return;
-    }
-    if (novaSenha !== confirmarSenha) {
-      setError("As senhas não conferem");
+    const motivo = conferirNovaSenha(novaSenha, confirmarSenha);
+    if (motivo) {
+      setError(motivo);
       return;
     }
     if (novaSenha === senhaAtual) {
@@ -125,7 +125,7 @@ export default function TrocarSenha() {
                 minLength={8}
                 className="mt-1"
               />
-              <p className="text-xs text-slate-500 mt-1">Mínimo 8 caracteres</p>
+              <p className="text-xs text-slate-500 mt-1">{TEXTO_REGRA_SENHA}</p>
             </div>
 
             <div>

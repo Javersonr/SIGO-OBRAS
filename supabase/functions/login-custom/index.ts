@@ -17,6 +17,10 @@
  * fictício quando o usuário não existe/está inativo — resposta e tempo iguais
  * aos de senha errada.
  *
+ * Senha provisória (C-09): senha certa + senha_provisoria ⇒ NÃO há sessão nem
+ * dados de empresa; a resposta traz `troca_obrigatoria` e um `token_troca` de
+ * 15 min para o alterar-senha (regras.ts).
+ *
  * Sessão: a senha NÃO vai para o Supabase Auth (auth-bridge, Lote 3). Sessões
  * na mesma empresa convivem; entrar em empresa diferente da gravada no
  * app_metadata derruba as outras sessões do usuário.
@@ -31,7 +35,14 @@ import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
 import { montarSessao } from "../_shared/auth-bridge.ts";
 import { ehLimiteDoAuth } from "../_shared/sessoes-auth.ts";
 import { ehPerfilCliente } from "../_shared/perfis.ts";
-import { signPortalToken } from "../_shared/portal-token.ts";
+import { signPortalToken, type PortalTokenPayload } from "../_shared/portal-token.ts";
+import {
+  cargaDoTokenTroca,
+  exigeTrocaDeSenha,
+  impressaoDoHash,
+  respostaTrocaObrigatoria,
+  VALIDADE_TOKEN_TROCA_SEG,
+} from "./regras.ts";
 import { mapaLogosAssinados } from "../_shared/logos-assinados.ts";
 import {
   consumirTentativa,
@@ -199,9 +210,35 @@ async function tratarLogin(req: Request): Promise<Response> {
   // Rehash transparente: se era SHA-256 legado, regrava como bcrypt. NÃO mexe
   // em senha_provisoria: a marca de troca obrigatória (ex.: senha padrão
   // herdada do Base44) tem que sobreviver ao rehash até o usuário trocar.
+  // `hashAtual` acompanha o que ficou no banco: o token de troca leva a
+  // impressão dele, e o alterar-senha compara com o banco.
+  let hashAtual: string = usuario.senha_hash;
   if (needsRehash) {
     const novoHash = await hashPassword(senha);
-    await supabase.from("usuario_custom").update({ senha_hash: novoHash }).eq("id", usuario.id);
+    const { error: rehashErr } = await supabase
+      .from("usuario_custom")
+      .update({ senha_hash: novoHash })
+      .eq("id", usuario.id);
+    if (!rehashErr) hashAtual = novoHash;
+  }
+
+  // Senha provisória (qualquer perfil) NÃO entra: sem conta-espelho, sem
+  // sessão, sem token de portal e sem dados de empresa/vínculo (C-09). Só o
+  // token curto para o alterar-senha; o site pede a senha nova e entra de novo.
+  // O limitador já foi liberado acima (a senha estava certa).
+  if (exigeTrocaDeSenha(usuario)) {
+    let token_troca: string;
+    try {
+      const carga = cargaDoTokenTroca(usuario.id, await impressaoDoHash(hashAtual));
+      token_troca = await signPortalToken(
+        carga as unknown as PortalTokenPayload,
+        VALIDADE_TOKEN_TROCA_SEG
+      );
+    } catch (e) {
+      console.error("[login-custom] token de troca falhou:", (e as Error)?.message);
+      return fail("Erro interno", 500);
+    }
+    return ok(respostaTrocaObrigatoria(usuario, token_troca));
   }
 
   // 3. Resolver vínculos com empresas via usuario_empresa
