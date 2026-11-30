@@ -13,8 +13,13 @@ const PARTES = [
   ["desativados", "desativado", "desativados"],
   ["reativados", "reativado", "reativados"],
   ["inalterados", "já estava igual no ponto", "já estavam iguais no ponto"],
-  ["ignorados", "desligado sem ficha no ponto", "desligados sem ficha no ponto"],
+  ["ignorados", "desligado sem ficha ativa no ponto", "desligados sem ficha ativa no ponto"],
   ["ambiguos", "com fichas repetidas no ponto", "com fichas repetidas no ponto"],
+  [
+    "divergentes",
+    "com status diferente no ponto e no SIGO",
+    "com status diferente no ponto e no SIGO",
+  ],
   ["erros", "com erro", "com erro"],
   // sem CPF válido, sem nome ou com o CPF repetido em outro cadastro ativo: não saem do SIGO
   ["sem_dados", "com cadastro a corrigir no SIGO", "com cadastro a corrigir no SIGO"],

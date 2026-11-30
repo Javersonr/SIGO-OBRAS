@@ -15,7 +15,8 @@
 --                                          foi enviado (para só reenviar o que mudou, sem guardar
 --                                          cópia de dado pessoal) e o resultado. O resultado
 --                                          'sem_dados' marca o cadastro que nem saiu do SIGO (sem CPF
---                                          válido, sem nome ou com CPF repetido). Só o servidor.
+--                                          válido, sem nome ou com CPF repetido); 'divergente', o que o
+--                                          ponto não ligou porque o status lá é outro. Só o servidor.
 --   integracao_registreponto_estado(empresa)      RPC da tela: o que mostrar no cartão. Exige
 --                                          Segurança do Trabalho → RH.
 --   integracao_registreponto_configurar(empresa, chave)  liga e guarda a chave no Vault. Exige
@@ -58,6 +59,7 @@ create table if not exists public.integracao_registreponto (
   chave_final text,
   configurado_por text,
   ultimo_sync_em timestamptz,
+  rodada_iniciada_em timestamptz,   -- reserva da rodada em andamento (uma por empresa de cada vez)
   ultimo_resultado jsonb,
   ultimo_erro text,
   created_at timestamptz not null default now(),
@@ -69,6 +71,9 @@ comment on table public.integracao_registreponto is
   'Integração do RH com o Registre Ponto, por empresa. Só o servidor lê e grava: a tela usa integracao_registreponto_estado/configurar/desligar.';
 comment on column public.integracao_registreponto.chave_secret_id is
   'id do segredo em vault.secrets com a chave do Registre Ponto. Ler só pelo servidor: integracao_registreponto_chave(empresa).';
+
+-- coluna acrescentada depois da primeira versão deste arquivo: garante que exista mesmo se a tabela já existia
+alter table public.integracao_registreponto add column if not exists rodada_iniciada_em timestamptz;
 
 select attach_updated_at_trigger('integracao_registreponto');
 alter table public.integracao_registreponto enable row level security;
@@ -121,17 +126,24 @@ begin
 
   select * into v from public.integracao_registreponto where empresa_id = p_empresa_id;
 
-  -- Quem precisa de atenção: o ponto recusou, achou mais de uma ficha com o CPF, ou o cadastro nem saiu
-  -- do SIGO (sem CPF válido, sem nome ou com o CPF repetido em outro cadastro ativo).
-  select coalesce(jsonb_agg(p.item order by p.nome), '[]'::jsonb) into v_problemas
+  -- Quem precisa de atenção: o ponto recusou, achou mais de uma ficha com o CPF, tem o status diferente do
+  -- SIGO na primeira ligação, ou o cadastro nem saiu do SIGO (sem CPF válido, sem nome ou com o CPF repetido
+  -- em outro cadastro ativo). Aviso de quem está desligado ou apagado aqui e nunca foi ao ponto não entra: não
+  -- há o que corrigir. Os problemas do ponto vêm antes dos avisos, para o limite de 30 não escondê-los.
+  select coalesce(jsonb_agg(p.item order by p.ordem, p.nome), '[]'::jsonb) into v_problemas
     from (
       select f.nome_completo as nome,
+             case i.resultado when 'erro' then 0 when 'ambiguo' then 1 when 'divergente' then 2 else 3 end as ordem,
              jsonb_build_object('nome', f.nome_completo, 'resultado', i.resultado, 'mensagem', i.mensagem) as item
         from public.integracao_registreponto_funcionario i
         join public.funcionario f on f.id = i.funcionario_id and f.empresa_id = i.empresa_id
        where i.empresa_id = p_empresa_id
-         and i.resultado in ('erro', 'ambiguo', 'sem_dados')
-       order by f.nome_completo
+         and i.resultado in ('erro', 'ambiguo', 'divergente', 'sem_dados')
+         and (i.resultado <> 'sem_dados'
+              or i.registreponto_id is not null
+              or (f.deleted_at is null and coalesce(f.ativo, true)))
+       order by case i.resultado when 'erro' then 0 when 'ambiguo' then 1 when 'divergente' then 2 else 3 end,
+                f.nome_completo
        limit 30
     ) p;
 
@@ -171,6 +183,9 @@ begin
     raise exception 'Chave inválida: copie a chave inteira gerada no Registre Ponto (ela começa com rps_)'
       using errcode = '22023';
   end if;
+
+  -- Um "Ligar" por empresa de cada vez: dois cliques simultâneos não deixam segredo sem dono no Vault.
+  perform pg_advisory_xact_lock(hashtextextended('integracao_registreponto:' || p_empresa_id::text, 0));
 
   select chave_secret_id into v_secret
     from public.integracao_registreponto
@@ -221,6 +236,8 @@ begin
     raise exception 'Sem permissão: Segurança do Trabalho → RH → Editar (desligar a integração com o Registre Ponto)'
       using errcode = '42501';
   end if;
+
+  perform pg_advisory_xact_lock(hashtextextended('integracao_registreponto:' || p_empresa_id::text, 0));
 
   select chave_secret_id into v_secret
     from public.integracao_registreponto

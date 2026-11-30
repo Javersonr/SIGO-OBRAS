@@ -16,6 +16,10 @@ export const TAMANHO_DO_LOTE = 200;
 /** A função é pública (acionada pelo pg_cron sem credencial): este intervalo limita o efeito de chamá-la de fora. */
 export const INTERVALO_MINIMO_MINUTOS = 10;
 export const MSG_SEM_RESPOSTA = "O Registre Ponto não respondeu sobre este funcionário";
+export const MSG_NAO_CONFIRMADO =
+  "O Registre Ponto não confirmou o recebimento: o envio é repetido na próxima rodada";
+export const MSG_PONTO_DESATUALIZADO =
+  "O Registre Ponto precisa ser atualizado antes de ligar a integração (falta a proteção do status na primeira ligação).";
 
 export interface FuncionarioSigo {
   id: string;
@@ -44,6 +48,8 @@ export interface VinculoAnterior {
   funcionario_id: string;
   resumo: string;
   resultado: string | null;
+  /** id da ficha no ponto; preenchido quando o ponto já aceitou este cadastro alguma vez. */
+  registreponto_id?: string | null;
 }
 
 export interface VinculoNovo {
@@ -73,6 +79,7 @@ export interface Contagens {
   inalterados: number;
   ignorados: number;
   ambiguos: number;
+  divergentes: number;
   erros: number;
   /** Cadastros do SIGO sem CPF válido ou sem nome: não saem daqui. */
   sem_dados: number;
@@ -97,6 +104,7 @@ const CONTAGEM_DO_RESULTADO: Record<string, keyof Contagens> = {
   inalterado: "inalterados",
   ignorado: "ignorados",
   ambiguo: "ambiguos",
+  divergente: "divergentes",
   erro: "erros",
 };
 
@@ -171,14 +179,26 @@ export interface Escolha {
 
 export const MOTIVO_CPF_REPETIDO = "CPF repetido em mais de um cadastro ativo do SIGO";
 
+/** Resultados que voltam a ser enviados toda rodada, até o RH resolver. */
+const REPETIR = new Set(["erro", "ambiguo", "divergente"]);
+
 /**
- * Vai: quem nunca foi, quem mudou e quem deu problema na última vez. Os ativos saem antes dos desligados.
+ * O ponto já recebeu este cadastro alguma vez? Conta quem tem a ficha lá (registreponto_id) e quem já teve
+ * resposta do ponto. O aviso "sem_dados" de quem nunca saiu daqui não conta.
+ */
+function jaFoiAoPonto(a: VinculoAnterior | undefined): boolean {
+  return !!a && (!!a.registreponto_id || (a.resultado != null && a.resultado !== "sem_dados"));
+}
+
+/**
+ * Vai: o ativo que nunca foi, mudou ou deu problema na última vez; e o desligado ou apagado que JÁ foi ao ponto,
+ * para desativar a própria ficha lá. Os ativos saem antes dos desligados.
  *
- * O SIGO aceita o mesmo CPF em mais de um cadastro (a restrição de unicidade saiu na 0021), e o ponto
- * casa por CPF. Para não criar ficha repetida nem desativar a pessoa errada lá:
- *   - dois ou mais cadastros ATIVOS com o CPF: nenhum sai (o RH resolve aqui);
- *   - cadastro desligado ou apagado que nunca foi enviado: só sai se nenhum outro cadastro cuida do CPF;
- *   - desligado que já foi enviado sai sempre: é ele que desativa a própria ficha no ponto.
+ * Desligado ou apagado que nunca foi ao ponto não sai (o ponto não tem o que fazer com ele, e não há por que mandar
+ * dado pessoal) e também não vira aviso, mesmo com CPF ou nome ruim: o RH não teria o que corrigir.
+ *
+ * O SIGO aceita o mesmo CPF em mais de um cadastro (a restrição de unicidade saiu na 0021), e o ponto casa por CPF:
+ * dois ou mais cadastros ATIVOS com o CPF não saem (o RH resolve aqui).
  */
 export async function escolherEnvio(
   funcionarios: FuncionarioSigo[],
@@ -186,10 +206,13 @@ export async function escolherEnvio(
 ): Promise<Escolha> {
   const anterior = new Map(anteriores.map((a) => [a.funcionario_id, a]));
   const escolha: Escolha = { enviar: [], semDados: [], iguais: 0 };
+  const ativoAqui = (f: FuncionarioSigo) => f.ativo !== false && !f.deleted_at;
 
   const montados: { f: FuncionarioSigo; item: ItemEnvio }[] = [];
   const ativosDoCpf = new Map<string, number>();
   for (const f of funcionarios) {
+    const jaFoi = jaFoiAoPonto(anterior.get(f.id));
+    if (!ativoAqui(f) && !jaFoi) continue;
     const montado = montarItem(f);
     if ("motivo" in montado) {
       escolha.semDados.push({ funcionario_id: f.id, motivo: montado.motivo });
@@ -200,25 +223,19 @@ export async function escolherEnvio(
       ativosDoCpf.set(montado.item.cpf, (ativosDoCpf.get(montado.item.cpf) ?? 0) + 1);
   }
 
-  const desligadoNovoDoCpf = new Set<string>();
   const ordenados = [
     ...montados.filter((m) => m.item.ativo),
     ...montados.filter((m) => !m.item.ativo),
   ];
   for (const { f, item } of ordenados) {
     const a = anterior.get(f.id);
-    const ativos = ativosDoCpf.get(item.cpf) ?? 0;
-    if (item.ativo && ativos > 1) {
+    if (item.ativo && (ativosDoCpf.get(item.cpf) ?? 0) > 1) {
       escolha.semDados.push({ funcionario_id: f.id, motivo: MOTIVO_CPF_REPETIDO });
       continue;
     }
-    if (!item.ativo && !a) {
-      if (ativos > 0 || desligadoNovoDoCpf.has(item.cpf)) continue;
-      desligadoNovoDoCpf.add(item.cpf);
-    }
     const resumo = await resumoDoItem(item);
-    const repetir = a?.resultado === "erro" || a?.resultado === "ambiguo";
-    if (a && a.resumo === resumo && !repetir) escolha.iguais++;
+    const repetir = REPETIR.has(a?.resultado ?? "");
+    if (a && jaFoiAoPonto(a) && a.resumo === resumo && !repetir) escolha.iguais++;
     else escolha.enviar.push({ funcionario_id: f.id, item, resumo });
   }
   return escolha;
@@ -240,6 +257,7 @@ const contagensZeradas = (): Contagens => ({
   inalterados: 0,
   ignorados: 0,
   ambiguos: 0,
+  divergentes: 0,
   erros: 0,
   sem_dados: 0,
   iguais: 0,
@@ -247,24 +265,45 @@ const contagensZeradas = (): Contagens => ({
 
 const curto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 300) : null);
 
-/** O que mostrar quando o ponto recusa o lote. Nada de detalhe de rede ou de resposta crua. */
-function erroDoLote(resposta: RespostaHttp): string | null {
+/**
+ * O que mostrar quando o ponto não aceita o lote. Nada de detalhe de rede ou de resposta crua.
+ * `incerto`: o ponto pode ter gravado mesmo assim (erro 5xx, resposta estranha). 400, 401, 409 e 413 são recusas
+ * do lote inteiro, antes de gravar.
+ */
+function erroDoLote(resposta: RespostaHttp): { mensagem: string; incerto: boolean } | null {
   const corpo = resposta.corpo as { error?: unknown; itens?: unknown } | null;
   if (resposta.status === 401)
-    return "A chave foi recusada pelo Registre Ponto: gere outra lá e cole aqui.";
+    return {
+      mensagem: "A chave foi recusada pelo Registre Ponto: gere outra lá e cole aqui.",
+      incerto: false,
+    };
   if (resposta.status === 409)
-    return curto(corpo?.error) ?? "O Registre Ponto recusou o envio (HTTP 409).";
+    return {
+      mensagem: curto(corpo?.error) ?? "O Registre Ponto recusou o envio (HTTP 409).",
+      incerto: false,
+    };
+  if (resposta.status === 400 || resposta.status === 413)
+    return {
+      mensagem: `O Registre Ponto recusou o envio (HTTP ${resposta.status}): ${curto(corpo?.error) ?? "sem detalhe"}.`,
+      incerto: false,
+    };
   if (resposta.status !== 200)
-    return `O Registre Ponto respondeu com erro (HTTP ${resposta.status}).`;
+    return {
+      mensagem: `O Registre Ponto respondeu com erro (HTTP ${resposta.status}).`,
+      incerto: true,
+    };
   if (!corpo || typeof corpo !== "object" || !Array.isArray(corpo.itens)) {
-    return "O Registre Ponto devolveu uma resposta inesperada.";
+    return { mensagem: "O Registre Ponto devolveu uma resposta inesperada.", incerto: true };
   }
   return null;
 }
 
 /**
- * Envia o que mudou, em lotes. Um lote recusado para o envio; o que já tinha sido aceito volta em
- * `vinculos` para ser gravado, e o restante fica para a próxima rodada.
+ * Envia o que mudou, em lotes. Antes do primeiro lote, uma sonda com a lista vazia confere a chave, o CNPJ e se o
+ * ponto já tem a regra que protege o status na primeira ligação (o resumo dele traz `divergentes`). Um lote recusado
+ * para o envio; o que já tinha sido aceito volta em `vinculos` para ser gravado, e o restante fica para a próxima
+ * rodada. Lote sem resposta clara (rede, tempo, 5xx) volta marcado como erro: o ponto pode ter gravado, e assim ele
+ * conta como "já foi" e é reenviado.
  */
 export async function sincronizarEmpresa(
   e: {
@@ -295,20 +334,54 @@ export async function sincronizarEmpresa(
   r.semDados = escolha.semDados;
   r.contagens.sem_dados = escolha.semDados.length;
   r.contagens.iguais = escolha.iguais;
+  if (!escolha.enviar.length) return r;
+
+  const url = `${e.url}?acao=funcionarios`;
+  const cabecalhos = { "Content-Type": "application/json", "x-api-key": e.chave };
+  const MSG_REDE = "Não foi possível falar com o Registre Ponto. Tente de novo em instantes.";
+
+  // Sonda: lista vazia não grava nada no ponto além da hora e do resumo da última chamada.
+  let sonda: RespostaHttp;
+  try {
+    sonda = await deps.postar(url, cabecalhos, { cnpj: e.cnpj, funcionarios: [] });
+  } catch {
+    return falha(MSG_REDE);
+  }
+  const erroDaSonda = erroDoLote(sonda);
+  if (erroDaSonda) return falha(erroDaSonda.mensagem);
+  if (typeof (sonda.corpo as { divergentes?: unknown }).divergentes !== "number")
+    return falha(MSG_PONTO_DESATUALIZADO);
+
+  const marcarIncerto = (lote: Escolha["enviar"]) => {
+    for (const enviado of lote) {
+      r.vinculos.push({
+        funcionario_id: enviado.funcionario_id,
+        registreponto_id: null,
+        resumo: "",
+        resultado: "erro",
+        mensagem: MSG_NAO_CONFIRMADO,
+      });
+      r.contagens.erros++;
+    }
+    r.contagens.enviados += lote.length;
+  };
 
   for (const lote of emLotes(escolha.enviar, e.tamanhoDoLote ?? TAMANHO_DO_LOTE)) {
     let resposta: RespostaHttp;
     try {
-      resposta = await deps.postar(
-        `${e.url}?acao=funcionarios`,
-        { "Content-Type": "application/json", "x-api-key": e.chave },
-        { cnpj: e.cnpj, funcionarios: lote.map((l) => l.item) }
-      );
+      resposta = await deps.postar(url, cabecalhos, {
+        cnpj: e.cnpj,
+        funcionarios: lote.map((l) => l.item),
+      });
     } catch {
-      return falha("Não foi possível falar com o Registre Ponto. Tente de novo em instantes.");
+      marcarIncerto(lote);
+      return falha(MSG_REDE);
     }
     const erro = erroDoLote(resposta);
-    if (erro) return falha(erro);
+    if (erro) {
+      if (erro.incerto) marcarIncerto(lote);
+      return falha(erro.mensagem);
+    }
 
     const itens = (resposta.corpo as { itens: unknown[] }).itens as Record<string, unknown>[];
     const porId = new Map(
@@ -337,6 +410,56 @@ export async function sincronizarEmpresa(
     r.contagens.enviados += lote.length;
   }
   return r;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Linhas para gravar os vínculos da rodada. Toda linha leva registreponto_id: o que voltou do ponto ou, sem ele, o
+ * já gravado. No upsert em lote o PostgREST usa as colunas de todas as linhas, e uma linha sem a chave gravaria
+ * NULL por cima do id de quem já foi ao ponto.
+ */
+export function linhasDeVinculo(
+  vinculos: VinculoNovo[],
+  anteriores: VinculoAnterior[],
+  empresaId: string,
+  agora: string
+) {
+  const gravado = new Map(anteriores.map((a) => [a.funcionario_id, a.registreponto_id ?? null]));
+  return vinculos.map((v) => ({
+    funcionario_id: v.funcionario_id,
+    empresa_id: empresaId,
+    registreponto_id:
+      v.registreponto_id && UUID.test(v.registreponto_id)
+        ? v.registreponto_id
+        : (gravado.get(v.funcionario_id) ?? null),
+    resumo: v.resumo,
+    resultado: v.resultado,
+    mensagem: v.mensagem,
+    enviado_em: agora,
+  }));
+}
+
+/** Uma rodada que começou e não terminou (função derrubada no meio) libera a reserva depois disto. */
+export const RESERVA_VENCE_MINUTOS = 7;
+
+/**
+ * Pode começar uma rodada desta empresa? Só quando a anterior terminou (ultimo_sync_em depois do início dela) e
+ * começou há mais de `minutos`, ou quando a reserva venceu. Assim o botão (1 minuto) não entra junto com uma
+ * rodada do agendamento que ainda está rodando.
+ */
+export function podeComecarRodada(
+  e: { iniciada: string | null | undefined; concluida: string | null | undefined },
+  agora: Date,
+  minutos: number
+): boolean {
+  const iniciada = e.iniciada ? Date.parse(e.iniciada) : NaN;
+  if (Number.isNaN(iniciada)) return true;
+  const passou = (min: number) => agora.getTime() - iniciada >= min * 60_000;
+  const concluida = e.concluida ? Date.parse(e.concluida) : NaN;
+  const terminou = !Number.isNaN(concluida) && concluida >= iniciada;
+  // terminada: respeita o intervalo; ainda "rodando": só depois do vencimento (a função morreu no meio)
+  return terminou ? passou(minutos) : passou(RESERVA_VENCE_MINUTOS);
 }
 
 /** Agendamento: a mesma empresa não roda de novo antes do intervalo mínimo. */

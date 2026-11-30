@@ -72,9 +72,20 @@ describe("resumoDaSincronizacao", () => {
       "1 atualizado",
       "1 reativado",
       "1 já estava igual no ponto",
-      "1 desligado sem ficha no ponto",
+      "1 desligado sem ficha ativa no ponto",
       "1 com cadastro a corrigir no SIGO",
       "1 sem mudança",
+    ]);
+  });
+
+  it("conta à parte quem tem status diferente nos dois sistemas", () => {
+    expect(resumoDaSincronizacao({ enviados: 2, divergentes: 2 })).toEqual([
+      "2 enviados",
+      "2 com status diferente no ponto e no SIGO",
+    ]);
+    expect(resumoDaSincronizacao({ enviados: 1, divergentes: 1 })).toEqual([
+      "1 enviado",
+      "1 com status diferente no ponto e no SIGO",
     ]);
   });
 

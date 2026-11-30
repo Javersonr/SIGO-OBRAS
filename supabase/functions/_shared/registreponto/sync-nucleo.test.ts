@@ -3,6 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   INTERVALO_MINIMO_MINUTOS,
+  RESERVA_VENCE_MINUTOS,
+  linhasDeVinculo,
+  podeComecarRodada,
   chaveValida,
   emLotes,
   enderecoValido,
@@ -34,12 +37,24 @@ const func = (n: number, extra: Partial<FuncionarioSigo> = {}): FuncionarioSigo 
 });
 
 /** Simula o Registre Ponto: guarda as chamadas e responde o que o teste mandar. */
-function ponto(responder: (corpo: any, n: number) => RespostaHttp | Promise<RespostaHttp>) {
+function ponto(
+  responder: (corpo: any, n: number) => RespostaHttp | Promise<RespostaHttp>,
+  sonda: (corpo: any) => RespostaHttp | Promise<RespostaHttp> = () => ({
+    status: 200,
+    corpo: { recebidos: 0, divergentes: 0, itens: [] },
+  })
+) {
   const chamadas: { url: string; cabecalhos: Record<string, string>; corpo: any }[] = [];
+  const sondas: { url: string; cabecalhos: Record<string, string>; corpo: any }[] = [];
   return {
     chamadas,
+    sondas,
     deps: {
-      postar: async (url: string, cabecalhos: Record<string, string>, corpo: unknown) => {
+      postar: async (url: string, cabecalhos: Record<string, string>, corpo: any) => {
+        if (corpo?.funcionarios?.length === 0) {
+          sondas.push({ url, cabecalhos, corpo });
+          return sonda(corpo);
+        }
         chamadas.push({ url, cabecalhos, corpo });
         return responder(corpo, chamadas.length);
       },
@@ -220,26 +235,194 @@ test("CPF repetido no SIGO não vira ficha repetida nem desativa a pessoa errada
     ]
   );
 
-  // Só cadastros desligados com o CPF, nenhum enviado ainda: sai um só.
+  // Só cadastros desligados com o CPF, nenhum enviado ainda: nenhum sai (o ponto não tem o que fazer com eles).
   const soDesligados = await escolherEnvio(
     [mesmoCpf("d1", { ativo: false }), mesmoCpf("d2", { ativo: false })],
     []
   );
-  assert.deepEqual(
-    soDesligados.enviar.map((e) => e.funcionario_id),
-    ["d1"]
-  );
+  assert.deepEqual(soDesligados.enviar, []);
+  assert.deepEqual(soDesligados.semDados, []);
 });
 
 test("os ativos saem antes dos desligados", async () => {
+  const jaFoi = (n: number) => ({
+    funcionario_id: func(n).id,
+    resumo: "antigo",
+    resultado: "vinculado",
+    registreponto_id: `ponto-${n}`,
+  });
   const r = await escolherEnvio(
     [func(1, { ativo: false }), func(2), func(3, { ativo: false })],
-    []
+    [jaFoi(1), jaFoi(3)]
   );
   assert.deepEqual(
     r.enviar.map((e) => e.item.ativo),
     [true, false, false]
   );
+});
+
+test("desligado ou apagado que nunca foi ao ponto não sai nem vira aviso; o que já foi sai para ser desativado", async () => {
+  const jaFoi = {
+    funcionario_id: func(1).id,
+    resumo: "antigo",
+    resultado: "criado",
+    registreponto_id: "ponto-1",
+  };
+  const r = await escolherEnvio(
+    [
+      func(1, { ativo: false }),
+      func(2, { ativo: false }),
+      func(3, { deleted_at: "2026-01-01T00:00:00Z" }),
+      func(1, { id: "sem-cpf-desligado", cpf: "", ativo: false }),
+      func(1, { id: "sem-cpf-apagado", cpf: "123", deleted_at: "2026-01-01T00:00:00Z" }),
+      func(1, { id: "sem-nome-ativo", nome_completo: " " }),
+    ],
+    [jaFoi]
+  );
+  assert.deepEqual(
+    r.enviar.map((e) => [e.funcionario_id, e.item.ativo]),
+    [[func(1).id, false]]
+  );
+  assert.deepEqual(
+    r.semDados.map((s) => s.funcionario_id),
+    ["sem-nome-ativo"]
+  );
+});
+
+test("desligado que já foi ao ponto e perdeu o CPF continua aparecendo como aviso", async () => {
+  const r = await escolherEnvio(
+    [func(2, { cpf: "", ativo: false })],
+    [
+      {
+        funcionario_id: func(2).id,
+        resumo: "antigo",
+        resultado: "vinculado",
+        registreponto_id: "ponto-2",
+      },
+    ]
+  );
+  assert.deepEqual(r.enviar, []);
+  assert.deepEqual(
+    r.semDados.map((s) => s.funcionario_id),
+    [func(2).id]
+  );
+});
+
+test("cadastro que já foi ao ponto continua 'já enviado' mesmo quando a última rodada só o marcou como aviso", async () => {
+  // A foi ao ponto; depois o RH criou B com o mesmo CPF e uma rodada marcou os dois como aviso; agora o RH desativou A.
+  const r = await escolherEnvio(
+    [func(1, { id: "A", ativo: false }), func(1, { id: "B" })],
+    [{ funcionario_id: "A", resumo: "", resultado: "sem_dados", registreponto_id: "ponto-A" }]
+  );
+  assert.deepEqual(
+    r.enviar.map((e) => [e.funcionario_id, e.item.ativo]),
+    [
+      ["B", true],
+      ["A", false],
+    ]
+  );
+  // Já o aviso de quem nunca foi ao ponto não conta como envio anterior.
+  const nunca = await escolherEnvio(
+    [func(1, { id: "C", ativo: false })],
+    [{ funcionario_id: "C", resumo: "", resultado: "sem_dados", registreponto_id: null }]
+  );
+  assert.deepEqual(nunca.enviar, []);
+});
+
+test("divergência de status é tentada de novo a cada rodada e contada à parte", async () => {
+  const resumo = await resumoDoItem((montarItem(func(1)) as any).item);
+  const r = await escolherEnvio(
+    [func(1)],
+    [{ funcionario_id: func(1).id, resumo, resultado: "divergente", registreponto_id: null }]
+  );
+  assert.equal(r.enviar.length, 1);
+  const { deps } = ponto((corpo) => ({
+    status: 200,
+    corpo: {
+      itens: [
+        {
+          id_externo: corpo.funcionarios[0].id_externo,
+          resultado: "divergente",
+          mensagem: "Desligado no Registre Ponto (matrícula 7) e ativo no SIGO",
+        },
+      ],
+    },
+  }));
+  const s = await sincronizarEmpresa(
+    { url: URL, chave: CHAVE, cnpj: CNPJ, funcionarios: [func(1)], anteriores: [] },
+    deps
+  );
+  assert.equal(s.contagens.divergentes, 1);
+  assert.deepEqual(
+    s.vinculos.map((v) => [v.resultado, v.registreponto_id, v.mensagem]),
+    [["divergente", null, "Desligado no Registre Ponto (matrícula 7) e ativo no SIGO"]]
+  );
+});
+
+test("linhasDeVinculo: toda linha leva o id da ficha (o que voltou ou o já gravado), para o upsert em lote não apagar", () => {
+  const ID_NOVO = "11111111-1111-4111-8111-111111111111";
+  const ID_GRAVADO = "22222222-2222-4222-8222-222222222222";
+  const linhas = linhasDeVinculo(
+    [
+      {
+        funcionario_id: "a",
+        registreponto_id: ID_NOVO,
+        resumo: "r1",
+        resultado: "criado",
+        mensagem: null,
+      },
+      {
+        funcionario_id: "b",
+        registreponto_id: null,
+        resumo: "",
+        resultado: "erro",
+        mensagem: "falhou",
+      },
+      {
+        funcionario_id: "c",
+        registreponto_id: "nao-e-uuid",
+        resumo: "r3",
+        resultado: "atualizado",
+        mensagem: null,
+      },
+      {
+        funcionario_id: "d",
+        registreponto_id: null,
+        resumo: "r4",
+        resultado: "divergente",
+        mensagem: "m",
+      },
+    ],
+    [
+      { funcionario_id: "b", resumo: "x", resultado: "vinculado", registreponto_id: ID_GRAVADO },
+      { funcionario_id: "c", resumo: "x", resultado: "vinculado", registreponto_id: ID_GRAVADO },
+    ],
+    "empresa-1",
+    "2026-11-30T12:00:00.000Z"
+  );
+  assert.deepEqual(
+    linhas.map((l) => [l.funcionario_id, l.registreponto_id]),
+    [
+      ["a", ID_NOVO],
+      ["b", ID_GRAVADO],
+      ["c", ID_GRAVADO],
+      ["d", null],
+    ]
+  );
+  for (const l of linhas) {
+    assert.ok("registreponto_id" in l);
+    assert.equal(l.empresa_id, "empresa-1");
+    assert.equal(l.enviado_em, "2026-11-30T12:00:00.000Z");
+  }
+  assert.deepEqual(Object.keys(linhas[0]).sort(), [
+    "empresa_id",
+    "enviado_em",
+    "funcionario_id",
+    "mensagem",
+    "registreponto_id",
+    "resultado",
+    "resumo",
+  ]);
 });
 
 test("emLotes fatia sem perder nem repetir", () => {
@@ -356,6 +539,8 @@ test("chave recusada, CNPJ diferente, erro do ponto e queda de rede param o envi
     [{ status: 500, corpo: { error: "Não foi possível sincronizar agora." } }, /HTTP 500/],
     [{ status: 200, corpo: "<html>resposta estranha</html>" }, /resposta inesperada/i],
     [new Error("connect ECONNREFUSED 10.0.0.1:443"), /Não foi possível falar com o Registre Ponto/],
+    [{ status: 400, corpo: { error: "JSON inválido" } }, /HTTP 400/],
+    [{ status: 413, corpo: { error: "Corpo acima de 1 MB" } }, /HTTP 413/],
   ];
   for (const [resposta, esperado] of casos) {
     const { deps, chamadas } = ponto((corpo, n) => {
@@ -378,8 +563,72 @@ test("chave recusada, CNPJ diferente, erro do ponto e queda de rede param o envi
     assert.match(r.erro ?? "", esperado);
     assert.ok(!(r.erro ?? "").includes("10.0.0.1"), "detalhe de rede não vai para a tela");
     assert.equal(chamadas.length, 2, "para no lote que falhou");
-    assert.equal(r.vinculos.length, 1, "o lote aceito antes da falha é gravado");
+    const incerta =
+      !(resposta instanceof Error) && [400, 401, 409, 413].includes(resposta.status) ? false : true;
+    if (incerta) {
+      // o ponto pode ter gravado: o lote fica marcado como erro (conta como "já foi" e é reenviado)
+      assert.deepEqual(
+        r.vinculos.map((v) => [v.resultado, v.resumo]),
+        [
+          ["criado", r.vinculos[0].resumo],
+          ["erro", ""],
+        ]
+      );
+      assert.match(r.vinculos[1].mensagem ?? "", /não confirmou/i);
+    } else {
+      assert.equal(
+        r.vinculos.length,
+        1,
+        "o ponto recusou o lote inteiro: nada a marcar além do lote aceito antes"
+      );
+    }
   }
+});
+
+test("antes de mandar qualquer funcionário, confere se o ponto já tem a versão que protege o status", async () => {
+  const antigo = ponto(aceitaTudo, () => ({ status: 200, corpo: { recebidos: 0, itens: [] } }));
+  const r = await sincronizarEmpresa(
+    { url: URL, chave: CHAVE, cnpj: CNPJ, funcionarios: [func(1)], anteriores: [] },
+    antigo.deps
+  );
+  assert.equal(r.ok, false);
+  assert.match(r.erro ?? "", /precisa ser atualizado/i);
+  assert.equal(antigo.sondas.length, 1);
+  assert.deepEqual(antigo.sondas[0].corpo, { cnpj: CNPJ, funcionarios: [] });
+  assert.equal(antigo.chamadas.length, 0, "nenhum funcionário sai para um ponto desatualizado");
+
+  const recusa = ponto(aceitaTudo, () => ({ status: 401, corpo: { error: "Chave inválida" } }));
+  const r2 = await sincronizarEmpresa(
+    { url: URL, chave: CHAVE, cnpj: CNPJ, funcionarios: [func(1)], anteriores: [] },
+    recusa.deps
+  );
+  assert.match(r2.erro ?? "", /chave foi recusada/i);
+  assert.equal(recusa.chamadas.length, 0);
+
+  const atual = ponto(aceitaTudo);
+  const r3 = await sincronizarEmpresa(
+    { url: URL, chave: CHAVE, cnpj: CNPJ, funcionarios: [func(1)], anteriores: [] },
+    atual.deps
+  );
+  assert.equal(r3.ok, true);
+  assert.deepEqual([atual.sondas.length, atual.chamadas.length], [1, 1]);
+});
+
+test("sem nada a enviar, nem a sonda sai", async () => {
+  const resumo = await resumoDoItem((montarItem(func(1)) as any).item);
+  const { deps, chamadas, sondas } = ponto(aceitaTudo);
+  const r = await sincronizarEmpresa(
+    {
+      url: URL,
+      chave: CHAVE,
+      cnpj: CNPJ,
+      funcionarios: [func(1)],
+      anteriores: [{ funcionario_id: func(1).id, resumo, resultado: "criado" }],
+    },
+    deps
+  );
+  assert.equal(r.ok, true);
+  assert.deepEqual([sondas.length, chamadas.length], [0, 0]);
 });
 
 test("configuração inválida não sai do lugar", async () => {
@@ -409,4 +658,34 @@ test("o agendamento respeita um intervalo mínimo por empresa", () => {
   );
   assert.equal(podeRodarAgora(new Date(agora.getTime() - 60_000).toISOString(), agora), false);
   assert.equal(podeRodarAgora("data ruim", agora), true);
+});
+
+test("uma rodada só começa quando a anterior terminou (ou a reserva venceu) e o intervalo passou", () => {
+  const agora = new Date("2026-11-30T12:00:00Z");
+  const ha = (min: number) => new Date(agora.getTime() - min * 60_000).toISOString();
+  // nunca rodou
+  assert.equal(podeComecarRodada({ iniciada: null, concluida: null }, agora, 1), true);
+  // terminou há tempo
+  assert.equal(podeComecarRodada({ iniciada: ha(5), concluida: ha(4) }, agora, 1), true);
+  // terminou, mas começou há menos que o intervalo
+  assert.equal(podeComecarRodada({ iniciada: ha(0.5), concluida: ha(0.2) }, agora, 1), false);
+  // ainda rodando (começou há 2 min e não terminou): o botão de 1 minuto não entra junto
+  assert.equal(podeComecarRodada({ iniciada: ha(2), concluida: ha(20) }, agora, 1), false);
+  assert.equal(podeComecarRodada({ iniciada: ha(2), concluida: null }, agora, 1), false);
+  // a rodada morreu no meio: depois do vencimento a reserva é liberada
+  assert.equal(
+    podeComecarRodada({ iniciada: ha(RESERVA_VENCE_MINUTOS + 1), concluida: null }, agora, 1),
+    true
+  );
+  // agendamento: 10 minutos
+  assert.equal(
+    podeComecarRodada({ iniciada: ha(9), concluida: ha(8) }, agora, INTERVALO_MINIMO_MINUTOS),
+    false
+  );
+  assert.equal(
+    podeComecarRodada({ iniciada: ha(11), concluida: ha(10.5) }, agora, INTERVALO_MINIMO_MINUTOS),
+    true
+  );
+  // data ruim não trava a empresa para sempre
+  assert.equal(podeComecarRodada({ iniciada: "data ruim", concluida: null }, agora, 1), true);
 });

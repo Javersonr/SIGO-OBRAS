@@ -29,8 +29,17 @@ export default function RegistrePontoCard({ empresaAtiva, podeEditar }) {
     const { data, error } = await supabase.rpc("integracao_registreponto_estado", {
       p_empresa_id: empresaId,
     });
-    // sem permissão ou migração ainda não aplicada: o cartão simplesmente não aparece
-    setEstado(error ? null : data);
+    // Sem permissão ou migração ainda não aplicada: o cartão não aparece. Já aparecendo, uma falha passageira
+    // na atualização mantém o que estava na tela, em vez de sumir com o cartão no meio do uso.
+    if (error) {
+      setEstado((antes) => {
+        if (antes)
+          toast.error("Não foi possível atualizar a integração com o Registre Ponto agora");
+        return antes;
+      });
+      return;
+    }
+    setEstado(data);
   }, [empresaId]);
 
   useEffect(() => {
@@ -91,12 +100,19 @@ export default function RegistrePontoCard({ empresaAtiva, podeEditar }) {
 
   const sincronizar = () =>
     executar(async () => {
-      const { data } = await sigo.functions.invoke("registrepontoSync", { acao: "sincronizar" });
-      if (data?.success === false) throw new Error(data.error || "Não foi possível sincronizar");
-      await carregar();
-      if (data?.sincronizado === false)
-        throw new Error(data.erro || "O Registre Ponto recusou o envio");
-      toast.success(`Sincronizado: ${resumoDaSincronizacao(data?.contagens).join(" · ")}`);
+      try {
+        const { data } = await sigo.functions.invoke("registrepontoSync", {
+          acao: "sincronizar",
+          empresa_id: empresaId,
+        });
+        if (data?.success === false) throw new Error(data.error || "Não foi possível sincronizar");
+        if (data?.sincronizado === false)
+          throw new Error(data.erro || "O Registre Ponto recusou o envio");
+        toast.success(`Sincronizado: ${resumoDaSincronizacao(data?.contagens).join(" · ")}`);
+      } finally {
+        // o servidor grava o resultado (ou o erro) mesmo quando a chamada falha: a tela sempre relê
+        await carregar();
+      }
     });
 
   const campoDaChave = (
@@ -119,8 +135,8 @@ export default function RegistrePontoCard({ empresaAtiva, podeEditar }) {
         </Button>
       </div>
       <p className="text-xs text-slate-500">
-        Onde pegar: no Registre Ponto, em Empresa → Empregador / REP → Integração com o SIGO Obras →
-        Ligar e gerar chave. Ela aparece uma única vez lá.
+        Onde pegar: no Registre Ponto, com um usuário administrador, menu Empresa / Certificado →
+        quadro Integração com o SIGO Obras → Ligar e gerar chave. Ela aparece uma única vez lá.
         {chave.trim() && !chaveOk ? " A chave colada está incompleta." : ""}
       </p>
     </div>
@@ -162,8 +178,11 @@ export default function RegistrePontoCard({ empresaAtiva, podeEditar }) {
         <CardContent className="space-y-4 pt-0">
           <p className="text-sm text-slate-600">
             Com a integração ligada, o cadastro de funcionários vai sozinho para o Registre Ponto a
-            cada 15 minutos: quem já existe lá é ligado pelo CPF, quem é novo ganha ficha e quem é
-            desligado aqui é desativado lá.
+            cada 15 minutos: quem já existe lá é ligado pelo CPF e quem é novo ganha ficha. Na
+            primeira ligação nada muda de status no ponto: quem está ativo aqui e desligado lá
+            aparece abaixo para você resolver. Depois de ligado, desligar o funcionário aqui
+            desativa a ficha dele lá. Ex-funcionários que nunca foram ao ponto não são enviados: se
+            algum ainda estiver ativo lá, desative por lá.
           </p>
 
           {!ligada && podeEditar && campoDaChave}
@@ -184,11 +203,15 @@ export default function RegistrePontoCard({ empresaAtiva, podeEditar }) {
                   )}
                 </div>
                 <div>
-                  <dt className="inline text-slate-500">Última sincronização: </dt>
+                  <dt className="inline text-slate-500">
+                    {estado.ultimo_erro ? "Última tentativa: " : "Última sincronização: "}
+                  </dt>
                   <dd className="inline">
-                    {estado.ultimo_sync_em
-                      ? `${dataHoraCurtaBrasilia(estado.ultimo_sync_em)} · ${resumo.join(" · ")}`
-                      : "ainda não rodou"}
+                    {!estado.ultimo_sync_em
+                      ? "ainda não rodou"
+                      : estado.ultimo_erro
+                        ? `${dataHoraCurtaBrasilia(estado.ultimo_sync_em)} · não concluída (veja abaixo)`
+                        : `${dataHoraCurtaBrasilia(estado.ultimo_sync_em)} · ${resumo.join(" · ")}`}
                   </dd>
                 </div>
               </dl>
