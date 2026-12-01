@@ -158,6 +158,8 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   enviarWhatsApp: "enviar-whatsapp",
   // Conector do Claude (MCP): tela de autorização e apps conectados
   mcpOauth: "mcp-oauth",
+  // RH: envio do cadastro de funcionários ao Registre Ponto ("Sincronizar agora")
+  registrepontoSync: "registreponto-sync",
 };
 
 async function invokeFn(nome, payload = {}) {

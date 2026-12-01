@@ -178,6 +178,11 @@ verify_jwt = false
 [functions.vincular-pasta-oportunidade]
 verify_jwt = false
 
+# Envio do cadastro de funcionários ao Registre Ponto: chamada pelo pg_cron (pg_net), sem JWT, e pelo
+# botão "Sincronizar agora" do RH (a função valida o JWT do usuário e a permissão por conta própria).
+[functions.registreponto-sync]
+verify_jwt = false
+
 # IA e configuração do SaaS: o gateway exige JWT. Deploy SEM --no-verify-jwt.
 [functions.ia-processar]
 verify_jwt = true
