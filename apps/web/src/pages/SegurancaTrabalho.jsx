@@ -91,6 +91,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { sugestaoDeMatricula, textoDaSugestao } from "@/lib/ead-matricula-funcao";
+import { criarSalvamentoAutomatico } from "@/lib/salvamento-automatico";
 import { cn } from "@/lib/utils";
 import { FILTRO_SEM_RESPOSTA, rotuloDaAbaTreinamentos, textoPendentes } from "@/lib/ead-duvidas";
 import { permissoesEad } from "@/lib/ead-permissoes";
@@ -123,7 +124,11 @@ export default function SegurancaTrabalho() {
   const [editandoDatasTreinamento, setEditandoDatasTreinamento] = useState({});
   const [sortConfig, setSortConfig] = useState({ field: "nome_completo", direction: "asc" });
   const [treinamentosDaFuncao, setTreinamentosDaFuncao] = useState([]);
-  const autoSaveTimeoutRef = React.useRef(null);
+  const [salvamentoAutomatico] = useState(() =>
+    criarSalvamentoAutomatico((id, dados) => sigo.entities.Funcionario.update(id, dados), {
+      aoFalhar: (error) => console.error("Erro ao auto-salvar:", error),
+    })
+  );
   const [showHistoricoModal, setShowHistoricoModal] = useState(false);
   const [historicoTipo, setHistoricoTipo] = useState("");
   const [historicoData, setHistoricoData] = useState([]);
@@ -418,23 +423,14 @@ export default function SegurancaTrabalho() {
     }
   };
 
-  const handleAutoSave = (dadosAtualizados = null) => {
-    if (autoSaveTimeoutRef.current) clearTimeout(autoSaveTimeoutRef.current);
-
-    autoSaveTimeoutRef.current = setTimeout(async () => {
-      const dadosParaSalvar = dadosAtualizados || funcionarioForm;
-      if (selectedFuncionario && dadosParaSalvar.nome_completo && dadosParaSalvar.cpf) {
-        try {
-          const data = {
-            ...dadosParaSalvar,
-            empresa_id: empresaAtiva.id,
-          };
-          await sigo.entities.Funcionario.update(selectedFuncionario.id, data);
-        } catch (error) {
-          console.error("Erro ao auto-salvar:", error);
-        }
-      }
-    }, 1000);
+  // Só para anexos, sempre com o formulário novo (o do estado ainda é o de antes da mudança). Campo de texto grava no
+  // "Atualizar": gravando a cada tecla, um nome ou número pela metade ia para o banco e, dali, para o Registre Ponto.
+  const handleAutoSave = (novoForm) => {
+    if (!selectedFuncionario || !novoForm.nome_completo || !novoForm.cpf) return;
+    salvamentoAutomatico.agendar(selectedFuncionario.id, {
+      ...novoForm,
+      empresa_id: empresaAtiva.id,
+    });
   };
 
   // Admissão ou troca de função (NR-1, 1.4.4 e 1.7.1.2.1: o treinamento vem antes da atividade): oferece
@@ -471,6 +467,8 @@ export default function SegurancaTrabalho() {
       };
 
       if (selectedFuncionario) {
+        // anexo ainda sendo gravado sozinho termina antes, para não chegar depois deste salvamento
+        await salvamentoAutomatico.concluir();
         await sigo.entities.Funcionario.update(selectedFuncionario.id, data);
         toast.success("Funcionário atualizado com sucesso");
         sugerirMatricula(selectedFuncionario, { ...selectedFuncionario, ...data });
@@ -1912,10 +1910,9 @@ export default function SegurancaTrabalho() {
                   <Label>Nome Completo (Colaborador/a) *</Label>
                   <Input
                     value={funcionarioForm.nome_completo}
-                    onChange={(e) => {
-                      setFuncionarioForm({ ...funcionarioForm, nome_completo: e.target.value });
-                      handleAutoSave();
-                    }}
+                    onChange={(e) =>
+                      setFuncionarioForm({ ...funcionarioForm, nome_completo: e.target.value })
+                    }
                     className="mt-1.5"
                   />
                 </div>
@@ -1977,7 +1974,6 @@ export default function SegurancaTrabalho() {
                       onChange={async (e) => {
                         const cep = e.target.value;
                         setFuncionarioForm((prev) => ({ ...prev, cep }));
-                        handleAutoSave();
 
                         const cepLimpo = cep.replace(/\D/g, "");
                         if (cepLimpo.length === 8) {
@@ -2080,10 +2076,9 @@ export default function SegurancaTrabalho() {
                     <Label>N° de Registro</Label>
                     <Input
                       value={funcionarioForm.numero_registro}
-                      onChange={(e) => {
-                        setFuncionarioForm({ ...funcionarioForm, numero_registro: e.target.value });
-                        handleAutoSave();
-                      }}
+                      onChange={(e) =>
+                        setFuncionarioForm({ ...funcionarioForm, numero_registro: e.target.value })
+                      }
                       className="mt-1.5"
                     />
                   </div>
