@@ -188,6 +188,11 @@ verify_jwt = false
 [functions.assinar-pdf]
 verify_jwt = false
 
+# Agente de Despesas (WhatsApp): sem JWT; a porta é a chave do canal (Bearer sigo_ad_...), resolvida por hash em
+# agente_despesas_config. Sem linha ativa, 401 para todos. Deploy com --no-verify-jwt.
+[functions.agente-despesas]
+verify_jwt = false
+
 # IA e configuração do SaaS: o gateway exige JWT. Deploy SEM --no-verify-jwt.
 [functions.ia-processar]
 verify_jwt = true
