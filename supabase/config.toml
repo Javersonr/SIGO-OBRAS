@@ -183,6 +183,11 @@ verify_jwt = false
 [functions.registreponto-sync]
 verify_jwt = false
 
+# Assinatura digital A1 dos PDFs (0188): o JWT do SIGO é conferido dentro da função
+# (usuarioDaRequisicao). Deploy com --no-verify-jwt.
+[functions.assinar-pdf]
+verify_jwt = false
+
 # IA e configuração do SaaS: o gateway exige JWT. Deploy SEM --no-verify-jwt.
 [functions.ia-processar]
 verify_jwt = true
