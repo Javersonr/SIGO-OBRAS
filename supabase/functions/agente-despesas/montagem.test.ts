@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   legendaDoTexto,
+  numerosDiferentes,
   montarDespesaDeNota,
   montarLote,
   resultadoDoLote,
@@ -3362,6 +3363,121 @@ test("terceira revisão: legenda com vocativo, banco e despedida", () => {
     ["Segue boleto. Bom fim de semana", null],
     ["Segue boleto do frete\nBom fim de semana", "Frete"],
     ["Corrente para o portão", "Corrente para o portão"],
+  ];
+  for (const [t, esperado] of casos) assert.equal(legendaDoTexto(t), esperado, t);
+});
+
+// ---------- quarta revisão (15/12) ----------
+test("fundo fixo: o cupom da loja pago no balcão não entra no gasto do boleto antigo da mesma loja", async () => {
+  const loja = { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null };
+  const pag = {
+    pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null },
+  };
+  const cupomLoja = itemArq(1, "nota_ou_recibo", {
+    tipo: "cupom",
+    numero: "91",
+    valor_total: 80,
+    data_emissao: "2026-11-30",
+    emitente: loja,
+  });
+  const nfLoja = (i: number, valor: number, dups: number[] = []) =>
+    itemArq(i, "nota_ou_recibo", {
+      tipo: "nfe",
+      numero: `9${i}`,
+      valor_total: valor,
+      data_emissao: "2026-11-10",
+      emitente: loja,
+      vencimentos: dups.map((v, k) => ({ numero: String(k + 1), data: "2026-12-10", valor: v })),
+    });
+  const boleto = (i: number) =>
+    itemArq(i, "documento_a_pagar", { tipo: "boleto", valor_total: 1250, emitente: loja }, pag);
+  const comp = (i: number) =>
+    compDe(i, 1250, "2026-11-30", { nome: "Loja Exemplo", documento: null });
+  const valores = async (itens: ItemMontagem[]) =>
+    (await montarLote(entrada(itens, { fundoFixo: FF }))).despesas
+      .map((d) => d.p_despesa.valor)
+      .sort((a, b) => a - b);
+  assert.deepEqual(await valores([cupomLoja, boleto(2), comp(3)]), [80, 1250]);
+  // a NF-e parcelada da loja (duplicata do valor do boleto) entra no gasto; o cupom fica à parte
+  assert.deepEqual(
+    await valores([cupomLoja, nfLoja(2, 3750, [1250, 1250, 1250]), boleto(3), comp(4)]),
+    [80, 1250]
+  );
+  // a única NF-e da loja de valor maior que o boleto (duplicatas não lidas) também é a da parcela
+  assert.deepEqual(await valores([nfLoja(1, 3750), boleto(2), comp(3)]), [1250]);
+  // NF-e de valor menor que o boleto é outra compra
+  assert.deepEqual(await valores([nfLoja(1, 900), boleto(2), comp(3)]), [900, 1250]);
+});
+
+test("fundo fixo: NF-e/NFS-e paga noutro dia e cupom da véspera juntam com o comprovante", async () => {
+  const forn = { nome: "Servicos Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null };
+  const nfse = itemArq(1, "nota_ou_recibo", {
+    tipo: "nfse",
+    numero: "71",
+    valor_total: 500,
+    data_emissao: "2026-11-28",
+    emitente: forn,
+  });
+  const pix = compDe(2, 480, "2026-11-30", { nome: null, documento: null });
+  const p = await montarLote(entrada([nfse, pix], { fundoFixo: FF }));
+  assert.deepEqual(
+    p.despesas.map((d) => d.p_despesa.valor),
+    [480]
+  );
+  // cupom de ontem + PIX de hoje (virou o dia): a mesma compra
+  const q = await montarLote(
+    entrada(
+      [cupom(1, 100, "2026-11-29"), compDe(2, 110, "2026-11-30", { nome: null, documento: null })],
+      {
+        fundoFixo: FF,
+      }
+    )
+  );
+  assert.deepEqual(
+    q.despesas.map((d) => d.p_despesa.valor),
+    [110]
+  );
+});
+
+test("fundo fixo: boleto pago com juros, sem a linha no comprovante, vai com o comprovante (sem aviso falso)", async () => {
+  const emit = { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null };
+  const boleto = itemArq(
+    1,
+    "documento_a_pagar",
+    { tipo: "boleto", valor_total: 1250, emitente: emit },
+    { pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null } }
+  );
+  const comp = compDe(2, 1262.5, "2026-11-30", { nome: "Loja Exemplo", documento: null });
+  const p = await montarLote(entrada([boleto, comp], { fundoFixo: FF }));
+  assert.deepEqual(
+    p.despesas.map((d) => d.p_despesa.valor),
+    [1262.5]
+  );
+  assert.deepEqual(p.despesas[0].p_anexos.map((a) => a.item).sort(), [1, 2]);
+  assert.ok(!p.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_comprovante"));
+});
+
+test("numerosDiferentes: compara os grupos de dígitos do número", () => {
+  assert.equal(numerosDiferentes("FAT-1001", "1001"), false);
+  assert.equal(numerosDiferentes("1001/1", "1001"), false);
+  assert.equal(numerosDiferentes("0001001", "1001"), false);
+  assert.equal(numerosDiferentes("1001", "1002"), true);
+  assert.equal(numerosDiferentes(null, "1002"), false);
+});
+
+test("quarta revisão: legenda", () => {
+  const casos: Array<[string, string | null]> = [
+    ["Bom dia! Areia, boleto em anexo", "Areia"],
+    ["Bom dia. Frete, pix na chave abaixo", "Frete"],
+    ["Boa tarde! Gasolina, nota em anexo", "Gasolina"],
+    ["Bom dia! Cimento Exemplo, 20 sacos", "Cimento Exemplo, 20 sacos"],
+    ["Bom dia! Maria, boleto do aluguel", "Aluguel"],
+    ["Maria,\nfrete do cimento", "Frete do cimento"],
+    ["Maria!\nCimento, areia e brita", "Cimento, areia e brita"],
+    ["Eletroduto ABS", "Eletroduto ABS"],
+    ["Frete da areia, abs", "Frete da areia"],
+    ["Caixa\nsegue boleto", "Caixa"],
+    ["Compra da caixa d'água\nPix caixa", "Compra da caixa d'água"],
   ];
   for (const [t, esperado] of casos) assert.equal(legendaDoTexto(t), esperado, t);
 });

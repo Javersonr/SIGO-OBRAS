@@ -626,7 +626,7 @@ const palavras = (s: string | null | undefined) =>
 const RE_SAUDACAO = /\b(?:bom dia|boa tarde|boa noite|oi|ola|ok|obrigad[oa]|blz|beleza)\b/;
 // a despedida no fim ("Segue boleto. Bom fim de semana", "bom trabalho") não descreve nada
 const RE_DESPEDIDA =
-  /(?:^|[.!,;]\s*|\s)(?:(?:bom|boa|otimo|otima)\s+(?:fim de semana|final de semana|trabalho|semana|descanso|feriado|dia|tarde|noite)|obrigad[oa]|grat[oa]|valeu|abracos?|abs)\b[\s.!]*$/;
+  /(?:(?:^|[.!,;]\s*|\s)(?:bom|boa|otimo|otima)\s+(?:fim de semana|final de semana|trabalho|semana|descanso|feriado)|(?:^|[.!,;]\s*)(?:obrigad[oa]|grat[oa]|valeu|abracos?|abs))\b[\s.!]*$/;
 const RE_ABERTURA =
   /^(?:(?:segue|seguem|boleto|nota|nf|nfe|fatura|pagar|pagamento|pix)\b[\s:,.\-–—]*)+(?:(?:d[aeo]s?|referente\s+a[o]?|ref\.?)\s+)?/i;
 
@@ -679,6 +679,12 @@ const FRACAS_LEGENDA = new Set([
   "pagar",
   "pago",
   "paguei",
+  "anexo",
+  "anexos",
+  "abaixo",
+  "acima",
+  "segue",
+  "seguem",
 ]);
 
 /** A linha diz alguma coisa além de rótulo, chave, valor, data e cortesia? */
@@ -745,14 +751,24 @@ function semSaudacao(l: string): string {
       // ("Boa tarde, Cimento, areia e brita"); "Bom dia. Combustível, caminhão" (a frase acabou): só com abertura
       const vocNorm = voc ? semAcento(voc[0]).toLowerCase() : "";
       const resto = voc ? r.slice(voc[0].length) : "";
+      // depois da frase acabada, só sai se o resto ainda diz o que é ("Bom dia! Maria, boleto do aluguel"); senão a
+      // palavra é a descrição ("Bom dia! Areia, boleto em anexo", "Bom dia! Cimento Exemplo, 20 sacos")
+      const restoNorm = semAcento(resto).toLowerCase().trim();
+      // (as ligações "em", "na", "do" não contam: "boleto em anexo" não diz o que é)
+      const restoDescreve =
+        !/^\d/.test(restoNorm) &&
+        palavras(semDadosDaLinha(resto.replace(RE_ABERTURA, ""))).some(
+          (w) => !PONTA_FRACA.has(w) && /[a-z]/.test(w) && w.length >= 2
+        );
       if (
         voc &&
         (!pontuada ||
           (/,\s*$/.test(m[0]) && !continuaLista(resto)) ||
-          RE_DEPOIS_DO_VOCATIVO.test(semAcento(resto).toLowerCase()) ||
           RE_TRATAMENTO.test(vocNorm) ||
-          /^\p{Lu}\S*\s+\p{Lu}/u.test(voc[0]) ||
-          /!/.test(voc[0]))
+          (restoDescreve &&
+            (RE_DEPOIS_DO_VOCATIVO.test(restoNorm) ||
+              /^\p{Lu}\S*\s+\p{Lu}/u.test(voc[0]) ||
+              /!/.test(voc[0]))))
       )
         r = resto;
       continue;
@@ -786,10 +802,8 @@ export function legendaDoTexto(texto: string | null | undefined): string | null 
     if (
       k === 0 &&
       /^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?[,!.]?$/u.test(l0) &&
-      (((/!$/.test(l0) ||
-        (/,$/.test(l0) &&
-          (/^\p{Lu}/u.test(proxima) || RE_DEPOIS_DO_VOCATIVO.test(proximaNorm) || !proxima))) &&
-        !continuaLista(proxima)) ||
+      (/!$/.test(l0) ||
+        (/,$/.test(l0) && !continuaLista(proxima)) ||
         RE_SAUDACAO_INICIO.test(proximaNorm) ||
         (/^(?:segue|seguem)\b/.test(proximaNorm) && linhaDescreve(semDadosDaLinha(proxima))))
     )
@@ -806,7 +820,8 @@ export function legendaDoTexto(texto: string | null | undefined): string | null 
       if (nome) l = l.slice(0, nome.index).trim();
     }
     // a linha só com o nome do banco ("Banco Inter", "Pix Itaú") e a despedida no fim saem
-    if (RE_SO_BANCO.test(semAcento(l).toLowerCase())) continue;
+    const lNorm = semAcento(l).toLowerCase();
+    if (/^(?:pix|banco)\b/.test(lNorm) && RE_SO_BANCO.test(lNorm)) continue;
     for (let i = 0; i < 2; i++) {
       const d = RE_DESPEDIDA.exec(semAcento(l).toLowerCase());
       if (d) l = l.slice(0, d.index).trim();
@@ -2117,7 +2132,7 @@ function mesmoPagamento(a: ItemMontagem, b: ItemMontagem): boolean {
   const vencB = db?.vencimentos?.[0]?.data ?? b.leitura?.final?.pagamento?.linha?.vencimento;
   if (difere(vencA, vencB)) return false;
   // números diferentes separam duas faturas; o boleto tem número próprio (o da apólice é outro)
-  if (!ehBoleto(a) && !ehBoleto(b) && difere(da?.numero, db?.numero)) return false;
+  if (!ehBoleto(a) && !ehBoleto(b) && numerosDiferentes(da?.numero, db?.numero)) return false;
   return true;
 }
 
@@ -2207,6 +2222,22 @@ interface GastoFundo {
 
 const cnpjDoItem = (i: ItemMontagem) =>
   soDigitos(i.leitura?.final?.documento.emitente?.documento ?? "") || null;
+
+/** Os grupos de dígitos de um número de documento, sem zeros à esquerda ("FAT-1001", "1001/1" e "0001001" → 1001). */
+function gruposDoNumero(x: string | null | undefined): Set<string> {
+  const grupos = (String(x ?? "").match(/\d+/g) ?? []).map((d) => d.replace(/^0+/, ""));
+  const longos = grupos.filter((d) => d.length >= 2);
+  return new Set(longos.length > 0 ? longos : grupos.filter(Boolean));
+}
+/** Dois números lidos e sem nenhum grupo de dígitos em comum: documentos diferentes. */
+export function numerosDiferentes(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  const ga = gruposDoNumero(a);
+  const gb = gruposDoNumero(b);
+  return ga.size > 0 && gb.size > 0 && ![...ga].some((d) => gb.has(d));
+}
 
 /** O mesmo documento fiscal duas vezes (a foto e o PDF da mesma nota): mesma chave, ou mesmo emitente e número. */
 function mesmoDocumentoFiscal(a: ItemMontagem, b: ItemMontagem): boolean {
@@ -2327,51 +2358,72 @@ async function montarFundoFixo(
       centavos(a) ??
       (typeof valorLinha === "number" && valorLinha > 0 ? Math.round(valorLinha * 100) : null);
     const cod = codigoDePagamento(a);
-    const paga =
+    let paga =
       gastos.find((g) => g.comp && !!cod && codigoDePagamento(g.comp) === cod) ??
       (v !== null
         ? gastos.find((g) => g.comp && g.cobrancas.length === 0 && g.centavos === v)
         : gastos.length === 1 && gastos[0].comp
           ? gastos[0]
           : undefined);
-    if (paga) {
-      paga.cobrancas.push(a);
-      // o comprovante pagou o boleto pela linha (com juros ou desconto, a outro CNPJ): a nota do valor do boleto é a
-      // mesma compra — entra no gasto do comprovante em vez de virar outro gasto pago
-      // (o boleto pode ser de uma parcela: as duplicatas da nota trazem o valor dele, ou o boleto é do mesmo CNPJ)
-      if (paga.notas.length === 0 && v !== null) {
-        const cnpjBoleto = cnpjDoItem(a);
-        const temParcela = (g: GastoFundo) =>
-          g.notas.some(
-            (n) =>
-              (!!cnpjBoleto && cnpjBoleto.length === 14 && cnpjDoItem(n) === cnpjBoleto) ||
-              (n.leitura?.final?.documento.vencimentos ?? []).some(
-                (x) => Math.round(Number(x.valor) * 100) === v
-              )
-          );
-        const daNota = gastos.find(
-          (g) =>
-            g !== paga &&
-            !g.comp &&
-            g.cobrancas.length === 0 &&
-            g.notas.length > 0 &&
-            (g.centavos === v || temParcela(g))
-        );
-        if (daNota) {
-          paga.notas = daNota.notas;
-          paga.parecido = daNota.parecido;
-          if (daNota.centavos !== paga.centavos) paga.valorNota = daNota.centavos;
-          gastos.splice(gastos.indexOf(daNota), 1);
-        }
+    if (!paga) {
+      const faturada =
+        v !== null
+          ? gastos.find((g) => !g.comp && g.notas.length > 0 && g.centavos === v)
+          : undefined;
+      if (faturada) {
+        faturada.cobrancas.push(a);
+        continue;
       }
+      // o boleto pago com juros ou desconto, sem a linha lida no comprovante: o único comprovante sozinho de valor
+      // próximo (até 25%) é o dele — só quando não sobra nota sem comprovante, que poderia ser o par desse comprovante
+      const soltos = gastos.filter(
+        (g) => g.comp && g.notas.length === 0 && g.cobrancas.length === 0
+      );
+      const notaSemComp = gastos.some((g) => !g.comp && g.notas.length > 0);
+      if (v !== null && soltos.length === 1 && !notaSemComp) {
+        const razao = soltos[0].centavos / v;
+        if (razao >= 0.8 && razao <= 1.25) paga = soltos[0];
+      }
+    }
+    if (!paga) {
+      aPagar.push(a);
       continue;
     }
-    const faturada =
-      v !== null
-        ? gastos.find((g) => !g.comp && g.notas.length > 0 && g.centavos === v)
-        : undefined;
-    if (faturada) faturada.cobrancas.push(a);
-    else aPagar.push(a);
+    paga.cobrancas.push(a);
+    // o comprovante pagou o boleto (com juros ou desconto, às vezes a outro CNPJ, o cedente): a nota desse boleto é a
+    // mesma compra e entra no gasto do comprovante em vez de virar outro gasto pago. Por ordem: a do mesmo valor; a que
+    // tem o valor do boleto numa duplicata (parcela); a única NF-e/NFS-e (faturáveis; cupom e NFC-e são à vista) do
+    // mesmo CNPJ do boleto e de valor maior que ele
+    if (paga.notas.length === 0 && v !== null) {
+      const cnpjBoleto = cnpjDoItem(a);
+      const candidatas = gastos.filter(
+        (g) => g !== paga && !g.comp && g.cobrancas.length === 0 && g.notas.length > 0
+      );
+      const temDuplicata = (g: GastoFundo) =>
+        g.notas.some((n) =>
+          (n.leitura?.final?.documento.vencimentos ?? []).some(
+            (x) => Math.round(Number(x.valor) * 100) === v
+          )
+        );
+      const doCnpj = candidatas.filter(
+        (g) =>
+          !!cnpjBoleto &&
+          cnpjBoleto.length === 14 &&
+          g.centavos > v &&
+          g.notas.every((n) => ["nfe", "nfse"].includes(n.leitura?.final?.documento.tipo ?? "")) &&
+          g.notas.some((n) => cnpjDoItem(n) === cnpjBoleto)
+      );
+      const daNota =
+        candidatas.find((g) => g.centavos === v) ??
+        candidatas.find(temDuplicata) ??
+        (doCnpj.length === 1 ? doCnpj[0] : undefined);
+      if (daNota) {
+        paga.notas = daNota.notas;
+        paga.parecido = daNota.parecido;
+        if (daNota.centavos !== paga.centavos) paga.valorNota = daNota.centavos;
+        gastos.splice(gastos.indexOf(daNota), 1);
+      }
+    }
   }
   // 4) comprovante sem par e nota sem comprovante no mesmo lote: um de cada, de valores próximos (taxa, juros,
   //    desconto: até 25%), é a mesma compra; senão não se adivinha — a nota é lançada e o comprovante não (aviso)
@@ -2397,9 +2449,17 @@ async function montarFundoFixo(
         return !!d && d !== docK;
       }) &&
       !n.cobrancas.some((x) => cnpjDoItem(x) === docK);
+    // (NF-e e NFS-e são faturadas e pagas depois: a data delas não é a do pagamento)
     const dataK = k.comp!.leitura?.final?.documento.data_emissao ?? null;
     const dataN = n.notas[0].leitura?.final?.documento.data_emissao ?? null;
-    const datasDiferentes = n.cobrancas.length === 0 && !!dataK && !!dataN && dataK !== dataN;
+    const aVista = n.notas.every((x) =>
+      ["cupom", "nfce", "recibo"].includes(x.leitura?.final?.documento.tipo ?? "")
+    );
+    const dias =
+      dataK && dataN
+        ? Math.abs(Date.parse(dataK.slice(0, 10)) - Date.parse(dataN.slice(0, 10))) / 86_400_000
+        : 0;
+    const datasDiferentes = n.cobrancas.length === 0 && aVista && dias > 1;
     if (
       compSolos.length === 1 &&
       notasSolas.length === 1 &&
@@ -2458,10 +2518,9 @@ async function montarFundoFixo(
     const mesmoDoc = desp.resumo.avisos.some((a) => a.codigo === "possivel_duplicada_documento");
     const difere = (x: string | null | undefined, y: string | null | undefined) =>
       !!x && !!y && x !== y;
-    const numero = (x: string | null | undefined) =>
-      (x ?? "").replace(/\D/g, "").replace(/^0+/, "") || null;
-    const meuNumero = numero(desp.p_despesa.numero_documento);
+    const meuNumero = desp.p_despesa.numero_documento || null;
     const minhaChave = desp.p_despesa.chave_nfe || null;
+    const temNumero = (x: string | null | undefined) => gruposDoNumero(x).size > 0;
     const mesmoGasto =
       !!e.remetente.hash &&
       e.historico.lancamentos.some(
@@ -2475,12 +2534,12 @@ async function montarFundoFixo(
           // outro número ou outra chave (lidos nos dois): outro gasto (o pedágio de ida e o de volta). O favorecido só
           // separa dois gastos SEM número nem chave (dois PIX do mesmo valor a pessoas diferentes): o comprovante do
           // PIX à maquininha e, noutro lote, o cupom da loja são o mesmo gasto (revisão de 15/12)
-          !difere(numero(l.numero_documento), meuNumero) &&
+          !numerosDiferentes(l.numero_documento, meuNumero) &&
           !difere(l.chave_nfe || null, minhaChave) &&
           !(
-            !meuNumero &&
+            !temNumero(meuNumero) &&
             !minhaChave &&
-            !numero(l.numero_documento) &&
+            !temNumero(l.numero_documento) &&
             !l.chave_nfe &&
             difere(l.documento_favorecido, desp.p_marcas.documento_favorecido)
           )

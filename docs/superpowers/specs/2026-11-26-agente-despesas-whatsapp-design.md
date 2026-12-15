@@ -1295,17 +1295,19 @@ fundo é feito depois, no SIGO, pelo filtro de conta (ou pelo nome da conta na d
   O comprovante vai com a nota do mesmo valor (a de mesmo CNPJ ou nome primeiro; CNPJ diferente não separa: o PIX
   costuma ir para o CPF do dono ou para a maquininha); sem ela, com a única nota do mesmo CNPJ (vale o valor pago,
   aviso `fundo_fixo_valor_diferente`). O boleto vai com o comprovante que o pagou (mesma linha, ou mesmo valor; o boleto
-  sem valor lido vale o da linha); a nota desse boleto entra no mesmo gasto — a do mesmo valor, a que tem o valor do
-  boleto numa duplicata (parcela) ou a do mesmo CNPJ do boleto (o comprovante pagou com juros, às vezes a outro CNPJ, o
-  cedente). Sobrando um comprovante e uma nota (com ou sem o boleto dela) de valores próximos (até 25%), são a mesma
+  sem valor lido vale o da linha; pago com juros ou desconto sem a linha lida, vai com o único comprovante sozinho de
+  valor próximo, se não sobra nota sem comprovante); a nota desse boleto entra no mesmo gasto, nesta ordem: a do mesmo
+  valor, a que tem o valor do boleto numa duplicata (parcela), a única NF-e/NFS-e do mesmo CNPJ do boleto e de valor
+  maior (cupom e NFC-e são à vista: o cupom da loja pago no balcão fica à parte). Sobrando um comprovante e uma nota (com ou sem o boleto dela) de valores próximos (até 25%), são a mesma
   compra, salvo quando o comprovante tem um CNPJ lido e as notas outro (o PIX foi ao posto, o cupom é do restaurante)
-  ou, sem boleto, as datas lidas diferem; sobrando mais, longe demais ou nesses casos, não se adivinha: as notas são
+  ou, no cupom, NFC-e ou recibo sem boleto, as datas lidas diferem mais de um dia (NF-e e NFS-e são pagas depois); sobrando mais, longe demais ou nesses casos, não se adivinha: as notas são
   lançadas e o comprovante não (aviso `fundo_fixo_comprovante_sem_par`). O valor do gasto é o que saiu do fundo (o do comprovante), nunca o nominal da
   linha digitável. Até 5 gastos por lote (aviso `fundo_fixo_gastos_demais`).
   **Não lança pago:** documento a pagar sem comprovante — boleto sozinho ou nota com o boleto dela (aviso
   `fundo_fixo_sem_comprovante`); pedido em texto (`fundo_fixo_so_pago`); gasto sem valor (`fundo_fixo_sem_valor`);
   gasto repetido (`fundo_fixo_repetido`: o mesmo arquivo ou código já lançado, ou a mesma pessoa, no mesmo grupo, com o
-  mesmo valor e a mesma data de gasto, salvo número ou chave lidos nos dois e diferentes — o pedágio de ida e o de
+  mesmo valor e a mesma data de gasto, salvo número (pelos grupos de dígitos: "FAT-1001" = "1001") ou chave lidos nos
+  dois e diferentes — o pedágio de ida e o de
   volta são dois — ou, nos dois sem número nem chave, favorecidos diferentes: dois PIX a pessoas diferentes. O PIX à
   maquininha num lote e o cupom da loja noutro são o mesmo gasto). Nesses casos a nota fica **aguardando** uma pessoa (não some) e o lote fica `aguardando`. Texto "paguei
   R$ ..." sem arquivo vira gasto pago no dia da mensagem, sem prova (`com_prova = false`); a foto que a IA não leu
@@ -1326,14 +1328,16 @@ Erros vistos nos lançamentos de 08 a 15/12, corrigidos:
   termina em exclamação, em vírgula antes de uma linha que não continua a lista ("Cimento,\nareia e brita" fica), vem
   antes de uma saudação ou de um "segue ..." que já diz o que é ("Areia\nsegue o boleto" fica "Areia"). Depois de
   "Bom dia," o nome com vírgula sai, salvo quando o resto continua uma lista; depois de "Boa tarde!" ou "Bom dia.", só
-  sai com tratamento ("Seu", "Dona"), nome de duas palavras, exclamação ou quando o resto começa como pedido ("boleto
-  do aluguel", "segue"). O nome do banco antes da agência e a linha só com o nome do banco saem; a despedida ("bom fim
-  de semana", "obrigado") também.
+  sai com tratamento ("Seu", "Dona") ou quando o resto ainda diz o que é e começa como pedido ("boleto do aluguel") ou
+  o nome é de duas palavras; "Bom dia! Areia, boleto em anexo" fica "Areia" e "Cimento Exemplo, 20 sacos" fica. O
+  nome do banco antes da agência e a linha "Pix/Banco + nome do banco" saem ("Caixa" sozinha fica: pode ser o item);
+  a despedida também ("bom fim de semana"; "obrigado" e "abs" só depois de pontuação: "Tubo ABS" fica).
 - **O mesmo pagamento em dois arquivos (`mesmoPagamento`):** do mesmo valor e do mesmo emitente, são uma despesa quando
   têm o mesmo código de pagamento, quando são o documento e a cobrança dele (apólice + boleto; fatura com a linha +
   boleto cuja linha não foi lida) ou quando são dois documentos sem código que o número e o vencimento não
   diferenciam. Fica principal a cobrança. Códigos diferentes, dois boletos sem os dois códigos (parcelas), vencimentos
-  lidos diferentes (no documento ou na linha) e duas faturas de números diferentes continuam duas despesas.
+  lidos diferentes (no documento ou na linha) e duas faturas de números diferentes (sem grupo de dígitos em comum:
+  "FAT-1001" e "1001/1" são o 1001) continuam duas despesas.
 - **Chave solta:** texto que é só chave PIX/CNPJ, sem valor, sem descrição, sem outro número e sem arquivo, não vira
   despesa "A COMPLETAR" (era só o dado de pagamento de um pedido anterior). Com um número solto ("chave 350"), segue
   como pedido.
