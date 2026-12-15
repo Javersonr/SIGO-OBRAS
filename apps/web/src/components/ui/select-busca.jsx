@@ -18,7 +18,7 @@
  *                   name (+ form: vira <input type="hidden">), required (só aria-required)
  *   SelectTrigger   className, id, aria-*, title, disabled, onKeyDown/onClick... (vão para o <button>)
  *   SelectValue     placeholder, children (como no Radix: mostrados quando há valor), className
- *   SelectContent   className (já nasce com z-[9999]: funciona dentro de Dialog/Sheet), align,
+ *   SelectContent   className (já nasce com z-[10000], acima do Dialog z-[9999]), align,
  *                   side, sideOffset, alignOffset, avoidCollisions, collisionPadding, onEscapeKeyDown,
  *                   onCloseAutoFocus...; extras: placeholderBusca ("Buscar..."), textoVazio
  *   SelectItem      value (texto), disabled, className, textValue (texto usado na busca)
@@ -369,7 +369,7 @@ const SelectContent = React.forwardRef(
         onOpenAutoFocus={focarBusca}
         onPlaced={aoPosicionar}
         className={cn(
-          "z-[9999] w-auto min-w-[max(8rem,var(--radix-popover-trigger-width))] max-w-[min(32rem,var(--radix-popover-content-available-width))] overflow-hidden p-0",
+          "z-[10000] w-auto min-w-[max(8rem,var(--radix-popover-trigger-width))] max-w-[min(32rem,var(--radix-popover-content-available-width))] overflow-hidden p-0",
           className
         )}
         {...props}
