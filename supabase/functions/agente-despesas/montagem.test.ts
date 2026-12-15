@@ -2582,7 +2582,11 @@ test("fundo fixo: o cupom vira despesa PAGA, com a data dele, a conta no fim da 
   assert.equal(d.p_despesa.valor, 45.9);
   assert.equal(d.p_despesa.data, "2026-11-30");
   assert.equal(d.p_despesa.data_vencimento, "2026-11-30");
-  assert.deepEqual(d.pagamento, { data_pagamento: "2026-11-30", forma_pagamento: null });
+  assert.deepEqual(d.pagamento, {
+    data_pagamento: "2026-11-30",
+    forma_pagamento: null,
+    com_prova: true,
+  });
   assert.deepEqual(d.resumo.paga, {
     conta_nome: "Fundo Fixo Exemplo",
     data_pagamento: "2026-11-30",
@@ -2612,7 +2616,11 @@ test("fundo fixo: cupom e comprovante PIX do mesmo valor são um gasto só, pago
   const p = await montarLote(entrada([cupom(1, 45.9), comp], { fundoFixo: FF }));
   assert.equal(p.despesas.length, 1);
   const d = p.despesas[0];
-  assert.deepEqual(d.pagamento, { data_pagamento: "2026-11-29", forma_pagamento: "pix" });
+  assert.deepEqual(d.pagamento, {
+    data_pagamento: "2026-11-29",
+    forma_pagamento: "pix",
+    com_prova: true,
+  });
   assert.deepEqual(
     d.p_anexos.map((a) => a.item),
     [2],
@@ -2780,11 +2788,39 @@ test("fundo fixo: cupom e comprovante do mesmo CNPJ com valores diferentes são 
   assert.equal(p.despesas.length, 1);
   assert.equal(p.despesas[0].p_despesa.valor, 110);
   assert.ok(p.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_valor_diferente"));
-  // dois cupons do mesmo CNPJ e um comprovante de outro valor: não adivinha, o comprovante é um gasto sozinho
+  // dois cupons do mesmo CNPJ e um comprovante de outro valor: não adivinha — lança os cupons e segura o comprovante
   const q = await montarLote(
     entrada([cupom(1, 100), cupom(2, 40), comprovanteFF(3, 110)], { fundoFixo: FF })
   );
-  assert.equal(q.despesas.length, 3);
+  assert.deepEqual(
+    q.despesas.map((d) => d.p_despesa.valor),
+    [100, 40]
+  );
+  assert.ok(q.avisos_lote.some((a) => a.codigo === "fundo_fixo_comprovante_sem_par" && a.no_grupo));
+  // um cupom e um comprovante de valor próximo (taxa de serviço), sem CNPJ no comprovante: a mesma compra
+  const semCnpj = comprovanteFF(2, 110);
+  semCnpj.leitura!.final!.documento.emitente.documento = null;
+  semCnpj.leitura!.final!.documento.emitente.nome = null;
+  const r = await montarLote(entrada([cupom(1, 100), semCnpj], { fundoFixo: FF }));
+  assert.deepEqual(
+    r.despesas.map((d) => d.p_despesa.valor),
+    [110]
+  );
+  assert.ok(r.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_valor_diferente"));
+  // valor longe demais (R$ 100 e R$ 300): não junta; o cupom é lançado e o comprovante fica de fora com aviso
+  const longe = comprovanteFF(2, 300);
+  longe.leitura!.final!.documento.emitente.documento = null;
+  const t = await montarLote(entrada([cupom(1, 100), longe], { fundoFixo: FF }));
+  assert.deepEqual(
+    t.despesas.map((d) => d.p_despesa.valor),
+    [100]
+  );
+  assert.ok(t.avisos_lote.some((a) => a.codigo === "fundo_fixo_comprovante_sem_par"));
+  // só comprovantes no lote: cada um é um gasto
+  const u = await montarLote(
+    entrada([comprovanteFF(1, 30), comprovanteFF(2, 55)], { fundoFixo: FF })
+  );
+  assert.equal(u.despesas.length, 2);
 });
 
 test("fundo fixo: comprovante com a linha digitável vale pelo que foi pago, não pelo valor do boleto", async () => {
@@ -2906,7 +2942,14 @@ test("revisão 15/12: a legenda tira saudação, vocativo, cortesia e dado banc�
   const casos: Array<[string, string | null]> = [
     ["Bom dia Fulana, tudo bem?\nSegue boleto", null],
     ["Bom dia, segue boleto da areia", "Areia"],
-    ["Fulana\nsegue o boleto", null],
+    ["Fulana\nsegue o boleto da areia", "Areia"],
+    ["Fulana,\nsegue o boleto", null],
+    ["Areia\nSegue o boleto", "Areia"],
+    ["Conta de luz da obra Exemplo 345,00", "Luz da obra Exemplo"],
+    ["Areia - Banco Exemplo ag 1234 cc 5678-9", "Areia - Banco Exemplo"],
+    ["Boa tarde! Cimento, areia e brita", "Cimento, areia e brita"],
+    ["Bom dia, Fulana, segue boleto da areia", "Areia"],
+    ["Corrente para motosserra", "Corrente para motosserra"],
     ["Pagar hoje por favor", null],
     ["Valor 1500 reais", null],
     ["Segue boleto\nAg 1234 cc 98765-4", null],
@@ -2925,4 +2968,200 @@ test("revisão 15/12: chave com um número solto (o valor sem R$) ainda é pedid
   const t = "pix@exemplo.com.br 350";
   const p = await montarLote(comTexto(t, [itemTexto(t)]));
   assert.equal(p.despesas.length, 1);
+});
+
+test("fundo fixo: a mesma nota sem número lido nos dois arquivos é um gasto só, com aviso; outra data, dois", async () => {
+  const foto = cupom(1, 45.9);
+  const pdf = cupom(2, 45.9);
+  foto.leitura!.final!.documento.numero = null;
+  const p = await montarLote(entrada([foto, pdf], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 1);
+  assert.ok(
+    p.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_mesmo_documento" && a.no_grupo)
+  );
+  assert.deepEqual(
+    p.documentos.map((n) => n.despesa_indice),
+    [0, 0]
+  );
+  const outroDia = cupom(2, 45.9, "2026-11-29");
+  outroDia.leitura!.final!.documento.numero = null;
+  const q = await montarLote(entrada([foto, outroDia], { fundoFixo: FF }));
+  assert.equal(q.despesas.length, 2);
+});
+
+test("fundo fixo: nota + boleto + comprovante pago com juros a outro CNPJ (mesma linha) é UM gasto, pelo valor pago", async () => {
+  const nf = itemArq(1, "nota_ou_recibo", {
+    tipo: "nfe",
+    numero: "777",
+    valor_total: 1250,
+    data_emissao: "2026-11-20",
+    emitente: { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null },
+  });
+  const cedente = {
+    nome: "Banco Cedente Exemplo",
+    documento: CNPJ_SEGURADORA,
+    ie: null,
+    endereco: null,
+  };
+  const pag = {
+    pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null },
+  };
+  const boleto = itemArq(
+    2,
+    "documento_a_pagar",
+    { tipo: "boleto", valor_total: 1250, emitente: cedente },
+    pag
+  );
+  const comp = itemArq(
+    3,
+    "comprovante_pagamento",
+    {
+      tipo: "comprovante_boleto",
+      valor_total: 1262.5,
+      data_emissao: "2026-11-30",
+      emitente: cedente,
+    },
+    pag
+  );
+  const p = await montarLote(entrada([nf, boleto, comp], { fundoFixo: FF }));
+  assert.deepEqual(
+    p.despesas.map((d) => d.p_despesa.valor),
+    [1262.5]
+  );
+  assert.ok(p.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_valor_diferente"));
+  assert.deepEqual(
+    p.documentos.map((n) => [n.indice, n.despesa_indice]),
+    [[1, 0]]
+  );
+  assert.deepEqual(p.despesas[0].p_anexos.map((a) => a.item).sort(), [2, 3]);
+});
+
+test("fundo fixo: nota + boleto + comprovante com juros SEM a linha lida também é um gasto só", async () => {
+  const emit = { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null };
+  const nf = itemArq(1, "nota_ou_recibo", {
+    tipo: "nfe",
+    numero: "778",
+    valor_total: 1250,
+    data_emissao: "2026-11-20",
+    emitente: emit,
+  });
+  const boleto = itemArq(
+    2,
+    "documento_a_pagar",
+    { tipo: "boleto", valor_total: 1250, emitente: emit },
+    { pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null } }
+  );
+  const comp = itemArq(3, "comprovante_pagamento", {
+    tipo: "outro",
+    valor_total: 1262.5,
+    data_emissao: "2026-11-30",
+    emitente: { nome: "Loja Exemplo", documento: null, ie: null, endereco: null },
+  });
+  const p = await montarLote(entrada([nf, boleto, comp], { fundoFixo: FF }));
+  assert.deepEqual(
+    p.despesas.map((d) => d.p_despesa.valor),
+    [1262.5]
+  );
+  assert.ok(!p.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_comprovante"));
+  assert.deepEqual(
+    p.documentos.map((n) => [n.indice, n.despesa_indice]),
+    [[1, 0]]
+  );
+});
+
+test("fundo fixo: mesmo valor e data da mesma pessoa, mas outro número de documento, é outro gasto", async () => {
+  const hist = (numero: string | null) => ({
+    historico: {
+      lancamentos: [
+        {
+          transacao_id: "tx-ida",
+          lote_id: "lote-ida",
+          criado_em: "2026-11-30T11:00:00Z",
+          valor: 45.9,
+          descricao: "Pedágio · Fundo Fixo Exemplo",
+          arquivos_sha256: [],
+          linha_digitavel: null,
+          copia_e_cola_sha256: null,
+          chaves_pix: [],
+          remetente_hash: "rem1",
+          mesmo_grupo: true,
+          data: "2026-11-30",
+          numero_documento: numero,
+          chave_nfe: null,
+          documento_favorecido: null,
+        },
+      ],
+      despesas: [],
+    },
+  });
+  const outro = await montarLote(
+    entrada([cupom(1, 45.9, "2026-11-30")], { fundoFixo: FF, ...hist("999") })
+  );
+  assert.equal(outro.despesas.length, 1, "número 101 x 999: outro gasto");
+  const igual = await montarLote(
+    entrada([cupom(1, 45.9, "2026-11-30")], { fundoFixo: FF, ...hist("101") })
+  );
+  assert.equal(igual.despesas.length, 0, "o mesmo número: repetido");
+});
+
+test("fundo fixo: gasto só de texto vai pago SEM prova; nota que ficou aguardando deixa o lote aguardando", async () => {
+  const t = "Paguei R$ 30,00 de estacionamento na obra";
+  const p = await montarLote(
+    comTexto(t, [itemTexto(t, "comprovante_pagamento")], { fundoFixo: FF })
+  );
+  assert.equal(p.despesas[0].pagamento?.com_prova, false);
+  const nf = itemArq(1, "nota_ou_recibo", {
+    tipo: "nfe",
+    numero: "555",
+    valor_total: 300,
+    emitente: { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null },
+  });
+  const boleto = itemArq(
+    2,
+    "documento_a_pagar",
+    {
+      tipo: "boleto",
+      valor_total: 300,
+      emitente: { nome: "Loja Exemplo", documento: null, ie: null, endereco: null },
+    },
+    { pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null } }
+  );
+  const q = await montarLote(entrada([nf, boleto], { fundoFixo: FF }));
+  assert.deepEqual(q.base, { resultado: "aguardando", motivo_ignorada: null });
+  assert.equal(resultadoDoLote(q, []).resultado, "aguardando");
+});
+
+test("revisão 15/12: a fatura com a linha e o boleto dela (mesma linha, ou linha não lida) são uma despesa; parcelas, duas", async () => {
+  const emit = { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null };
+  const comLinha = {
+    pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null },
+  };
+  const fatura = itemArq(
+    1,
+    "documento_a_pagar",
+    { tipo: "outro", valor_total: 1250, emitente: emit },
+    comLinha
+  );
+  const boletoMesma = itemArq(
+    2,
+    "documento_a_pagar",
+    { tipo: "boleto", valor_total: 1250, emitente: emit },
+    comLinha
+  );
+  const boletoSem = itemArq(3, "documento_a_pagar", {
+    tipo: "boleto",
+    valor_total: 1250,
+    emitente: emit,
+  });
+  const texto = "Material da obra exemplo";
+  const ctx = (xs: ItemMontagem[]) => comTexto(texto, [itemTexto(texto, "conversa"), ...xs]);
+  assert.equal((await montarLote(ctx([fatura, boletoMesma]))).despesas.length, 1);
+  assert.equal((await montarLote(ctx([fatura, boletoSem]))).despesas.length, 1);
+  // dois boletos do mesmo valor, sem os dois códigos (parcelas): duas despesas
+  const parcela = itemArq(4, "documento_a_pagar", {
+    tipo: "boleto",
+    valor_total: 1250,
+    emitente: emit,
+  });
+  assert.equal((await montarLote(ctx([boletoSem, parcela]))).despesas.length, 2);
 });

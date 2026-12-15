@@ -1,5 +1,5 @@
 -- ============================================================================
--- desfazer-agente-despesas.sql — volta atrás das migrações 0185 e 0186 (Agente de Despesas no WhatsApp).
+-- desfazer-agente-despesas.sql — volta atrás das migrações 0185, 0186 e 0188 (Agente de Despesas no WhatsApp).
 -- Spec: docs/superpowers/specs/2026-11-26-agente-despesas-whatsapp-design.md, §5.13 e §12 (passo 2).
 --
 -- QUANDO USAR: SÓ ANTES de existir lote real. Depois disso as despesas criadas ficam (são registros financeiros) e
@@ -15,10 +15,20 @@
 --   1. drop function if exists public.agente_despesas_fornecedor_do_pedido(uuid, jsonb, uuid, integer);
 --   2. supabase db query --linked -f supabase/migrations/0185_agente_despesas.sql
 --      (idempotente: o create or replace devolve a agente_despesas_lancar da 0185, mesma assinatura).
+--   3. com a 0188 aplicada: supabase db query --linked -f supabase/migrations/0188_agente_despesas_fundo_fixo.sql
+--      (a 0185 reaplicada volta tem_comprovante e candidatas_nota para a versão dela; a 0188 as redefine de novo).
+--
+-- SÓ A 0188 (o fundo fixo deixa de lançar pago; o resto continua): publicar antes a versão da função sem o fundo fixo,
+-- rodar os três drops da 0188 abaixo e reaplicar a 0185 e a 0186, nesta ordem. As despesas pagas já lançadas ficam.
 --
 -- Aplicar tudo (Javerson): supabase db query --linked -f tools/desfazer-agente-despesas.sql
 -- ============================================================================
 
+-- 0188 (fundo fixo)
+drop function if exists public.agente_despesas_lancar_paga(uuid, uuid, integer, jsonb, jsonb, jsonb, jsonb);
+drop table if exists public.agente_despesas_fundo_fixo;
+drop function if exists public.tg_agente_despesas_fundo_fixo_valida();
+-- 0185 e 0186
 do $$ begin perform cron.unschedule('agente_despesas_retencao'); exception when others then null; end $$;
 drop function if exists public.agente_despesas_lancar(uuid, uuid, integer, jsonb, jsonb, jsonb);
 drop function if exists public.agente_despesas_fornecedor_do_pedido(uuid, jsonb, uuid, integer);

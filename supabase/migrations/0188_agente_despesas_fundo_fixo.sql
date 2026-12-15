@@ -54,14 +54,16 @@ revoke all on table public.agente_despesas_fundo_fixo from anon, authenticated;
 grant all on table public.agente_despesas_fundo_fixo to service_role;
 revoke all on function public.tg_agente_despesas_fundo_fixo_valida() from public, anon, authenticated;
 
--- O lançamento pago pelo fundo fica marcado (a varredura de "paga sem comprovante" aceita o anexo dele, ver 4).
+-- O gasto pago pelo fundo lançado com o cupom, a nota, o recibo ou o comprovante lido fica marcado: a varredura de
+-- "paga sem comprovante" aceita o anexo dele (ver 3). O gasto só de texto ("paguei R$ ...") não é marcado.
 alter table public.agente_despesas_lancamento
-  add column if not exists paga_no_fundo boolean not null default false;
+  add column if not exists prova_no_fundo boolean not null default false;
 
 -- 2. Lançar paga -------------------------------------------------------------------
 -- Cria a despesa pela agente_despesas_lancar (as mesmas regras, anexos, marcas e retomada) e, na mesma transação,
 -- marca paga na conta do fundo: status, conta, data do pagamento (= competência = vencimento) e forma.
--- p_pagamento: {"data_pagamento": "AAAA-MM-DD" | null, "forma_pagamento": "pix" | ... | null}.
+-- p_pagamento: {"data_pagamento": "AAAA-MM-DD" | null, "forma_pagamento": "pix" | ... | null,
+--               "com_prova": true | false (o gasto vai com o cupom/nota/recibo/comprovante lido)}.
 -- A data vale de 60 dias antes da mensagem até o dia dela; fora disso (ou sem data), o dia da mensagem.
 create or replace function public.agente_despesas_lancar_paga(
   p_empresa_id uuid, p_lote_id uuid, p_indice integer,
@@ -162,9 +164,11 @@ begin
        and t.conta_id is null;
     get diagnostics v_n = row_count;
     if v_n = 1 then
-      update public.agente_despesas_lancamento l
-         set paga_no_fundo = true
-       where l.transacao_id = v_tx and l.empresa_id = p_empresa_id;
+      if coalesce(p_pagamento ->> 'com_prova', '') = 'true' then
+        update public.agente_despesas_lancamento l
+           set prova_no_fundo = true
+         where l.transacao_id = v_tx and l.empresa_id = p_empresa_id;
+      end if;
       insert into public.audit_log (
         empresa_id, usuario_email, usuario_nome, tipo_acao, entidade, entidade_id, descricao, modulo,
         dados_novos, status
@@ -228,7 +232,7 @@ as $$
         select 1 from public.agente_despesas_lancamento l
          where l.transacao_id = p_tx.id
            and l.empresa_id = p_tx.empresa_id
-           and l.paga_no_fundo
+           and l.prova_no_fundo
       )
       and exists (
         select 1 from public.transacao_anexo a

@@ -253,6 +253,10 @@ export interface LancamentoHistorico {
   mesmo_grupo: boolean;
   /** a data da despesa (no fundo fixo, a do gasto); ausente em históricos antigos */
   data?: string | null;
+  /** número do documento, chave da NF-e e CPF/CNPJ do favorecido lançados: diferentes = outro gasto */
+  numero_documento?: string | null;
+  chave_nfe?: string | null;
+  documento_favorecido?: string | null;
 }
 
 export interface DespesaHistorico {
@@ -458,10 +462,47 @@ const SUFIXOS_EMPRESA = new Set([
   "servicos",
 ]);
 
+// palavras de ramo: sozinhas não identificam a empresa ("Posto" não é o "Auto Posto Primavera")
+const RAMO = new Set([
+  "posto",
+  "auto",
+  "supermercado",
+  "mercado",
+  "mercearia",
+  "loja",
+  "lojas",
+  "comercial",
+  "distribuidora",
+  "materiais",
+  "material",
+  "construcao",
+  "construcoes",
+  "casa",
+  "farmacia",
+  "drogaria",
+  "restaurante",
+  "lanchonete",
+  "padaria",
+  "hotel",
+  "oficina",
+  "borracharia",
+  "transportes",
+  "transportadora",
+  "eletrica",
+  "ferragens",
+  "madeireira",
+  "deposito",
+  "atacadista",
+  "atacado",
+  "empresa",
+  "grupo",
+]);
+
 /**
  * Dois nomes de empresa são da mesma: as palavras que contam do nome mais curto estão todas no mais longo ("PECAS EXEMPLO"
- * e "PECAS EXEMPLO & ACESSORIOS LTDA"), com pelo menos uma de 4 letras ou mais. Nome curto de uma palavra só casa
- * apenas com o mesmo nome ("Posto" não é "Auto Posto Primavera"; "Joao" não é "Supermercado Sao Joao").
+ * e "PECAS EXEMPLO & ACESSORIOS LTDA"), com pelo menos uma de 4 letras ou mais. Nome curto de UMA palavra só casa quando
+ * ela é a primeira do nome longo (a marca: "Exemplar" e "EXEMPLAR SEGUROS GERAIS S.A.") e não é palavra de ramo
+ * ("Posto" não é "Auto Posto Primavera"; "Joao" não é "Supermercado Sao Joao").
  */
 export function nomesParecidos(
   a: string | null | undefined,
@@ -475,7 +516,10 @@ export function nomesParecidos(
   const y = ws(b);
   if (x.length === 0 || y.length === 0) return false;
   const [curto, longo] = x.length <= y.length ? [x, new Set(y)] : [y, new Set(x)];
-  if (curto.length === 1 && longo.size > 1) return false;
+  if (curto.length === 1 && longo.size > 1) {
+    const primeira = (x.length <= y.length ? y : x)[0];
+    if (curto[0] !== primeira || RAMO.has(curto[0])) return false;
+  }
   return curto.some((w) => w.length >= 4) && curto.every((w) => longo.has(w));
 }
 

@@ -247,7 +247,11 @@ console.log("grupo de fundo fixo só com canal e conta da mesma empresa: OK");
 // ---------- lança paga, na conta do fundo, com a data do comprovante ----------
 {
   const l = await lote(E1, cfg1, GRUPO_FF);
-  const r = await lancarPaga(E1, l, 0, { data_pagamento: "2026-12-13", forma_pagamento: "PIX" });
+  const r = await lancarPaga(E1, l, 0, {
+    data_pagamento: "2026-12-13",
+    forma_pagamento: "PIX",
+    com_prova: true,
+  });
   assert.equal(r.criada, true);
   assert.deepEqual(r.paga, { conta_nome: "Fundo Fixo Exemplo", data_pagamento: "2026-12-13" });
   const t = await tx(r.transacao_id);
@@ -278,10 +282,10 @@ console.log("grupo de fundo fixo só com canal e conta da mesma empresa: OK");
   assert.equal(dataTexto((await tx(r.transacao_id)).data_pagamento), "2026-12-13");
   assert.equal(
     (
-      await um(db, "select paga_no_fundo from agente_despesas_lancamento where transacao_id=$1", [
+      await um(db, "select prova_no_fundo from agente_despesas_lancamento where transacao_id=$1", [
         r.transacao_id,
       ])
-    ).paga_no_fundo,
+    ).prova_no_fundo,
     true
   );
   // a conta do fundo foi inativada depois do lançamento (fechamento): a retomada devolve o que já existe
@@ -300,9 +304,15 @@ console.log("grupo de fundo fixo só com canal e conta da mesma empresa: OK");
 {
   const l = await lote(E1, cfg1, GRUPO_FF);
   const ref = `comprovantes/${E1}/agente-despesas/real/2026/12/${crypto.randomUUID()}.jpg`;
-  const r = await lancarPaga(E1, l, 0, { data_pagamento: "2026-12-13" }, despesa(), marcas(), [
-    { ref, nome: "cupom.jpg", tipo: "documento" },
-  ]);
+  const r = await lancarPaga(
+    E1,
+    l,
+    0,
+    { data_pagamento: "2026-12-13", com_prova: true },
+    despesa(),
+    marcas(),
+    [{ ref, nome: "cupom.jpg", tipo: "documento" }]
+  );
   const tem = async (id) =>
     (
       await um(
@@ -314,8 +324,28 @@ console.log("grupo de fundo fixo só com canal e conta da mesma empresa: OK");
   assert.equal(await tem(r.transacao_id), true, "cupom do fundo conta como prova");
   // sem anexo nenhum: segue sem comprovante
   const l2 = await lote(E1, cfg1, GRUPO_FF);
-  const r2 = await lancarPaga(E1, l2, 0, { data_pagamento: "2026-12-13" });
+  const r2 = await lancarPaga(E1, l2, 0, { data_pagamento: "2026-12-13", com_prova: true });
   assert.equal(await tem(r2.transacao_id), false);
+  // só de texto, com uma foto que não é prova anexada (com_prova ausente ou false): não conta
+  for (const com_prova of [false, undefined, "sim"]) {
+    const l3 = await lote(E1, cfg1, GRUPO_FF);
+    const r3 = await lancarPaga(
+      E1,
+      l3,
+      0,
+      { data_pagamento: "2026-12-13", com_prova },
+      despesa(),
+      marcas(),
+      [
+        {
+          ref: `comprovantes/${E1}/agente-despesas/real/2026/12/${crypto.randomUUID()}.jpg`,
+          nome: "foto.jpg",
+          tipo: "documento",
+        },
+      ]
+    );
+    assert.equal(await tem(r3.transacao_id), false, `com_prova=${com_prova}`);
+  }
   // despesa do agente em aberto (grupo de pedidos), paga depois à mão com o anexo do agente: regra da 0185 (não conta)
   const lp = await lote(E1, cfg1, GRUPO_PEDIDOS);
   const rp = (

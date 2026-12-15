@@ -123,7 +123,12 @@ export interface DespesaPlano {
    */
   fornecedor_novo: FornecedorNovo | null;
   /** Só no grupo de fundo fixo: a RPC agente_despesas_lancar_paga (0188) lança paga com estes dados. */
-  pagamento?: { data_pagamento: string | null; forma_pagamento: string | null } | null;
+  pagamento?: {
+    data_pagamento: string | null;
+    forma_pagamento: string | null;
+    /** o gasto vai com o cupom, nota, recibo ou comprovante: conta como comprovado na varredura (0188) */
+    com_prova?: boolean;
+  } | null;
   resumo: {
     indice: number;
     origem: "pedido" | "nota_fiscal";
@@ -256,6 +261,8 @@ const NO_GRUPO = new Set([
   "fundo_fixo_sem_comprovante",
   "fundo_fixo_repetido",
   "fundo_fixo_valor_diferente",
+  "fundo_fixo_mesmo_documento",
+  "fundo_fixo_comprovante_sem_par",
 ]);
 
 const MODELOS: Record<string, (p: Record<string, string>) => string> = {
@@ -353,6 +360,10 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
     `O gasto de R$ ${p.valor} parece o mesmo de um lançamento anterior: não lancei de novo. Se for outro gasto, lance no SIGO.`,
   fundo_fixo_valor_diferente: (p) =>
     `O comprovante (R$ ${p.pago}) e a nota (R$ ${p.nota}) têm valores diferentes: lancei o valor do comprovante.`,
+  fundo_fixo_mesmo_documento: (p) =>
+    `Dois arquivos parecem o mesmo cupom de R$ ${p.valor}: lancei um gasto só. Se forem dois gastos, lance o outro no SIGO.`,
+  fundo_fixo_comprovante_sem_par: (p) =>
+    `O comprovante de R$ ${p.valor} não bate com nenhuma nota do lote: não lancei. Se for outro gasto, lance no SIGO.`,
 };
 
 /** Os campos entre chaves são saneados e cortados em 80 caracteres. */
@@ -644,7 +655,6 @@ const FRACAS_LEGENDA = new Set([
   "real",
   "tudo",
   "bem",
-  "bom",
   "obrigado",
   "obrigada",
   "att",
@@ -652,10 +662,6 @@ const FRACAS_LEGENDA = new Set([
   "ag",
   "agencia",
   "cc",
-  "op",
-  "banco",
-  "poupanca",
-  "corrente",
   // a palavra do documento sozinha ("segue o boleto", "segue comprovante") não diz o que é
   "boleto",
   "boletos",
@@ -699,8 +705,14 @@ const PONTA_FRACA = new Set(
 const RE_SAUDACAO_INICIO =
   /^(?:(?:bom dia|boa tarde|boa noite|oi|ola|opa|prezad[oa]s?|ok|blz|beleza)\b[\s,!.;:-]*)+/;
 const RE_COMO_VAI = /^(?:tudo bem|tudo bom|td bem|como vai|como vao)\b[\s?,!.;:-]*/;
-// "Ag 1234 cc 98765-4", "Banco 001 agência 1234 conta 5678-9": dado bancário, nunca descrição
-const RE_DADO_BANCARIO = /\b(?:ag|agencia|cc|c\/c|conta|banco|op)\b[^\n]*\d{3,}/;
+// "Ag 1234 cc 98765-4", "Banco 001 agência 1234 conta 5678-9": o rótulo seguido logo do número (dado bancário). Sai
+// da linha do rótulo até o fim; "Conta de luz", "Banco de capacitores 300 kvar" não casam (revisão de 15/12)
+const RE_DADO_BANCARIO =
+  /\b(?:ag|agencia|cc|c\/c|conta(?: corrente| poupanca)?|banco)\b\.?\s*(?:n[o.]?\s*)?[:.\-]?\s*\d{3,}[\s\S]*$/;
+// depois da saudação com pontuação ("Boa tarde! Cimento, areia"), a palavra com vírgula só é vocativo se o resto
+// começa como conversa ("Bom dia, Fulana, segue o boleto")
+const RE_DEPOIS_DO_VOCATIVO =
+  /^(?:segue|seguem|tudo|td|como|por favor|favor|pode|poderia|preciso|precisa|pagar|paga|consegue|me)\b/;
 
 /** Tira do começo da linha a saudação, o vocativo que vem depois dela e o "tudo bem?". */
 function semSaudacao(l: string): string {
@@ -710,8 +722,15 @@ function semSaudacao(l: string): string {
     const m = RE_SAUDACAO_INICIO.exec(norm);
     if (m) {
       r = r.slice(m[0].length);
-      // o vocativo: até 2 palavras com maiúscula seguidas de vírgula, ponto ou exclamação ("Fulana, ...")
-      r = r.replace(/^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?\s*[,!.;:]+\s*/u, "");
+      // o vocativo: até 2 palavras com maiúscula seguidas de vírgula, ponto ou exclamação ("Bom dia Fulana, ...");
+      // se a saudação já terminou em pontuação, só quando o resto começa como conversa (senão é o 1º item da lista)
+      const pontuada = /[,!.;:]\s*$/.test(m[0]);
+      const voc = /^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?\s*[,!.;:]+\s*/u.exec(r);
+      if (
+        voc &&
+        (!pontuada || RE_DEPOIS_DO_VOCATIVO.test(semAcento(r.slice(voc[0].length)).toLowerCase()))
+      )
+        r = r.slice(voc[0].length);
       continue;
     }
     const c = RE_COMO_VAI.exec(norm);
@@ -735,17 +754,27 @@ export function legendaDoTexto(texto: string | null | undefined): string | null 
     const norm0 = semAcento(l0).toLowerCase();
     if (RE_SAUDACAO.test(norm0) && l0.split(" ").length <= 4 && !RE_SAUDACAO_INICIO.test(norm0))
       continue;
-    // "Fulana" sozinha na primeira linha, antes de "segue o boleto" ou de uma saudação: é o vocativo
-    const proxima = semAcento(brutas[k + 1] ?? "").toLowerCase();
+    // "Fulana" sozinha na primeira linha: é o vocativo quando termina em vírgula ou exclamação, quando vem antes de uma
+    // saudação, ou antes de um "segue ..." que já diz o que é ("Fulana\nsegue o boleto da areia"). "Areia\nsegue o
+    // boleto" fica: a primeira linha é a descrição.
+    const proxima = brutas[k + 1] ?? "";
+    const proximaNorm = semAcento(proxima).toLowerCase();
     if (
       k === 0 &&
       /^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?[,!.]?$/u.test(l0) &&
-      (RE_SAUDACAO_INICIO.test(proxima) || /^(?:segue|seguem)\b/.test(proxima))
+      (/[,!]$/.test(l0) ||
+        RE_SAUDACAO_INICIO.test(proximaNorm) ||
+        (/^(?:segue|seguem)\b/.test(proximaNorm) && linhaDescreve(semDadosDaLinha(proxima))))
     )
       continue;
-    const l = semSaudacao(l0);
+    const l0sem = semSaudacao(l0);
+    // o dado bancário sai da linha (do rótulo até o fim); o valor em dinheiro não conta como número da conta
+    const semValor = l0sem
+      .replace(/R\$\s*[\d.,]+/gi, " ")
+      .replace(/\b\d+(?:\.\d{3})*,\d{2}\b/g, " ");
+    const banco = RE_DADO_BANCARIO.exec(semAcento(semValor).toLowerCase());
+    const l = (banco ? semValor.slice(0, banco.index) : l0sem).trim();
     if (!l) continue;
-    if (RE_DADO_BANCARIO.test(semAcento(l).toLowerCase())) continue;
     const semDados = semDadosDaLinha(l);
     if (!linhaDescreve(semDados)) continue;
     // tira do começo e do fim os rótulos (PIX, chave, CNPJ, boleto, segue...) e a pontuação solta
@@ -2028,11 +2057,34 @@ function mesmoEmitente(a: ItemMontagem, b: ItemMontagem): boolean {
 
 const ehCobranca = (x: ItemMontagem) =>
   !!codigoDePagamento(x) || x.leitura?.final?.documento.tipo === "boleto";
+const ehBoleto = (x: ItemMontagem) => x.leitura?.final?.documento.tipo === "boleto";
 
 /**
- * O documento e a cobrança dele (mesmo valor, mesmo emitente, só um dos dois é boleto ou tem código de pagamento) são
- * UMA despesa (09/12: a apólice e o boleto dela viraram duas). Fica principal a cobrança; o outro vai anexo. Duas
- * faturas, dois boletos ou dois códigos de pagamento continuam duas despesas.
+ * Dois arquivos do mesmo valor e do mesmo emitente são o MESMO pagamento? Sim quando têm o mesmo código de pagamento
+ * (a mesma conta duas vezes), quando são o documento e a cobrança dele (apólice + boleto, fatura com a linha + boleto
+ * cuja linha não foi lida) ou quando são dois documentos sem código que não se diferenciam pelo número nem pelo
+ * vencimento (a foto e o PDF da mesma fatura). Não: códigos diferentes, dois boletos sem os dois códigos (parcelas) e
+ * duas faturas de números ou vencimentos diferentes.
+ */
+function mesmoPagamento(a: ItemMontagem, b: ItemMontagem): boolean {
+  const ca = codigoDePagamento(a);
+  const cb = codigoDePagamento(b);
+  if (ca && cb) return ca === cb;
+  if (ehBoleto(a) && ehBoleto(b)) return false;
+  if (ehCobranca(a) || ehCobranca(b)) return true;
+  const da = a.leitura?.final?.documento;
+  const db = b.leitura?.final?.documento;
+  const difere = (x: string | null | undefined, y: string | null | undefined) =>
+    !!x && !!y && x !== y;
+  return (
+    !difere(da?.numero, db?.numero) &&
+    !difere(da?.vencimentos?.[0]?.data, db?.vencimentos?.[0]?.data)
+  );
+}
+
+/**
+ * Os arquivos do mesmo pagamento (`mesmoPagamento`) são UMA despesa (09/12: a apólice e o boleto dela viraram duas).
+ * Fica principal a cobrança; o outro vai anexo.
  */
 export function juntarMesmoDocumento(A: ItemMontagem[]): {
   principais: ItemMontagem[];
@@ -2050,10 +2102,7 @@ export function juntarMesmoDocumento(A: ItemMontagem[]): {
       v === null
         ? undefined
         : principais.find(
-            (pr) =>
-              // só o documento e a cobrança dele: exatamente um dos dois é boleto ou tem código de pagamento
-              // (duas faturas, dois boletos ou dois códigos são duas despesas)
-              centavos(pr) === v && mesmoEmitente(pr, i) && ehCobranca(pr) !== ehCobranca(i)
+            (pr) => centavos(pr) === v && mesmoEmitente(pr, i) && mesmoPagamento(pr, i)
           );
     if (!par) {
       principais.push(i);
@@ -2113,6 +2162,8 @@ interface GastoFundo {
   centavos: number;
   /** comprovante e nota do mesmo emitente com valores diferentes (taxa de serviço, desconto, juros) */
   valorNota: number | null;
+  /** juntou duas notas que só PARECEM a mesma (sem número ou chave que as diferencie) */
+  parecido: boolean;
 }
 
 const cnpjDoItem = (i: ItemMontagem) =>
@@ -2126,6 +2177,23 @@ function mesmoDocumentoFiscal(a: ItemMontagem, b: ItemMontagem): boolean {
   if (da?.chave && da.chave === db?.chave) return true;
   const ca = cnpjDoItem(a);
   return !!ca && ca === cnpjDoItem(b) && !!da?.numero && da.numero === db?.numero;
+}
+
+/**
+ * Duas notas do mesmo valor que nada diferencia: nem número, nem chave, nem data, nem emitente (CNPJ ou nome) lidos
+ * diferentes. Quase sempre a foto tremida mandada de novo; no fundo fixo vale um gasto só, com aviso.
+ */
+function pareceMesmoDocumento(a: ItemMontagem, b: ItemMontagem): boolean {
+  const da = a.leitura?.final?.documento;
+  const db = b.leitura?.final?.documento;
+  const difere = (x: string | null | undefined, y: string | null | undefined) =>
+    !!x && !!y && x !== y;
+  if (difere(da?.numero, db?.numero) || difere(da?.chave, db?.chave)) return false;
+  if (difere(da?.data_emissao, db?.data_emissao)) return false;
+  if (difere(cnpjDoItem(a), cnpjDoItem(b))) return false;
+  const na = da?.emitente?.nome;
+  const nb = db?.emitente?.nome;
+  return !na || !nb || nomesParecidos(na, nb);
 }
 
 /**
@@ -2158,8 +2226,22 @@ async function montarFundoFixo(
       continue;
     }
     const mesma = gastos.find((g) => g.notas.some((x) => mesmoDocumentoFiscal(x, n)));
+    const parecida = mesma
+      ? undefined
+      : gastos.find((g) => g.centavos === v && g.notas.every((x) => pareceMesmoDocumento(x, n)));
     if (mesma) mesma.notas.push(n);
-    else gastos.push({ notas: [n], comp: null, cobrancas: [], centavos: v, valorNota: null });
+    else if (parecida) {
+      parecida.notas.push(n);
+      parecida.parecido = true;
+    } else
+      gastos.push({
+        notas: [n],
+        comp: null,
+        cobrancas: [],
+        centavos: v,
+        valorNota: null,
+        parecido: false,
+      });
   }
   // 2) comprovantes: com a nota do mesmo valor (de preferência do mesmo emitente); sem ela, com a única nota do
   //    mesmo CNPJ (valor diferente: vale o do comprovante); senão é um gasto sozinho
@@ -2186,7 +2268,15 @@ async function montarFundoFixo(
     if (alvo) {
       alvo.comp = k;
       alvo.centavos = v;
-    } else gastos.push({ notas: [], comp: k, cobrancas: [], centavos: v, valorNota: null });
+    } else
+      gastos.push({
+        notas: [],
+        comp: k,
+        cobrancas: [],
+        centavos: v,
+        valorNota: null,
+        parecido: false,
+      });
   }
   // 3) cobranças (boleto, fatura): a do comprovante (mesma linha digitável, ou mesmo valor) foi paga; a da nota sem
   //    comprovante é compra faturada, ainda a pagar; sozinha, é conta a pagar
@@ -2203,6 +2293,24 @@ async function montarFundoFixo(
           : undefined);
     if (paga) {
       paga.cobrancas.push(a);
+      // o comprovante pagou o boleto pela linha (com juros ou desconto, a outro CNPJ): a nota do valor do boleto é a
+      // mesma compra — entra no gasto do comprovante em vez de virar outro gasto pago
+      if (paga.notas.length === 0 && v !== null) {
+        const daNota = gastos.find(
+          (g) =>
+            g !== paga &&
+            !g.comp &&
+            g.cobrancas.length === 0 &&
+            g.notas.length > 0 &&
+            g.centavos === v
+        );
+        if (daNota) {
+          paga.notas = daNota.notas;
+          paga.parecido = daNota.parecido;
+          if (daNota.centavos !== paga.centavos) paga.valorNota = daNota.centavos;
+          gastos.splice(gastos.indexOf(daNota), 1);
+        }
+      }
       continue;
     }
     const faturada =
@@ -2212,10 +2320,37 @@ async function montarFundoFixo(
     if (faturada) faturada.cobrancas.push(a);
     else aPagar.push(a);
   }
+  // 4) comprovante sem par e nota sem comprovante no mesmo lote: um de cada, de valores próximos (taxa, juros,
+  //    desconto: até 25%), é a mesma compra; senão não se adivinha — a nota é lançada e o comprovante não (aviso)
+  // (o comprovante que pagou um boleto pela linha já tem o seu par: o boleto)
+  const compSolos = gastos.filter(
+    (g) => g.comp && g.notas.length === 0 && g.cobrancas.length === 0
+  );
+  // (a nota com o boleto dela também: o comprovante sem a linha lida pagou esse boleto, com juros ou desconto)
+  const notasSolas = gastos.filter((g) => !g.comp && g.notas.length > 0);
+  const semPar: GastoFundo[] = [];
+  if (compSolos.length > 0 && notasSolas.length > 0) {
+    const [k, n] = [compSolos[0], notasSolas[0]];
+    const razao = k.centavos / n.centavos;
+    if (compSolos.length === 1 && notasSolas.length === 1 && razao >= 0.8 && razao <= 1.25) {
+      n.comp = k.comp;
+      n.cobrancas.push(...k.cobrancas);
+      if (k.centavos !== n.centavos) n.valorNota = n.centavos;
+      n.centavos = k.centavos;
+      gastos.splice(gastos.indexOf(k), 1);
+    } else {
+      for (const g of compSolos) {
+        semPar.push(g);
+        avisosLote.push(
+          criarAviso("fundo_fixo_comprovante_sem_par", { valor: formatarReais(g.centavos / 100) })
+        );
+      }
+    }
+  }
   const naoPagos = gastos.filter((g) => !g.comp && g.cobrancas.length > 0);
   if (aPagar.length > 0 || naoPagos.length > 0)
     avisosLote.push(criarAviso("fundo_fixo_sem_comprovante"));
-  let lancaveis = gastos.filter((g) => !naoPagos.includes(g));
+  let lancaveis = gastos.filter((g) => !naoPagos.includes(g) && !semPar.includes(g));
   // a legenda e os arquivos sem valor só vão para o gasto quando o lote inteiro é ele
   const um = lancaveis.length === 1 && aPagar.length === 0 && naoPagos.length === 0;
   const sufixo = ` · ${limparCurto(ff.conta_nome, 80)}`;
@@ -2246,6 +2381,8 @@ async function montarFundoFixo(
   const repetido = (desp: DespesaPlano, data: string) => {
     const cent = Math.round(desp.p_despesa.valor * 100);
     const mesmoDoc = desp.resumo.avisos.some((a) => a.codigo === "possivel_duplicada_documento");
+    const difere = (x: string | null | undefined, y: string | null | undefined) =>
+      !!x && !!y && x !== y;
     const mesmoGasto =
       !!e.remetente.hash &&
       e.historico.lancamentos.some(
@@ -2255,7 +2392,11 @@ async function montarFundoFixo(
           l.remetente_hash === e.remetente.hash &&
           Math.round(l.valor * 100) === cent &&
           !!l.data &&
-          l.data.slice(0, 10) === data
+          l.data.slice(0, 10) === data &&
+          // outro número, outra chave ou outro favorecido: é outro gasto (pedágio de ida e de volta)
+          !difere(l.numero_documento, desp.p_despesa.numero_documento) &&
+          !difere(l.chave_nfe, desp.p_despesa.chave_nfe) &&
+          !difere(l.documento_favorecido, desp.p_marcas.documento_favorecido)
       );
     if (!mesmoDoc && !mesmoGasto) return false;
     avisosLote.push(
@@ -2263,7 +2404,7 @@ async function montarFundoFixo(
     );
     return true;
   };
-  const fechar = (desp: DespesaPlano, data: string, forma: string | null) => {
+  const fechar = (desp: DespesaPlano, data: string, forma: string | null, comProva: boolean) => {
     const descricao = desp.p_despesa.descricao.slice(0, 600 - sufixo.length).trimEnd() + sufixo;
     const faltando = desp.resumo.faltando.filter((f) => f !== "vencimento");
     desp.p_despesa = {
@@ -2274,7 +2415,7 @@ async function montarFundoFixo(
       forma_pagamento: forma,
     };
     desp.p_marcas = { ...desp.p_marcas, faltando: [...faltando], vencimento_padrao: null };
-    desp.pagamento = { data_pagamento: data, forma_pagamento: forma };
+    desp.pagamento = { data_pagamento: data, forma_pagamento: forma, com_prova: comProva };
     desp.resumo = {
       ...desp.resumo,
       descricao,
@@ -2335,11 +2476,16 @@ async function montarFundoFixo(
       });
       desp.resumo.avisos.push(av);
     }
+    if (g.parecido)
+      desp.resumo.avisos.push(
+        criarAviso("fundo_fixo_mesmo_documento", { valor: formatarReais(g.centavos / 100) })
+      );
     const forma =
       g.comp?.leitura?.final?.documento.tipo === "comprovante_pix"
         ? "pix"
         : desp.p_despesa.forma_pagamento;
-    fechar(desp, data, forma);
+    // o gasto vai com o cupom ou o comprovante lido: comprovado (a foto que a IA não leu não conta)
+    fechar(desp, data, forma, true);
     despesas.push(desp);
     for (const n of [...g.notas, ...notasSemValor]) {
       const nota = planoDeNota(n);
@@ -2374,7 +2520,8 @@ async function montarFundoFixo(
     });
     if (desp.resumo.a_completar) avisarSemValor(null);
     else if (!repetido(desp, dataMsg)) {
-      fechar(desp, dataMsg, desp.p_despesa.forma_pagamento);
+      // só o texto (e talvez uma foto não lida): pago, mas sem comprovante conferido — entra na varredura
+      fechar(desp, dataMsg, desp.p_despesa.forma_pagamento, false);
       despesas.push(desp);
     }
   } else if (soTexto && c.P && !c.Pd) avisosLote.push(criarAviso("fundo_fixo_so_pago"));
@@ -2407,6 +2554,9 @@ async function montarFundoFixo(
 
   let base: PlanoLote["base"];
   if (despesas.length > 0) base = { resultado: "lancada", motivo_ignorada: null };
+  else if (documentos.some((d) => d.despesa_indice === null))
+    // nota que ficou aguardando uma pessoa (§7.3, item 6): o texto do lote fica para explicar
+    base = { resultado: "aguardando", motivo_ignorada: null };
   else if (c.Onl.length > 0 || c.textoNaoLidoComSinal || (soTexto && c.Pd))
     base = { resultado: "nao_lido", motivo_ignorada: null };
   else {

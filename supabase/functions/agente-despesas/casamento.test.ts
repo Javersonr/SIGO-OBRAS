@@ -456,10 +456,14 @@ test("nota que chega depois: anexa pelo nome só à despesa do mesmo valor, sem 
   assert.equal(duas.acao, "aguardando");
 });
 
-test("nomes parecidos: o nome curto de uma palavra só casa com o mesmo nome", () => {
+test("nomes parecidos: o nome curto de uma palavra só casa com a marca (1ª palavra, fora do ramo)", () => {
   assert.equal(nomesParecidos("Pecas Exemplo", "PECAS EXEMPLO & ACESSORIOS LTDA"), true);
   assert.equal(nomesParecidos("Posto", "Auto Posto Primavera"), false);
   assert.equal(nomesParecidos("Joao", "Supermercado Sao Joao Ltda"), false);
   assert.equal(nomesParecidos("Exemplar", "EXEMPLAR LTDA"), true);
+  // a marca de uma palavra casa com a razão social que começa por ela
+  assert.equal(nomesParecidos("Exemplar", "EXEMPLAR SEGUROS GERAIS S.A."), true);
+  assert.equal(nomesParecidos("Papelaria", "PAPELARIA EXEMPLO COMERCIO LTDA"), true);
+  assert.equal(nomesParecidos("Mercado", "MERCADO EXEMPLO LTDA"), false, "palavra de ramo");
   assert.equal(nomesParecidos("Exemplar", null), false);
 });

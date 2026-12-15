@@ -812,7 +812,11 @@ test("fundo fixo: o cupom vira despesa paga na conta do fundo, pela RPC da 0188,
   assert.ok(!rpcs.includes("agente_despesas_lancar"), "nunca o lançamento em aberto");
   const pl = s.b.chamadas.find((x) => x.tabela === "agente_despesas_lancar_paga")!
     .payload as Record<string, any>;
-  assert.deepEqual(pl.p_pagamento, { data_pagamento: "2026-11-30", forma_pagamento: null });
+  assert.deepEqual(pl.p_pagamento, {
+    data_pagamento: "2026-11-30",
+    forma_pagamento: null,
+    com_prova: true,
+  });
   assert.ok(String(pl.p_despesa.descricao).endsWith(" · Fundo Fixo Exemplo"));
   const [tx] = s.b.tabela("transacao_financeira");
   assert.equal(tx.status, "pago");

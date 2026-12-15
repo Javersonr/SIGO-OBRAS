@@ -542,7 +542,7 @@ async function carregarHistorico(
   const { camada, agora } = d;
   const lancs = await camada.lerLinhas<Linha>(
     "agente_despesas_lancamento",
-    "lote_id,transacao_id,created_at,chaves_pix,linha_digitavel,copia_e_cola_sha256,arquivos_sha256",
+    "lote_id,transacao_id,created_at,chaves_pix,linha_digitavel,copia_e_cola_sha256,arquivos_sha256,documento_favorecido",
     (q) => q.gte("created_at", new Date(agora.getTime() - 180 * DIA).toISOString()),
     5000
   );
@@ -559,8 +559,10 @@ async function carregarHistorico(
   const txs = await emLotes(
     outros.map((x) => x.transacao_id),
     (f) =>
-      camada.lerLinhas<Linha>("transacao_financeira", "id,valor,descricao,data", (q) =>
-        q.in("id", f)
+      camada.lerLinhas<Linha>(
+        "transacao_financeira",
+        "id,valor,descricao,data,numero_documento,chave_nfe",
+        (q) => q.in("id", f)
       )
   );
   const txPorId = new Map(txs.map((x) => [x.id, x]));
@@ -584,6 +586,9 @@ async function carregarHistorico(
       remetente_hash: lotePorId.get(x.lote_id)?.remetente_hash ?? null,
       mesmo_grupo: doMesmoGrupo.has(x.transacao_id),
       data: txPorId.get(x.transacao_id)!.data ? String(txPorId.get(x.transacao_id)!.data) : null,
+      numero_documento: txPorId.get(x.transacao_id)!.numero_documento ?? null,
+      chave_nfe: txPorId.get(x.transacao_id)!.chave_nfe ?? null,
+      documento_favorecido: x.documento_favorecido ?? null,
     }));
 
   const colunas = "id,tipo,valor,data,descricao,chave_nfe,observacoes,fornecedor_id";

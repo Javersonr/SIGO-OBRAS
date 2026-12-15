@@ -1283,21 +1283,30 @@ fundo é feito depois, no SIGO, pelo filtro de conta (ou pelo nome da conta na d
   Recusa (`agente_despesas:fundo_fixo`) lote de grupo sem vínculo, grupo tirado do canal, conta inativa ou apagada, e
   lote em ensaio. Nunca toca em despesa que já existia. O gatilho do extrato grava a saída na conta do fundo. A
   retomada (o mesmo lote e índice já lançados) devolve a despesa que existe, mesmo que a conta tenha sido inativada
-  depois. O lançamento fica marcado `paga_no_fundo`: com o cupom ou comprovante anexado, a despesa conta como
-  comprovada (`agente_despesas_tem_comprovante`) e não aparece em "pagas sem comprovante" na varredura.
+  depois. O gasto lançado com o cupom, a nota, o recibo ou o comprovante lido fica marcado `prova_no_fundo`
+  (`p_pagamento.com_prova`): com o anexo, a despesa conta como comprovada (`agente_despesas_tem_comprovante`) e não
+  aparece em "pagas sem comprovante" na varredura. O gasto só de texto ("paguei R$ ...") não é marcado: entra na
+  varredura até alguém anexar o comprovante.
 - **Data do pagamento:** a do comprovante (ou do cupom), se estiver entre 60 dias antes e o dia da mensagem; senão, o
   dia da mensagem. **Forma:** `pix` quando há comprovante PIX; senão fica em branco.
-- **Montagem (`montarFundoFixo`):** cada cupom/nota/recibo é um gasto (a mesma nota duas vezes, pela chave, pelo
-  arquivo ou por CNPJ + número, fica junta). O comprovante vai com a nota do mesmo valor; sem ela, com a única nota do
-  mesmo CNPJ (valor diferente: vale o do comprovante, aviso `fundo_fixo_valor_diferente`); senão é um gasto sozinho.
-  O valor do gasto é o que saiu do fundo (o do comprovante), nunca o nominal da linha digitável. O boleto vai com o
-  comprovante que o pagou (mesma linha, ou mesmo valor). Até 5 gastos por lote (aviso `fundo_fixo_gastos_demais`).
+- **Montagem (`montarFundoFixo`):** cada cupom/nota/recibo é um gasto. A mesma nota duas vezes (mesma chave, mesmo
+  arquivo ou CNPJ + número) fica junta; duas notas do mesmo valor que nada diferencia (nem número, chave, data ou
+  emitente lidos diferentes) também, com o aviso `fundo_fixo_mesmo_documento` ("se forem dois gastos, lance o outro").
+  O comprovante vai com a nota do mesmo valor (a de mesmo CNPJ ou nome primeiro; CNPJ diferente não separa: o PIX
+  costuma ir para o CPF do dono ou para a maquininha); sem ela, com a única nota do mesmo CNPJ (vale o valor pago,
+  aviso `fundo_fixo_valor_diferente`). O boleto vai com o comprovante que o pagou (mesma linha, ou mesmo valor); a nota
+  do valor desse boleto entra no mesmo gasto (o comprovante pagou com juros, às vezes a outro CNPJ, o cedente).
+  Sobrando um comprovante e uma nota (com ou sem o boleto dela) de valores próximos (até 25%), são a mesma compra;
+  sobrando mais, ou longe demais, não se adivinha: as notas são lançadas e o comprovante não (aviso
+  `fundo_fixo_comprovante_sem_par`). O valor do gasto é o que saiu do fundo (o do comprovante), nunca o nominal da
+  linha digitável. Até 5 gastos por lote (aviso `fundo_fixo_gastos_demais`).
   **Não lança pago:** documento a pagar sem comprovante — boleto sozinho ou nota com o boleto dela (aviso
   `fundo_fixo_sem_comprovante`); pedido em texto (`fundo_fixo_so_pago`); gasto sem valor (`fundo_fixo_sem_valor`);
   gasto repetido (`fundo_fixo_repetido`: o mesmo arquivo ou código já lançado, ou a mesma pessoa, no mesmo grupo, com o
-  mesmo valor e a mesma data de gasto). Nesses casos a nota fica **aguardando** uma pessoa (não some). Texto "paguei
-  R$ ..." sem arquivo vira gasto pago no dia da mensagem; a foto que a IA não leu vai anexa. Origem da despesa:
-  `pedido`.
+  mesmo valor e a mesma data de gasto, sem número, chave ou favorecido diferentes — o pedágio de ida e o de volta são
+  dois). Nesses casos a nota fica **aguardando** uma pessoa (não some) e o lote fica `aguardando`. Texto "paguei
+  R$ ..." sem arquivo vira gasto pago no dia da mensagem, sem prova (`com_prova = false`); a foto que a IA não leu
+  vai anexa. Origem da despesa: `pedido`.
 - **Descrição:** a legenda de quem mandou (só quando o lote inteiro é um gasto) + a descrição do documento +
   ` · <nome da conta>`.
 - Fora dos grupos de fundo fixo nada muda: despesa nasce em aberto e só uma pessoa paga.
@@ -1308,18 +1317,23 @@ Erros vistos nos lançamentos de 08 a 15/12, corrigidos:
 
 - **Legenda descreve:** o texto que acompanha o arquivo (lido como conversa, ex.: "Garantia da proposta Vila Exemplo -
   SP") vai na frente da descrição do documento quando o lote tem uma despesa só (`legendaDoTexto`). Saudação (com o
-  vocativo e o "tudo bem?"), chave, CNPJ, valor, data, dado bancário (agência, conta), cortesia ("hoje", "por favor",
-  "urgente") e rótulos ("segue", "boleto", "PIX", "chave") saem. "Nota em aberto", "programação" e afins não
-  descrevem.
-- **Documento e a cobrança dele:** dois arquivos do mesmo valor e do mesmo emitente, em que só um é boleto ou tem
-  código de pagamento (apólice e o boleto dela), são uma despesa; fica principal a cobrança. Duas faturas, dois boletos
-  ou dois códigos diferentes continuam duas despesas.
+  vocativo e o "tudo bem?"), chave, CNPJ, valor, data, dado bancário (o rótulo seguido do número: "ag 1234", "cc
+  98765-4"; "Conta de luz" fica), cortesia ("hoje", "por favor", "urgente") e rótulos ("segue", "boleto", "PIX",
+  "chave") saem. "Nota em aberto", "programação" e afins não descrevem. A primeira linha curta só é vocativo quando
+  termina em vírgula, vem antes de uma saudação ou de um "segue ..." que já diz o que é ("Areia\nsegue o boleto"
+  fica "Areia"); depois de "Boa tarde!", a palavra com vírgula só sai se o resto começa como conversa.
+- **O mesmo pagamento em dois arquivos (`mesmoPagamento`):** do mesmo valor e do mesmo emitente, são uma despesa quando
+  têm o mesmo código de pagamento, quando são o documento e a cobrança dele (apólice + boleto; fatura com a linha +
+  boleto cuja linha não foi lida) ou quando são dois documentos sem código que o número e o vencimento não
+  diferenciam. Fica principal a cobrança. Códigos diferentes, dois boletos sem os dois códigos (parcelas) e duas
+  faturas de números ou vencimentos diferentes continuam duas despesas.
 - **Chave solta:** texto que é só chave PIX/CNPJ, sem valor, sem descrição, sem outro número e sem arquivo, não vira
   despesa "A COMPLETAR" (era só o dado de pagamento de um pedido anterior). Com um número solto ("chave 350"), segue
   como pedido.
 - **Nota que chega depois:** nota fiscal sozinha sem despesa exata pelo CNPJ, mas com uma despesa do mesmo valor, sem
   nota, **sem CPF/CNPJ conhecido** (`tem_documento` da `agente_despesas_candidatas_nota`, redefinida na 0188) e com o
-  nome do fornecedor parecido com o da nota (`nomesParecidos`; nome curto de uma palavra só casa com o mesmo nome), é
+  nome do fornecedor parecido com o da nota (`nomesParecidos`; nome curto de uma palavra só casa quando é a primeira
+  palavra do nome longo — a marca — e não é palavra de ramo como "Posto" ou "Mercado"), é
   anexada a ela em vez de virar outra despesa; duas ou mais assim ficam aguardando a escolha de uma pessoa.
 
 ---
