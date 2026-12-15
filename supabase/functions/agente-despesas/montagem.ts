@@ -366,7 +366,7 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   fundo_fixo_nota_duvida: (p) =>
     `A nota de R$ ${p.nota} é da mesma loja do boleto pago de R$ ${p.boleto}, mas não sei se é a mesma compra: não lancei a nota. Ela ficou aguardando no SIGO.`,
   fundo_fixo_comprovante_sem_par: (p) =>
-    `O comprovante de R$ ${p.valor} não bate com nenhuma nota do lote: não lancei. Se for outro gasto, lance no SIGO.`,
+    `Não tive certeza de qual nota ou boleto do lote é o comprovante de R$ ${p.valor}: não lancei. Confira e lance no SIGO.`,
 };
 
 /** Os campos entre chaves são saneados e cortados em 80 caracteres. */
@@ -2228,11 +2228,26 @@ interface GastoFundo {
 const cnpjDoItem = (i: ItemMontagem) =>
   soDigitos(i.leitura?.final?.documento.emitente?.documento ?? "") || null;
 
+/**
+ * O comprovante foi ao favorecido do boleto: o mesmo CNPJ lido nos dois, ou, sem os dois documentos, o mesmo nome (nunca
+ * um CPF no comprovante).
+ */
+function pagoAoFavorecido(k: ItemMontagem, a: ItemMontagem): boolean {
+  const [docK, docA] = [cnpjDoItem(k), cnpjDoItem(a)];
+  if (docK && docA) return docK.length === 14 && docK === docA;
+  const nomeK = k.leitura?.final?.documento.emitente?.nome ?? null;
+  const nomeA = a.leitura?.final?.documento.emitente?.nome ?? null;
+  return !(docK && docK.length === 11) && !!nomeK && !!nomeA && nomesParecidos(nomeK, nomeA);
+}
+
 /** Os grupos de dígitos de um número de documento, sem zeros à esquerda ("FAT-1001", "1001/1" e "0001001" → 1001). */
 function gruposDoNumero(x: string | null | undefined): Set<string> {
   const grupos = (String(x ?? "").match(/\d+/g) ?? []).map((d) => d.replace(/^0+/, ""));
   const longos = grupos.filter((d) => d.length >= 2);
-  return new Set(longos.length > 0 ? longos : grupos.filter(Boolean));
+  // o ano ("4567/2026" = "4567/26") não diferencia quando há outro grupo
+  const semAno = longos.filter((d) => !/^20\d\d$/.test(d));
+  const usar = semAno.length > 0 ? semAno : longos;
+  return new Set(usar.length > 0 ? usar : grupos.filter(Boolean));
 }
 /**
  * Dois números lidos são de documentos diferentes quando cada um tem um grupo de dígitos que o outro não tem
@@ -2530,15 +2545,7 @@ async function montarFundoFixo(
     const soltos = gastos.filter((g) => g.comp && g.notas.length === 0 && g.cobrancas.length === 0);
     const notaSemComp = gastos.some((g) => !g.comp && g.notas.length > 0);
     const k = soltos.length === 1 ? soltos[0].comp! : null;
-    const docK = k ? cnpjDoItem(k) : null;
-    const docA = cnpjDoItem(a);
-    const nomeK = k?.leitura?.final?.documento.emitente?.nome ?? null;
-    const nomeA = a.leitura?.final?.documento.emitente?.nome ?? null;
-    const mesmoFavorecido =
-      docK && docA
-        ? docK.length === 14 && docK === docA
-        : !(docK && docK.length === 11) && !!nomeK && !!nomeA && nomesParecidos(nomeK, nomeA);
-    const podeSer = !!k && !notaSemComp && !codigoDePagamento(k) && mesmoFavorecido;
+    const podeSer = !!k && !notaSemComp && !codigoDePagamento(k) && pagoAoFavorecido(k, a);
     const razao = k ? soltos[0].centavos / v! : 0;
     if (podeSer && razao >= 0.9 && razao <= 1.1) {
       pagarBoleto(soltos[0], a, v);
@@ -2549,17 +2556,22 @@ async function montarFundoFixo(
   }
   // o boleto que ficou a pagar: as NF-e/NFS-e da loja dele sem comprovante (a fatura de várias notas, a 2ª via com
   // juros) não saem pagas — ficam aguardando com ele
+  // (todos os boletos a pagar da loja: a nota com dois boletos não se prova paga por um comprovante só; a nota que já tem
+  // o boleto do valor ou da duplicata dela não recebe outro)
+  const puxadas = new Set<GastoFundo>();
   for (const { a } of pendentes) {
     const daLoja = daLojaDoBoleto(a);
     for (const g of gastos)
       if (
         !g.comp &&
-        g.cobrancas.length === 0 &&
+        (g.cobrancas.length === 0 || puxadas.has(g)) &&
         g.notas.length > 0 &&
         g.notas.every(ehFaturavel) &&
         g.notas.some(daLoja)
-      )
+      ) {
         g.cobrancas.push(a);
+        puxadas.add(g);
+      }
   }
   aPagar.push(...pendentes.map((x) => x.a));
   // 4) comprovante sem par e nota sem comprovante no mesmo lote: um de cada, de valores próximos (taxa, juros,
@@ -2581,7 +2593,24 @@ async function montarFundoFixo(
     // CNPJ lido no comprovante e outro em todas as notas (o PIX foi ao posto, o cupom é do restaurante): não é a mesma
     // compra. CPF (o dono, a maquininha de pessoa física) ou nada lido pode ser. Sem boleto, a data do cupom é a do
     // pagamento: datas lidas diferentes também separam
-    const docK = cnpjDoItem(k.comp!);
+    // (o comprovante e as cópias dele: o que uma traz vale para todas)
+    const arquivosK = [k.comp!, ...k.copias];
+    const docK = arquivosK.map(cnpjDoItem).find(Boolean) ?? null;
+    // o boleto da nota só conta como pago por esse comprovante se é UM, o comprovante não traz o código de outro
+    // pagamento, não foi a um CPF, o valor fica a até 10% do boleto (juros, desconto) e — o boleto que veio para a nota
+    // só por ser da loja dela, de valor longe do dela (a fatura de várias notas, outra compra) — o comprovante foi ao
+    // favorecido do boleto; senão a nota fica aguardando com o boleto, e o comprovante sem par
+    const codK = arquivosK.map(codigoDePagamento).find(Boolean) ?? null;
+    const boletoNaoProvado =
+      n.cobrancas.length > 1 ||
+      (n.cobrancas.length === 1 &&
+        ((!!codK && codK !== codigoDePagamento(n.cobrancas[0])) ||
+          (!!docK && docK.length === 11) ||
+          razao < 0.9 ||
+          razao > 1.1 ||
+          (puxadas.has(n) &&
+            (valorBoleto! < n.centavos * 0.9 || valorBoleto! > n.centavos * 1.1) &&
+            !arquivosK.some((x) => pagoAoFavorecido(x, n.cobrancas[0])))));
     const cnpjsDiferentes =
       !!docK &&
       docK.length === 14 &&
@@ -2609,7 +2638,8 @@ async function montarFundoFixo(
       razao <= 1.25 &&
       !cnpjsDiferentes &&
       !datasDiferentes &&
-      !boletoSemValor
+      !boletoSemValor &&
+      !boletoNaoProvado
     ) {
       n.comp = k.comp;
       n.cobrancas.push(...k.cobrancas);

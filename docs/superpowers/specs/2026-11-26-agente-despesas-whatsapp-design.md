@@ -1295,26 +1295,30 @@ fundo é feito depois, no SIGO, pelo filtro de conta (ou pelo nome da conta na d
   O comprovante vai com a nota do mesmo valor (a de mesmo CNPJ ou nome primeiro; CNPJ diferente não separa: o PIX
   costuma ir para o CPF do dono ou para a maquininha); sem ela, com a única nota do mesmo CNPJ (vale o valor pago,
   aviso `fundo_fixo_valor_diferente`). O mesmo arquivo de comprovante duas vezes no lote é um comprovante só (fica a
-  leitura mais completa); outro arquivo do mesmo valor que nada diferencia do primeiro (data, favorecido, número,
-  código — a captura e o PDF do mesmo PIX; o comprovante não traz número) vai anexo ao mesmo gasto, com o aviso
+  leitura mais completa); outro arquivo do mesmo valor e da mesma data lida (sem data nos dois, o mesmo CNPJ/CPF do favorecido lido) que
+  nada mais diferencia do primeiro (favorecido, número, código — a captura e o PDF do mesmo PIX; o comprovante não traz
+  número) vai anexo ao mesmo gasto, com o aviso
   `fundo_fixo_mesmo_documento`. O boleto vai com o comprovante que o pagou (mesma linha, ou mesmo valor — o pago à loja do
   boleto primeiro; o boleto sem valor lido vale o da linha, e sem nenhum dos dois só vai com o único gasto do lote que
   ainda não tem boleto); sem ele, com
   a nota sem comprovante de quem é a cobrança (valor do boleto, ou ele numa duplicata — parcela; a do mesmo emitente
-  primeiro, NF-e/NFS-e antes de cupom; boleto sem valor lido: a única do mesmo emitente ou a única NF-e/NFS-e), que
+  primeiro, depois qualquer NF-e/NFS-e, e só então cupom; boleto sem valor lido: a única do mesmo emitente ou a única NF-e/NFS-e), que
   fica aguardando. Depois de casados todos, sobrando **um** boleto e **um** comprovante sozinho de valor próximo (até
   10%: juros ou desconto, sem a linha lida), sem nota sem comprovante, eles vão juntos só se o favorecido do
   comprovante é o do boleto (mesmo CNPJ, ou mesmo nome sem os dois CNPJs) e o comprovante não traz o código de outro
-  pagamento; com os dois valores no aviso `fundo_fixo_valor_diferente`. O boleto que fica a pagar leva junto, para
-  **aguardando**, as NF-e/NFS-e sem comprovante da loja dele (a fatura de várias notas, a 2ª via com juros): nota com
-  boleto sem comprovante nunca sai paga. A nota do boleto pago entra no mesmo gasto,
+  pagamento; com os dois valores no aviso `fundo_fixo_valor_diferente`. O boleto que pelo valor iria a um comprovante já casado
+  com a nota de outra loja vai, antes, para a NF-e/NFS-e sem comprovante que for dele. Os boletos que ficam a pagar
+  levam junto, para **aguardando**, as NF-e/NFS-e sem comprovante da loja deles (a fatura de várias notas, a 2ª via com
+  juros; todos os boletos a pagar da loja vão com a nota): nota com boleto sem comprovante nunca sai paga. A nota do boleto pago entra no mesmo gasto,
   nesta ordem: a do mesmo valor, a que tem o valor do boleto numa duplicata, as NF-e/NFS-e da loja do boleto (mesmo
   CNPJ lido nos dois; senão, mesmo nome) que somam o boleto, a única delas que vale ao menos 80% do boleto (2ª via com
   multa, tarifa) ou mais (parcela sem duplicata lida). Cupom e NFC-e são à vista: o cupom da loja pago no balcão fica à
   parte. A NF-e/NFS-e da loja do boleto que não entrou não se adivinha — pode ser parte da fatura (lançá-la pagaria duas
   vezes) ou compra paga no balcão (juntá-la sumiria com ela): fica **aguardando** uma pessoa, com o aviso
   `fundo_fixo_nota_duvida`. Sobrando um comprovante e uma nota de valores próximos (até 25%; a nota com o boleto dela
-  compara com o valor do boleto, e não junta se o valor do boleto não foi lido), são a mesma compra, salvo quando o comprovante tem um CNPJ lido e as notas outro (o PIX foi ao posto, o cupom
+  compara com o valor do boleto, até 10%, e não junta se o valor do boleto não foi lido, se a nota tem mais de um
+  boleto, se o comprovante traz o código de outro pagamento, se foi a um CPF, ou — o boleto que veio para a nota só por
+  ser da loja, de valor a mais de 10% do dela — se o comprovante não foi ao favorecido do boleto), são a mesma compra, salvo quando o comprovante tem um CNPJ lido e as notas outro (o PIX foi ao posto, o cupom
   é do restaurante), ou as datas lidas, sem boleto, separam: no cupom, NFC-e, recibo e outros, mais de um dia; na
   NF-e/NFS-e (paga depois), mais de 60 dias, ou mais de um dia com o PIX a um CPF (pago na hora). Sobrando mais, longe
   demais ou nesses casos, não se adivinha: as notas são lançadas e o comprovante não (aviso
@@ -1324,7 +1328,7 @@ fundo é feito depois, no SIGO, pelo filtro de conta (ou pelo nome da conta na d
   `fundo_fixo_sem_comprovante`); pedido em texto (`fundo_fixo_so_pago`); gasto sem valor (`fundo_fixo_sem_valor`);
   gasto repetido (`fundo_fixo_repetido`: o mesmo arquivo ou código já lançado, ou a mesma pessoa, no mesmo grupo, com o
   mesmo valor e a mesma data de gasto, salvo número (pelos grupos de dígitos: "FAT-1001" = "1001"; "45/2026" ≠
-  "46/2026": cada um tem um grupo que o outro não tem) ou chave lidos nos dois e diferentes — o pedágio de ida e o de
+  "46/2026": cada um tem um grupo que o outro não tem; o ano não conta quando há outro grupo: "4567/2026" = "4567/26") ou chave lidos nos dois e diferentes — o pedágio de ida e o de
   volta são dois — ou, nos dois sem número nem chave, favorecidos diferentes: dois PIX a pessoas diferentes. O PIX à
   maquininha num lote e o cupom da loja noutro são o mesmo gasto). Nesses casos a nota fica **aguardando** uma pessoa (não some) e o lote fica `aguardando`. Texto "paguei
   R$ ..." sem arquivo vira gasto pago no dia da mensagem, sem prova (`com_prova = false`); a foto que a IA não leu
