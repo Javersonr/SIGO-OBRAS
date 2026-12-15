@@ -251,7 +251,12 @@ Deno.serve(
         p_senha: senha,
       });
       if (senhaErr) {
-        await admin.from("certificado_assinatura").delete().eq("id", id);
+        // exclusão lógica, como no resto do SIGO (as funções nunca apagam linha): o índice único
+        // só vale para deleted_at nulo, então o mesmo certificado pode ser cadastrado de novo
+        await admin
+          .from("certificado_assinatura")
+          .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq("id", id);
         await apagarArquivo();
         return fail("Erro ao guardar a senha do certificado: " + senhaErr.message, 500);
       }
