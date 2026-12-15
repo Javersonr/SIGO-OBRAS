@@ -2742,11 +2742,19 @@ test("fundo fixo: dois cupons do MESMO valor são dois gastos; a mesma nota duas
       [4, 0],
     ]
   );
-  // dois comprovantes do mesmo valor para um cupom: o segundo é outro gasto
+  // dois comprovantes do mesmo valor, data e favorecido (a captura e o PDF do mesmo PIX — o comprovante não traz número
+  // que os diferencie): um gasto só, os dois anexos, com o aviso "se forem dois gastos, lance o outro"
   const r = await montarLote(
     entrada([cupom(1, 25), comprovanteFF(2, 25), comprovanteFF(3, 25)], { fundoFixo: FF })
   );
-  assert.equal(r.despesas.length, 2);
+  assert.equal(r.despesas.length, 1);
+  assert.deepEqual(r.despesas[0].p_anexos.map((a) => a.item).sort(), [2, 3]);
+  assert.ok(r.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_mesmo_documento"));
+  // de favorecidos ou datas diferentes: dois gastos
+  const s2 = await montarLote(
+    entrada([comprovanteFF(1, 25), comprovanteFF(2, 25, "2026-11-29")], { fundoFixo: FF })
+  );
+  assert.equal(s2.despesas.length, 2);
 });
 
 test("fundo fixo: nota e o boleto dela sem comprovante NÃO são gasto pago; a nota fica aguardando", async () => {
@@ -3405,8 +3413,14 @@ test("fundo fixo: o cupom da loja pago no balcão não entra no gasto do boleto 
   );
   // a única NF-e da loja de valor maior que o boleto (duplicatas não lidas) também é a da parcela
   assert.deepEqual(await valores([nfLoja(1, 3750), boleto(2), comp(3)]), [1250]);
-  // NF-e de valor menor que o boleto é outra compra
-  assert.deepEqual(await valores([nfLoja(1, 900), boleto(2), comp(3)]), [900, 1250]);
+  // NF-e bem menor que o boleto (paga no balcão? parte da fatura?): não se adivinha — fica aguardando, com aviso
+  const q8 = await montarLote(entrada([nfLoja(1, 900), boleto(2), comp(3)], { fundoFixo: FF }));
+  assert.deepEqual(
+    q8.despesas.map((d) => d.p_despesa.valor),
+    [1250]
+  );
+  assert.ok(q8.documentos.some((d) => d.indice === 1 && d.despesa_indice === null));
+  assert.ok(q8.avisos_lote.some((a) => a.codigo === "fundo_fixo_nota_duvida"));
 });
 
 test("fundo fixo: NF-e/NFS-e paga noutro dia e cupom da véspera juntam com o comprovante", async () => {
@@ -3480,4 +3494,353 @@ test("quarta revisão: legenda", () => {
     ["Compra da caixa d'água\nPix caixa", "Compra da caixa d'água"],
   ];
   for (const [t, esperado] of casos) assert.equal(legendaDoTexto(t), esperado, t);
+});
+
+// ---------- verificação final, só dinheiro (15/12) ----------
+const CNPJ_OUTRA_FF = gerarCnpj("343434340001");
+const emitFF = (nome: string, documento: string | null) => ({
+  nome,
+  documento,
+  ie: null,
+  endereco: null,
+});
+const nfFF = (
+  i: number,
+  valor: number,
+  emit = emitFF("Loja Exemplo", CNPJ_LOJA_FF),
+  tipo = "nfe",
+  dups: number[] = [],
+  data = "2026-11-20"
+) =>
+  itemArq(i, "nota_ou_recibo", {
+    tipo,
+    numero: `7${i}`,
+    valor_total: valor,
+    data_emissao: data,
+    emitente: emit,
+    vencimentos: dups.map((v, k) => ({ numero: String(k + 1), data: "2026-12-20", valor: v })),
+  });
+const boletoFF = (
+  i: number,
+  valor: number | null,
+  emit = emitFF("Loja Exemplo", CNPJ_LOJA_FF),
+  comLinha = false
+) =>
+  itemArq(
+    i,
+    "documento_a_pagar",
+    { tipo: "boleto", valor_total: valor, emitente: emit },
+    comLinha
+      ? { pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null } }
+      : {}
+  );
+const valoresFF = async (itens: ItemMontagem[], extra: Partial<EntradaMontagem> = {}) => {
+  const p = await montarLote(entrada(itens, { fundoFixo: FF, ...extra }));
+  return { p, v: p.despesas.map((d) => d.p_despesa.valor).sort((a, b) => a - b) };
+};
+
+test("fundo fixo: NF-e um pouco MENOR que o boleto (2ª via com multa, tarifa) é a mesma compra: não paga duas vezes", async () => {
+  const semLinha = await valoresFF([
+    nfFF(1, 1000),
+    boletoFF(2, 1053.4),
+    compDe(3, 1053.4, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(semLinha.v, [1053.4]);
+  assert.ok(
+    semLinha.p.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_valor_diferente")
+  );
+  // com a linha nos dois (a linha diz 1.250)
+  const comLinha = await valoresFF([
+    nfFF(1, 1200),
+    boletoFF(2, 1250, undefined, true),
+    compDe(3, 1250, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(comLinha.v, [1250]);
+  // duas NF-e da loja que somam o boleto
+  const soma = await valoresFF([
+    nfFF(1, 600),
+    nfFF(2, 400),
+    boletoFF(3, 1000),
+    compDe(4, 1000, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(soma.v, [1000]);
+  // boleto só com o nome da loja (sem CNPJ lido)
+  const soNome = await valoresFF([
+    nfFF(1, 1000),
+    boletoFF(2, 1020, emitFF("Loja Exemplo", null)),
+    compDe(3, 1020, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(soNome.v, [1020]);
+});
+
+test("fundo fixo: o boleto ainda a pagar não vai junto do PIX de outra coisa (CPF, outro CNPJ, outro boleto)", async () => {
+  // PIX da diária ao João (CPF) + boleto do depósito a pagar
+  const a = await valoresFF([
+    boletoFF(1, 180, emitFF("Deposito Exemplo", CNPJ_OUTRA_FF)),
+    compDe(2, 200, "2026-11-30", { nome: "Joao Exemplo", documento: "98765432100" }),
+  ]);
+  assert.deepEqual(a.v, [200]);
+  assert.deepEqual(
+    a.p.despesas[0].p_anexos.map((x) => x.item),
+    [2]
+  );
+  assert.ok(a.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+  assert.ok(a.p.apagar_itens.includes(1));
+  // PIX à ferragem (CNPJ lido) + boleto do posto (outro CNPJ)
+  const b = await valoresFF([
+    compDe(1, 80, "2026-11-30", { nome: "Ferragens Exemplo", documento: CNPJ_LOJA_FF }),
+    boletoFF(2, 100, emitFF("Posto Exemplo", CNPJ_OUTRA_FF)),
+  ]);
+  assert.deepEqual(
+    b.p.despesas[0].p_anexos.map((x) => x.item),
+    [1]
+  );
+  assert.ok(b.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+  // dois boletos e o comprovante do 2º (sem a linha): o 1º não entra pela folga
+  const c = await valoresFF([
+    boletoFF(1, 1000, emitFF("Loja Exemplo", CNPJ_LOJA_FF)),
+    boletoFF(2, 1050, emitFF("Deposito Exemplo", CNPJ_OUTRA_FF)),
+    compDe(3, 1050, "2026-11-30", { nome: "Deposito Exemplo", documento: CNPJ_OUTRA_FF }),
+  ]);
+  assert.deepEqual(c.v, [1050]);
+  assert.deepEqual(c.p.despesas[0].p_anexos.map((x) => x.item).sort(), [2, 3]);
+  assert.ok(c.p.apagar_itens.includes(1));
+  // PIX sem favorecido lido: sem prova de que pagou o boleto
+  const d = await valoresFF([
+    boletoFF(1, 100, emitFF("Posto Exemplo", CNPJ_OUTRA_FF)),
+    compDe(2, 110, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(
+    d.p.despesas[0].p_anexos.map((x) => x.item),
+    [2]
+  );
+  assert.ok(d.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+  // o comprovante com o CNPJ do boleto (pago com juros): vai junto, com os dois valores no aviso
+  const e = await valoresFF([
+    boletoFF(1, 100, emitFF("Posto Exemplo", CNPJ_OUTRA_FF)),
+    compDe(2, 103.5, "2026-11-30", { nome: null, documento: CNPJ_OUTRA_FF }),
+  ]);
+  assert.deepEqual(e.v, [103.5]);
+  assert.deepEqual(e.p.despesas[0].p_anexos.map((x) => x.item).sort(), [1, 2]);
+  assert.ok(e.p.despesas[0].resumo.avisos.some((x) => x.codigo === "fundo_fixo_valor_diferente"));
+});
+
+test("fundo fixo: PIX a CPF de outro dia, ou muito depois, não vira o pagamento da NF-e (a nota é lançada; o PIX fica sem par)", async () => {
+  const a = await valoresFF([
+    nfFF(1, 480, undefined, "nfe", [], "2026-11-25"),
+    compDe(2, 450, "2026-11-30", { nome: "Pedreiro Exemplo", documento: "98765432100" }),
+  ]);
+  assert.deepEqual(a.v, [480]);
+  assert.ok(a.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_comprovante_sem_par"));
+  const b = await valoresFF([
+    nfFF(1, 480, undefined, "nfe", [], "2026-09-30"),
+    compDe(2, 450, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(b.v, [480]);
+  // pedido/nota de balcão ("outro") de outro dia
+  const c = await valoresFF([
+    nfFF(1, 300, undefined, "outro", [], "2026-11-20"),
+    compDe(2, 270, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(c.v, [300]);
+});
+
+test("fundo fixo: números com o ano ou o prefixo em comum ainda são documentos diferentes", async () => {
+  assert.equal(numerosDiferentes("45/2026", "46/2026"), true);
+  assert.equal(numerosDiferentes("2026/45", "2026/46"), true);
+  assert.equal(numerosDiferentes("0045-123456", "0045-123789"), true);
+  assert.equal(numerosDiferentes("FAT-1001", "1001/1"), false);
+  const nfse = itemArq(1, "nota_ou_recibo", {
+    tipo: "nfse",
+    numero: "46/2026",
+    valor_total: 45.9,
+    data_emissao: "2026-11-30",
+    emitente: emitFF("Eletricista Exemplo", CNPJ_LOJA_FF),
+  });
+  const { v } = await valoresFF([nfse], historicoFF({ numero_documento: "45/2026" }));
+  assert.deepEqual(v, [45.9]);
+});
+
+test("fundo fixo: o mesmo arquivo de comprovante duas vezes no lote é um gasto só", async () => {
+  const c1 = comprovanteFF(1, 100);
+  const c2 = { ...c1, indice: 2 };
+  const { p, v } = await valoresFF([c1, c2]);
+  assert.deepEqual(v, [100]);
+  assert.ok(p.apagar_itens.includes(2));
+});
+
+test("fundo fixo: nota com boleto (parcela, ou sem valor lido) sem comprovante não sai paga", async () => {
+  // NF-e de 3.750 em 2 × 1.875 e o boleto da 1ª parcela
+  const a = await valoresFF([nfFF(1, 3750, undefined, "nfe", [1875, 1875]), boletoFF(2, 1875)]);
+  assert.deepEqual(a.v, []);
+  assert.ok(a.p.documentos.some((d) => d.indice === 1 && d.despesa_indice === null));
+  // o comprovante da parcela com juros, sem a linha: o gasto é o valor pago
+  const b = await valoresFF([
+    nfFF(1, 250, undefined, "nfse", [83.33, 83.33, 83.34]),
+    boletoFF(2, 83.33),
+    compDe(3, 84.16, "2026-11-30", { nome: "Loja Exemplo", documento: null }),
+  ]);
+  assert.deepEqual(b.v, [84.16]);
+  // boleto sem valor nem linha lidos
+  const c = await valoresFF([nfFF(1, 100), boletoFF(2, null)]);
+  assert.deepEqual(c.v, []);
+});
+
+test("fundo fixo: o boleto vai para a NF-e do mesmo CNPJ, não para o cupom de outra loja do mesmo valor", async () => {
+  const nfce = nfFF(1, 1000, emitFF("Loja Exemplo", CNPJ_LOJA_FF), "nfce", [], "2026-11-29");
+  const nfe = nfFF(2, 1000, emitFF("Deposito Exemplo", CNPJ_OUTRA_FF), "nfe", [], "2026-11-27");
+  const { p, v } = await valoresFF([
+    nfce,
+    nfe,
+    boletoFF(3, 1000, emitFF("Deposito Exemplo", CNPJ_OUTRA_FF)),
+  ]);
+  assert.deepEqual(v, [1000]);
+  assert.equal(p.despesas[0].p_despesa.data, "2026-11-29");
+  assert.ok(p.documentos.some((d) => d.indice === 2 && d.despesa_indice === null));
+});
+
+test("fundo fixo: fatura de várias NF-e da loja (uma sem o CNPJ lido, ou uma levada por outro PIX do mesmo valor)", async () => {
+  // NF-e sem CNPJ lido (só o nome) + NF-e com CNPJ: somam o boleto
+  const a = await valoresFF([
+    nfFF(1, 250, emitFF("Loja Exemplo", null)),
+    nfFF(2, 250),
+    boletoFF(3, 500),
+    compDe(4, 500, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(a.v, [500]);
+  // o PIX de 80 à Maria levou a NF-e de 80 pelo valor; a NF-e de 100 da loja do boleto de 180 fica aguardando
+  const b = await valoresFF([
+    nfFF(1, 100),
+    nfFF(2, 80),
+    compDe(3, 80, "2026-11-30", { nome: "Maria Exemplo", documento: "98765432100" }),
+    boletoFF(4, 180, undefined, true),
+    compDe(5, 180, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(b.v, [80, 180]);
+  assert.ok(b.p.documentos.some((d) => d.indice === 1 && d.despesa_indice === null));
+  assert.ok(b.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_nota_duvida"));
+});
+
+test("fundo fixo: nota com boleto sem valor lido não junta com um comprovante solto", async () => {
+  const { p, v } = await valoresFF([
+    boletoFF(1, null, emitFF("Banco Cobrador Exemplo", CNPJ_OUTRA_FF)),
+    nfFF(2, 1050, undefined, "nfe", [525, 525]),
+    compDe(3, 1200, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(v, []);
+  assert.ok(p.documentos.some((d) => d.indice === 2 && d.despesa_indice === null));
+  assert.ok(p.avisos_lote.some((x) => x.codigo === "fundo_fixo_comprovante_sem_par"));
+});
+
+test("fundo fixo: o mesmo arquivo de comprovante duas vezes fica com a leitura mais completa", async () => {
+  const c1 = compDe(1, 45.9, "2026-11-30", { nome: null, documento: null });
+  const c2 = {
+    ...compDe(2, 45.9, "2026-11-30", { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF }),
+    arquivo: c1.arquivo,
+  };
+  const { p, v } = await valoresFF([c1, c2, nfFF(3, 3750, undefined, "nfce", [], "2026-11-30")]);
+  assert.deepEqual(v, [45.9]);
+  assert.ok(p.apagar_itens.includes(1));
+});
+
+test("fundo fixo: boleto pelo valor vai com o comprovante pago à loja dele; sem valor lido, não entra num gasto que já tem boleto", async () => {
+  const posto = emitFF("Posto Exemplo", CNPJ_OUTRA_FF);
+  const a = await valoresFF([
+    compDe(1, 1000, "2026-11-30", { nome: "Maria Exemplo", documento: "98765432100" }),
+    compDe(2, 1000, "2026-11-30", { nome: "Posto Exemplo", documento: CNPJ_OUTRA_FF }),
+    boletoFF(3, 1000, posto),
+  ]);
+  const comBoleto = a.p.despesas.find((d) => d.p_anexos.some((x) => x.item === 3))!;
+  assert.deepEqual(comBoleto.p_anexos.map((x) => x.item).sort(), [2, 3]);
+  const b = await valoresFF([
+    compDe(1, 1250, "2026-11-30", { nome: null, documento: null }),
+    boletoFF(2, 1250),
+    boletoFF(3, null, emitFF("Restaurante Exemplo", null)),
+  ]);
+  assert.deepEqual(b.v, [1250]);
+  assert.deepEqual(b.p.despesas[0].p_anexos.map((x) => x.item).sort(), [1, 2]);
+  assert.ok(b.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+});
+
+test("fundo fixo: boleto a pagar de fatura de várias NF-e, ou 2ª via com juros, deixa as NF-e da loja aguardando", async () => {
+  const a = await valoresFF([boletoFF(1, 1512.5), nfFF(2, 250), nfFF(3, 1262.5)]);
+  assert.deepEqual(a.v, []);
+  assert.ok(a.p.documentos.filter((d) => d.despesa_indice === null).length === 2);
+  assert.ok(a.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+  const b = await valoresFF([
+    nfFF(1, 250, emitFF("Loja Exemplo", CNPJ_LOJA_FF), "nfse", [250]),
+    boletoFF(2, 262.5),
+  ]);
+  assert.deepEqual(b.v, []);
+  // pago com juros, sem a linha nem o favorecido no comprovante: um gasto, sem o aviso falso de "sem comprovante"
+  const c = await valoresFF([
+    nfFF(1, 1000),
+    boletoFF(2, 1020),
+    compDe(3, 1030, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  assert.deepEqual(c.v, [1030]);
+  assert.deepEqual(c.p.despesas[0].p_anexos.map((x) => x.item).sort(), [2, 3]);
+  assert.ok(!c.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+});
+
+test("fundo fixo: PIX à loja de valor bem diferente do boleto a pagar dela não paga o boleto; cópia do comprovante vai no mesmo gasto", async () => {
+  const posto = emitFF("Posto Exemplo", CNPJ_OUTRA_FF);
+  const a = await valoresFF([
+    boletoFF(1, 1262.5, posto),
+    compDe(2, 1050, "2026-11-29", { nome: "Posto Exemplo", documento: CNPJ_OUTRA_FF }),
+  ]);
+  assert.deepEqual(a.v, [1050]);
+  assert.deepEqual(
+    a.p.despesas[0].p_anexos.map((x) => x.item),
+    [2]
+  );
+  assert.ok(a.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+  // a nota, o comprovante e outra captura do mesmo comprovante
+  const b = await valoresFF([
+    nfFF(1, 100, undefined, "nfce", [], "2026-11-30"),
+    compDe(2, 100, "2026-11-30", { nome: "Loja Exemplo", documento: null }),
+    compDe(3, 100, "2026-11-30", { nome: "Loja Exemplo", documento: null }),
+  ]);
+  assert.deepEqual(b.v, [100]);
+  assert.deepEqual(b.p.despesas[0].p_anexos.map((x) => x.item).sort(), [2, 3]);
+});
+
+test("fundo fixo: o boleto vai para a NF-e livre, não para um pagamento já casado com a nota de outra loja nem para o cupom", async () => {
+  const restaurante = emitFF("Restaurante Exemplo", CNPJ_LOJA_FF);
+  // a NF-e do restaurante + o PIX dela, e a NF-e do depósito com o boleto do banco cobrador (a pagar)
+  const a = await valoresFF([
+    nfFF(1, 100, restaurante, "nfe", [], "2026-11-27"),
+    compDe(2, 100, "2026-11-27", { nome: "Restaurante Exemplo", documento: CNPJ_LOJA_FF }),
+    nfFF(3, 100, emitFF("Deposito Exemplo", CNPJ_OUTRA_FF), "nfe", [100]),
+    boletoFF(4, 100, emitFF("Banco Cobrador Exemplo", gerarCnpj("232323230001"))),
+  ]);
+  assert.deepEqual(a.v, [100]);
+  assert.ok(a.p.documentos.some((d) => d.indice === 3 && d.despesa_indice === null));
+  // NFS-e e cupom do mesmo valor, boleto da loja do cupom: o boleto é da NFS-e (o cupom é à vista)
+  const b = await valoresFF([
+    nfFF(1, 3750, emitFF("Servico Exemplo", null), "nfse"),
+    nfFF(2, 3750, emitFF("Deposito Exemplo", null), "cupom"),
+    boletoFF(3, 3750, emitFF("Deposito Exemplo", CNPJ_OUTRA_FF)),
+  ]);
+  assert.deepEqual(b.v, [3750]);
+  assert.ok(b.p.documentos.some((d) => d.indice === 1 && d.despesa_indice === null));
+  // um PIX sem nada lido e um PIX ao João sem data não são cópias
+  const c = await valoresFF([
+    compDe(1, 100, "2026-12-01", { nome: null, documento: null }),
+    itemArq(2, "comprovante_pagamento", {
+      tipo: "comprovante_pix",
+      valor_total: 100,
+      emitente: emitFF("Joao Exemplo", "98765432100"),
+    }),
+  ]);
+  assert.deepEqual(c.v, [100, 100]);
+  // sem data nos dois, mas o mesmo favorecido lido: a mesma transferência em dois arquivos
+  const semData = (i: number) =>
+    itemArq(i, "comprovante_pagamento", {
+      tipo: "comprovante_pix",
+      valor_total: 100,
+      emitente: emitFF("Joao Exemplo", "98765432100"),
+    });
+  const d = await valoresFF([semData(1), semData(2)]);
+  assert.deepEqual(d.v, [100]);
 });

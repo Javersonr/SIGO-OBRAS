@@ -263,6 +263,7 @@ const NO_GRUPO = new Set([
   "fundo_fixo_valor_diferente",
   "fundo_fixo_mesmo_documento",
   "fundo_fixo_comprovante_sem_par",
+  "fundo_fixo_nota_duvida",
 ]);
 
 const MODELOS: Record<string, (p: Record<string, string>) => string> = {
@@ -359,9 +360,11 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   fundo_fixo_repetido: (p) =>
     `O gasto de R$ ${p.valor} parece o mesmo de um lançamento anterior: não lancei de novo. Se for outro gasto, lance no SIGO.`,
   fundo_fixo_valor_diferente: (p) =>
-    `O comprovante (R$ ${p.pago}) e a nota (R$ ${p.nota}) têm valores diferentes: lancei o valor do comprovante.`,
+    `O comprovante (R$ ${p.pago}) e a nota ou o boleto (R$ ${p.nota}) têm valores diferentes: lancei o valor do comprovante.`,
   fundo_fixo_mesmo_documento: (p) =>
-    `Dois arquivos parecem o mesmo cupom de R$ ${p.valor}: lancei um gasto só. Se forem dois gastos, lance o outro no SIGO.`,
+    `Dois arquivos parecem o mesmo documento de R$ ${p.valor}: lancei um gasto só. Se forem dois gastos, lance o outro no SIGO.`,
+  fundo_fixo_nota_duvida: (p) =>
+    `A nota de R$ ${p.nota} é da mesma loja do boleto pago de R$ ${p.boleto}, mas não sei se é a mesma compra: não lancei a nota. Ela ficou aguardando no SIGO.`,
   fundo_fixo_comprovante_sem_par: (p) =>
     `O comprovante de R$ ${p.valor} não bate com nenhuma nota do lote: não lancei. Se for outro gasto, lance no SIGO.`,
 };
@@ -2216,8 +2219,10 @@ interface GastoFundo {
   centavos: number;
   /** comprovante e nota do mesmo emitente com valores diferentes (taxa de serviço, desconto, juros) */
   valorNota: number | null;
-  /** juntou duas notas que só PARECEM a mesma (sem número ou chave que as diferencie) */
+  /** juntou duas notas (ou dois comprovantes) que só PARECEM o mesmo (sem número ou chave que os diferencie) */
   parecido: boolean;
+  /** outros arquivos do mesmo comprovante (a captura e o PDF): vão anexos, não viram outro gasto */
+  copias: ItemMontagem[];
 }
 
 const cnpjDoItem = (i: ItemMontagem) =>
@@ -2229,14 +2234,18 @@ function gruposDoNumero(x: string | null | undefined): Set<string> {
   const longos = grupos.filter((d) => d.length >= 2);
   return new Set(longos.length > 0 ? longos : grupos.filter(Boolean));
 }
-/** Dois números lidos e sem nenhum grupo de dígitos em comum: documentos diferentes. */
+/**
+ * Dois números lidos são de documentos diferentes quando cada um tem um grupo de dígitos que o outro não tem
+ * ("45/2026" e "46/2026"); "FAT-1001", "1001/1" e "1001" são o mesmo.
+ */
 export function numerosDiferentes(
   a: string | null | undefined,
   b: string | null | undefined
 ): boolean {
   const ga = gruposDoNumero(a);
   const gb = gruposDoNumero(b);
-  return ga.size > 0 && gb.size > 0 && ![...ga].some((d) => gb.has(d));
+  if (ga.size === 0 || gb.size === 0) return false;
+  return ![...ga].every((d) => gb.has(d)) && ![...gb].every((d) => ga.has(d));
 }
 
 /** O mesmo documento fiscal duas vezes (a foto e o PDF da mesma nota): mesma chave, ou mesmo emitente e número. */
@@ -2311,14 +2320,50 @@ async function montarFundoFixo(
         centavos: v,
         valorNota: null,
         parecido: false,
+        copias: [],
       });
   }
   // 2) comprovantes: com a nota do mesmo valor (de preferência do mesmo emitente); sem ela, com a única nota do
   //    mesmo CNPJ (valor diferente: vale o do comprovante); senão é um gasto sozinho
+  // o mesmo arquivo duas vezes no lote é um comprovante só: fica a leitura mais completa (a cópia sai do Storage)
+  const pontos = (k: ItemMontagem) => {
+    const d = k.leitura?.final?.documento;
+    return (
+      (centavos(k) !== null ? 4 : 0) +
+      (d?.emitente?.documento ? 2 : 0) +
+      (d?.emitente?.nome ? 1 : 0)
+    );
+  };
+  const melhorDoArquivo = new Map<string, ItemMontagem>();
   for (const k of emOrdem(c.C)) {
+    const sha = k.arquivo?.sha256;
+    if (!sha) continue;
+    const atual = melhorDoArquivo.get(sha);
+    if (!atual || pontos(k) > pontos(atual)) melhorDoArquivo.set(sha, k);
+  }
+  for (const k of emOrdem(c.C)) {
+    const sha = k.arquivo?.sha256;
+    if (sha && melhorDoArquivo.get(sha) !== k) continue;
     const v = centavos(k);
     if (v === null) {
       semValor.push(k);
+      continue;
+    }
+    // outro arquivo do MESMO comprovante (a captura e o PDF): o mesmo valor e nada que os diferencie (número, data,
+    // favorecido, código de pagamento) — um gasto só, com o aviso de que parecem o mesmo
+    const dataK = k.leitura?.final?.documento.data_emissao ?? null;
+    const copiaDe = gastos.find((g) => {
+      if (!g.comp || centavos(g.comp) !== v || !pareceMesmoDocumento(g.comp, k)) return false;
+      // a mesma data lida nos dois (a cópia mostra a mesma data); sem data em nenhum, o mesmo favorecido lido nos dois
+      const dataG = g.comp.leitura?.final?.documento.data_emissao ?? null;
+      const [docG, docK] = [cnpjDoItem(g.comp), cnpjDoItem(k)];
+      if (dataK || dataG ? dataG !== dataK : !docG || docG !== docK) return false;
+      const [ca, ck] = [codigoDePagamento(g.comp), codigoDePagamento(k)];
+      return !(ca && ck && ca !== ck);
+    });
+    if (copiaDe) {
+      copiaDe.copias.push(k);
+      copiaDe.parecido = true;
       continue;
     }
     const livres = gastos.filter((g) => !g.comp && g.notas.length > 0);
@@ -2346,85 +2391,177 @@ async function montarFundoFixo(
         centavos: v,
         valorNota: null,
         parecido: false,
+        copias: [],
       });
   }
   // 3) cobranças (boleto, fatura): a do comprovante (mesma linha digitável, ou mesmo valor) foi paga; a da nota sem
   //    comprovante é compra faturada, ainda a pagar; sozinha, é conta a pagar
-  const aPagar: ItemMontagem[] = [];
-  for (const a of emOrdem(c.A)) {
-    // o boleto sem o valor lido: o da linha digitável
+  const ehFaturavel = (n: ItemMontagem) =>
+    ["nfe", "nfse"].includes(n.leitura?.final?.documento.tipo ?? "");
+  /** o valor da cobrança: o lido, ou o da linha digitável quando o valor não foi lido */
+  const valorCobranca = (a: ItemMontagem) => {
     const valorLinha = a.leitura?.final?.pagamento?.linha?.valor;
-    const v =
+    return (
       centavos(a) ??
-      (typeof valorLinha === "number" && valorLinha > 0 ? Math.round(valorLinha * 100) : null);
+      (typeof valorLinha === "number" && valorLinha > 0 ? Math.round(valorLinha * 100) : null)
+    );
+  };
+  /** a nota tem o valor do boleto numa duplicata (o boleto é de uma parcela) */
+  const temDuplicata = (g: GastoFundo, v: number) =>
+    g.notas.some((n) =>
+      (n.leitura?.final?.documento.vencimentos ?? []).some(
+        (x) => Math.round(Number(x.valor) * 100) === v
+      )
+    );
+  /**
+   * A nota sem comprovante de quem é a cobrança (compra faturada, ainda a pagar): a do valor do boleto ou com ele numa
+   * duplicata — a NF-e/NFS-e do mesmo emitente primeiro, depois qualquer NF-e/NFS-e, e só então cupom (à vista). Sem
+   * o valor do boleto, só a única do mesmo emitente ou a única NF-e/NFS-e: a nota com boleto nunca sai paga sem
+   * comprovante.
+   */
+  const escolherFaturada = (a: ItemMontagem, v: number | null) => {
+    const livres = gastos.filter((g) => !g.comp && g.notas.length > 0);
+    const doEmit = (g: GastoFundo) => g.notas.some((n) => mesmoEmitente(n, a));
+    const fat = (g: GastoFundo) => g.notas.every(ehFaturavel);
+    if (v === null) {
+      const porEmitente = livres.filter(doEmit);
+      if (porEmitente.length === 1) return porEmitente[0];
+      const faturaveis = livres.filter(fat);
+      return faturaveis.length === 1 ? faturaveis[0] : undefined;
+    }
+    const doValor = [
+      ...livres.filter((g) => g.centavos === v),
+      ...livres.filter((g) => g.centavos !== v && temDuplicata(g, v)),
+    ];
+    return (
+      doValor.find((g) => doEmit(g) && fat(g)) ??
+      doValor.find(fat) ??
+      doValor.find(doEmit) ??
+      doValor[0]
+    );
+  };
+  /**
+   * O comprovante pagou o boleto (com juros ou desconto, às vezes a outro CNPJ, o cedente): a nota desse boleto é a
+   * mesma compra e entra no gasto do comprovante em vez de virar outro gasto pago. Por ordem: a do mesmo valor; a que
+   * tem o valor do boleto numa duplicata (parcela); as NF-e/NFS-e da loja do boleto (mesmo CNPJ; sem CNPJ lido, mesmo
+   * nome) que somam o boleto; a única delas que vale ao menos 80% dele (2ª via com multa, tarifa) ou mais (parcela).
+   * Cupom e NFC-e são à vista. A NF-e/NFS-e da loja do boleto que não entrou não se adivinha: pode ser parte da fatura
+   * (lançá-la seria pagar duas vezes) ou compra paga no balcão (juntá-la sumiria com ela) — fica aguardando uma pessoa.
+   */
+  /** a nota é da loja do boleto: o mesmo CNPJ, lido nos dois; senão o mesmo nome */
+  const daLojaDoBoleto = (a: ItemMontagem) => {
+    const cnpjBoleto = cnpjDoItem(a);
+    const nomeBoleto = a.leitura?.final?.documento.emitente?.nome ?? null;
+    return (n: ItemMontagem) => {
+      const dn = cnpjDoItem(n);
+      if (cnpjBoleto && dn) return cnpjBoleto.length === 14 && dn === cnpjBoleto;
+      return !!nomeBoleto && nomesParecidos(n.leitura?.final?.documento.emitente?.nome, nomeBoleto);
+    };
+  };
+  const pagarBoleto = (paga: GastoFundo, a: ItemMontagem, v: number | null) => {
+    paga.cobrancas.push(a);
+    if (paga.notas.length > 0 || v === null) return;
+    const candidatas = gastos.filter(
+      (g) => g !== paga && !g.comp && g.cobrancas.length === 0 && g.notas.length > 0
+    );
+    const doBoleto = daLojaDoBoleto(a);
+    const mesmoCnpj = candidatas.filter(
+      (g) => g.notas.every(ehFaturavel) && g.notas.some(doBoleto)
+    );
+    const doCnpj = mesmoCnpj.filter((g) => g.centavos * 1.25 >= v);
+    const somam =
+      mesmoCnpj.length > 1 && mesmoCnpj.reduce((t, g) => t + g.centavos, 0) === v ? mesmoCnpj : [];
+    const daNota =
+      candidatas.find((g) => g.centavos === v) ??
+      candidatas.find((g) => temDuplicata(g, v)) ??
+      (doCnpj.length === 1 ? doCnpj[0] : undefined);
+    const exata =
+      candidatas.find((g) => g.centavos === v) ?? candidatas.find((g) => temDuplicata(g, v));
+    const juntar = exata ? [exata] : somam.length > 0 ? somam : daNota ? [daNota] : [];
+    for (const g of mesmoCnpj) if (!juntar.includes(g)) duvidosas.set(g, v);
+    if (juntar.length === 0) return;
+    paga.notas = juntar.flatMap((g) => g.notas);
+    paga.parecido = juntar.some((g) => g.parecido);
+    const valorNotas = juntar.reduce((t, g) => t + g.centavos, 0);
+    if (valorNotas !== paga.centavos) paga.valorNota = valorNotas;
+    for (const g of juntar) gastos.splice(gastos.indexOf(g), 1);
+  };
+  /** NF-e/NFS-e da loja de um boleto pago que não se sabe se é a mesma compra (→ valor do boleto) */
+  const duvidosas = new Map<GastoFundo, number>();
+  const aPagar: ItemMontagem[] = [];
+  const pendentes: Array<{ a: ItemMontagem; v: number | null }> = [];
+  for (const a of emOrdem(c.A)) {
+    const v = valorCobranca(a);
     const cod = codigoDePagamento(a);
+    // pelo valor: o comprovante pago à loja do boleto primeiro; sem valor lido, só o único gasto do lote, se ainda não
+    // tem cobrança
+    const doValor =
+      v !== null
+        ? gastos.filter((g) => g.comp && g.cobrancas.length === 0 && g.centavos === v)
+        : [];
+    const porCodigo = gastos.find((g) => g.comp && !!cod && codigoDePagamento(g.comp) === cod);
     let paga =
-      gastos.find((g) => g.comp && !!cod && codigoDePagamento(g.comp) === cod) ??
+      porCodigo ??
       (v !== null
-        ? gastos.find((g) => g.comp && g.cobrancas.length === 0 && g.centavos === v)
-        : gastos.length === 1 && gastos[0].comp
+        ? (doValor.find((g) => mesmoEmitente(g.comp!, a)) ?? doValor[0])
+        : gastos.length === 1 && gastos[0].comp && gastos[0].cobrancas.length === 0
           ? gastos[0]
           : undefined);
-    if (!paga) {
-      const faturada =
-        v !== null
-          ? gastos.find((g) => !g.comp && g.notas.length > 0 && g.centavos === v)
-          : undefined;
-      if (faturada) {
-        faturada.cobrancas.push(a);
-        continue;
-      }
-      // o boleto pago com juros ou desconto, sem a linha lida no comprovante: o único comprovante sozinho de valor
-      // próximo (até 25%) é o dele — só quando não sobra nota sem comprovante, que poderia ser o par desse comprovante
-      const soltos = gastos.filter(
-        (g) => g.comp && g.notas.length === 0 && g.cobrancas.length === 0
-      );
-      const notaSemComp = gastos.some((g) => !g.comp && g.notas.length > 0);
-      if (v !== null && soltos.length === 1 && !notaSemComp) {
-        const razao = soltos[0].centavos / v;
-        if (razao >= 0.8 && razao <= 1.25) paga = soltos[0];
-      }
+    // pelo valor, a um comprovante que já foi com a nota de OUTRA loja, havendo NF-e/NFS-e sem comprovante para este
+    // boleto: o boleto é dela (a compra faturada, ainda a pagar), não desse pagamento
+    if (paga && !porCodigo && paga.notas.length > 0 && !paga.notas.some(daLojaDoBoleto(a))) {
+      const outra = escolherFaturada(a, v);
+      if (outra && outra.notas.every(ehFaturavel)) paga = undefined;
     }
-    if (!paga) {
-      aPagar.push(a);
+    if (paga) {
+      pagarBoleto(paga, a, v);
       continue;
     }
-    paga.cobrancas.push(a);
-    // o comprovante pagou o boleto (com juros ou desconto, às vezes a outro CNPJ, o cedente): a nota desse boleto é a
-    // mesma compra e entra no gasto do comprovante em vez de virar outro gasto pago. Por ordem: a do mesmo valor; a que
-    // tem o valor do boleto numa duplicata (parcela); a única NF-e/NFS-e (faturáveis; cupom e NFC-e são à vista) do
-    // mesmo CNPJ do boleto e de valor maior que ele
-    if (paga.notas.length === 0 && v !== null) {
-      const cnpjBoleto = cnpjDoItem(a);
-      const candidatas = gastos.filter(
-        (g) => g !== paga && !g.comp && g.cobrancas.length === 0 && g.notas.length > 0
-      );
-      const temDuplicata = (g: GastoFundo) =>
-        g.notas.some((n) =>
-          (n.leitura?.final?.documento.vencimentos ?? []).some(
-            (x) => Math.round(Number(x.valor) * 100) === v
-          )
-        );
-      const doCnpj = candidatas.filter(
-        (g) =>
-          !!cnpjBoleto &&
-          cnpjBoleto.length === 14 &&
-          g.centavos > v &&
-          g.notas.every((n) => ["nfe", "nfse"].includes(n.leitura?.final?.documento.tipo ?? "")) &&
-          g.notas.some((n) => cnpjDoItem(n) === cnpjBoleto)
-      );
-      const daNota =
-        candidatas.find((g) => g.centavos === v) ??
-        candidatas.find(temDuplicata) ??
-        (doCnpj.length === 1 ? doCnpj[0] : undefined);
-      if (daNota) {
-        paga.notas = daNota.notas;
-        paga.parecido = daNota.parecido;
-        if (daNota.centavos !== paga.centavos) paga.valorNota = daNota.centavos;
-        gastos.splice(gastos.indexOf(daNota), 1);
-      }
+    const faturada = escolherFaturada(a, v);
+    if (faturada) faturada.cobrancas.push(a);
+    else pendentes.push({ a, v });
+  }
+  // o boleto pago com juros ou desconto, sem a linha lida no comprovante: depois de casados todos os outros, sobrando
+  // UM boleto e UM comprovante sozinho de valor próximo (até 10%), sem nota sem comprovante no lote, o comprovante é
+  // dele — só com o favorecido do comprovante igual ao do boleto (mesmo CNPJ ou mesmo nome) e sem o código de outro
+  // pagamento: sem essa prova, o boleto sai como a pagar (aviso) e o comprovante é lançado sozinho
+  if (pendentes.length === 1 && pendentes[0].v !== null) {
+    const { a, v } = pendentes[0];
+    const soltos = gastos.filter((g) => g.comp && g.notas.length === 0 && g.cobrancas.length === 0);
+    const notaSemComp = gastos.some((g) => !g.comp && g.notas.length > 0);
+    const k = soltos.length === 1 ? soltos[0].comp! : null;
+    const docK = k ? cnpjDoItem(k) : null;
+    const docA = cnpjDoItem(a);
+    const nomeK = k?.leitura?.final?.documento.emitente?.nome ?? null;
+    const nomeA = a.leitura?.final?.documento.emitente?.nome ?? null;
+    const mesmoFavorecido =
+      docK && docA
+        ? docK.length === 14 && docK === docA
+        : !(docK && docK.length === 11) && !!nomeK && !!nomeA && nomesParecidos(nomeK, nomeA);
+    const podeSer = !!k && !notaSemComp && !codigoDePagamento(k) && mesmoFavorecido;
+    const razao = k ? soltos[0].centavos / v! : 0;
+    if (podeSer && razao >= 0.9 && razao <= 1.1) {
+      pagarBoleto(soltos[0], a, v);
+      // juros ou desconto: mostra os dois valores (se o boleto não era desse comprovante, a pessoa vê)
+      if (soltos[0].valorNota === null && soltos[0].centavos !== v) soltos[0].valorNota = v;
+      pendentes.length = 0;
     }
   }
+  // o boleto que ficou a pagar: as NF-e/NFS-e da loja dele sem comprovante (a fatura de várias notas, a 2ª via com
+  // juros) não saem pagas — ficam aguardando com ele
+  for (const { a } of pendentes) {
+    const daLoja = daLojaDoBoleto(a);
+    for (const g of gastos)
+      if (
+        !g.comp &&
+        g.cobrancas.length === 0 &&
+        g.notas.length > 0 &&
+        g.notas.every(ehFaturavel) &&
+        g.notas.some(daLoja)
+      )
+        g.cobrancas.push(a);
+  }
+  aPagar.push(...pendentes.map((x) => x.a));
   // 4) comprovante sem par e nota sem comprovante no mesmo lote: um de cada, de valores próximos (taxa, juros,
   //    desconto: até 25%), é a mesma compra; senão não se adivinha — a nota é lançada e o comprovante não (aviso)
   // (o comprovante que pagou um boleto pela linha já tem o seu par: o boleto)
@@ -2436,7 +2573,11 @@ async function montarFundoFixo(
   const semPar: GastoFundo[] = [];
   if (compSolos.length > 0 && notasSolas.length > 0) {
     const [k, n] = [compSolos[0], notasSolas[0]];
-    const razao = k.centavos / n.centavos;
+    // a nota com o boleto dela: o comprovante pagou o boleto (parcela, juros), compara com ele
+    const valorBoleto = n.cobrancas.length > 0 ? valorCobranca(n.cobrancas[0]) : null;
+    // (o boleto dela sem valor lido: não há como comparar)
+    const boletoSemValor = n.cobrancas.length > 0 && valorBoleto === null;
+    const razao = k.centavos / (valorBoleto ?? n.centavos);
     // CNPJ lido no comprovante e outro em todas as notas (o PIX foi ao posto, o cupom é do restaurante): não é a mesma
     // compra. CPF (o dono, a maquininha de pessoa física) ou nada lido pode ser. Sem boleto, a data do cupom é a do
     // pagamento: datas lidas diferentes também separam
@@ -2449,29 +2590,34 @@ async function montarFundoFixo(
         return !!d && d !== docK;
       }) &&
       !n.cobrancas.some((x) => cnpjDoItem(x) === docK);
-    // (NF-e e NFS-e são faturadas e pagas depois: a data delas não é a do pagamento)
+    // (NF-e e NFS-e são faturadas e pagas depois: a data delas só separa do PIX a um CPF — pago na hora — ou depois de
+    // 60 dias; cupom, NFC-e, recibo e o resto separam com mais de um dia)
     const dataK = k.comp!.leitura?.final?.documento.data_emissao ?? null;
     const dataN = n.notas[0].leitura?.final?.documento.data_emissao ?? null;
-    const aVista = n.notas.every((x) =>
-      ["cupom", "nfce", "recibo"].includes(x.leitura?.final?.documento.tipo ?? "")
-    );
     const dias =
       dataK && dataN
         ? Math.abs(Date.parse(dataK.slice(0, 10)) - Date.parse(dataN.slice(0, 10))) / 86_400_000
         : 0;
-    const datasDiferentes = n.cobrancas.length === 0 && aVista && dias > 1;
+    const faturavel = n.notas.every(ehFaturavel);
+    const datasDiferentes =
+      n.cobrancas.length === 0 &&
+      (faturavel ? (!!docK && docK.length === 11 && dias > 1) || dias > 60 : dias > 1);
     if (
       compSolos.length === 1 &&
       notasSolas.length === 1 &&
       razao >= 0.8 &&
       razao <= 1.25 &&
       !cnpjsDiferentes &&
-      !datasDiferentes
+      !datasDiferentes &&
+      !boletoSemValor
     ) {
       n.comp = k.comp;
       n.cobrancas.push(...k.cobrancas);
+      n.copias.push(...k.copias);
+      n.parecido = n.parecido || k.parecido;
       if (k.centavos !== n.centavos) n.valorNota = n.centavos;
       n.centavos = k.centavos;
+      // (o comprovante passa a ser o da nota: com o boleto dela, já tem par)
       gastos.splice(gastos.indexOf(k), 1);
     } else {
       for (const g of compSolos) {
@@ -2483,11 +2629,27 @@ async function montarFundoFixo(
     }
   }
   const naoPagos = gastos.filter((g) => !g.comp && g.cobrancas.length > 0);
-  if (aPagar.length > 0 || naoPagos.length > 0)
+  // (o boleto que, no passo 4, foi junto com a nota dele e um comprovante, foi pago)
+  const aindaAPagar = aPagar.filter((a) => !gastos.some((g) => g.comp && g.cobrancas.includes(a)));
+  if (aindaAPagar.length > 0 || naoPagos.length > 0)
     avisosLote.push(criarAviso("fundo_fixo_sem_comprovante"));
-  let lancaveis = gastos.filter((g) => !naoPagos.includes(g) && !semPar.includes(g));
+  const emDuvida = gastos.filter((g) => !g.comp && duvidosas.has(g) && !naoPagos.includes(g));
+  for (const g of emDuvida)
+    avisosLote.push(
+      criarAviso("fundo_fixo_nota_duvida", {
+        nota: formatarReais(g.centavos / 100),
+        boleto: formatarReais(duvidosas.get(g)! / 100),
+      })
+    );
+  let lancaveis = gastos.filter(
+    (g) => !naoPagos.includes(g) && !semPar.includes(g) && !emDuvida.includes(g)
+  );
   // a legenda e os arquivos sem valor só vão para o gasto quando o lote inteiro é ele
-  const um = lancaveis.length === 1 && aPagar.length === 0 && naoPagos.length === 0;
+  const um =
+    lancaveis.length === 1 &&
+    aindaAPagar.length === 0 &&
+    naoPagos.length === 0 &&
+    emDuvida.length === 0;
   const sufixo = ` · ${limparCurto(ff.conta_nome, 80)}`;
   const despesas: DespesaPlano[] = [];
   const documentos: DocumentoPlano[] = [];
@@ -2496,7 +2658,7 @@ async function montarFundoFixo(
     for (const n of ns)
       if (!documentos.some((x) => x.indice === n.indice)) documentos.push(planoDeNota(n));
   };
-  for (const g of naoPagos) guardarNotas(g.notas);
+  for (const g of [...naoPagos, ...emDuvida]) guardarNotas(g.notas);
   if (lancaveis.length > MAX_GASTOS) {
     avisosLote.push(criarAviso("fundo_fixo_gastos_demais", { n: String(lancaveis.length) }));
     for (const g of lancaveis.slice(MAX_GASTOS)) guardarNotas(g.notas);
@@ -2582,6 +2744,7 @@ async function montarFundoFixo(
     const extras = [
       ...(ehNota && g.comp ? [g.comp] : []),
       ...g.cobrancas,
+      ...g.copias,
       ...(um ? [...c.O, ...semValor.filter((x) => !c.N.includes(x))] : []),
     ];
     const desp = await construirDespesa(e, {
