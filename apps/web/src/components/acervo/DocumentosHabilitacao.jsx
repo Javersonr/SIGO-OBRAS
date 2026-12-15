@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   Clock,
   Eye,
+  Files,
   FolderOpen,
   Pencil,
   Plus,
@@ -29,6 +30,7 @@ import {
 import { fmtData } from "./acervo-utils";
 import { Aviso, SeloValidade } from "./AcervoUi";
 import DocumentoHabilitacaoSheet from "./DocumentoHabilitacaoSheet";
+import EnvioEmLoteSheet from "./EnvioEmLoteSheet";
 import LembretesHabilitacao from "./LembretesHabilitacao";
 import ModelosDeclaracao from "./ModelosDeclaracao";
 
@@ -234,6 +236,7 @@ export default function DocumentosHabilitacao({
   const [busca, setBusca] = useState("");
   const [mostrarVersoes, setMostrarVersoes] = useState(false);
   const [gaveta, setGaveta] = useState(null); // { editar } | { substituir } | {} (novo) | null
+  const [envioLote, setEnvioLote] = useState(false); // gaveta "Enviar vários"
   const [arquivoAberto, setArquivoAberto] = useState(null);
   const hoje = hojeEmBrasilia();
 
@@ -306,6 +309,11 @@ export default function DocumentosHabilitacao({
             Mostrar versões anteriores
           </label>
           {podeEditar && (
+            <Button variant="outline" onClick={() => setEnvioLote(true)}>
+              <Files className="mr-1.5 h-4 w-4" /> Enviar vários
+            </Button>
+          )}
+          {podeEditar && (
             <Button className="bg-amber-500 hover:bg-amber-600" onClick={() => setGaveta({})}>
               <Plus className="mr-1.5 h-4 w-4" /> Novo documento
             </Button>
@@ -370,6 +378,14 @@ export default function DocumentosHabilitacao({
         documentos={documentos}
         empresaId={empresaId}
         onSalvo={onRecarregar}
+      />
+
+      <EnvioEmLoteSheet
+        open={podeEditar && envioLote}
+        onOpenChange={setEnvioLote}
+        documentos={documentos}
+        empresaId={empresaId}
+        onGravado={onRecarregar}
       />
 
       <AnexoViewer
