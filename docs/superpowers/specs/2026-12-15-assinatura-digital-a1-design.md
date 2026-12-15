@@ -122,7 +122,7 @@ fica no Storage.
 - Bibliotecas no servidor: `node-forge@1.4.4` (a 1.3.1 tem alertas de segurança; PKCS#12, X.509, ASN.1, RSA) e `pdf-lib@1.17.1` (só
   para LER a estrutura do PDF). Nos testes do Node vêm do `node_modules` (devDependencies da raiz).
 
-## 6. Banco — migração 0188 (0181 e 0184–0187 já usados ou reservados em outras branches)
+## 6. Banco — migração 0189 (0181, 0184–0188 já usados ou reservados em outras branches)
 
 - `certificado_assinatura`: empresa, papel, titular (nome, CPF 11 dígitos), tipo, nome no
   certificado, emissor, ICP-Brasil, série, validade (de/até), referência do .pfx, id do segredo no
@@ -169,4 +169,4 @@ diário de vencimento por e-mail/WhatsApp.
 
 ## Publicação (cada passo com o OK do Javerson)
 
-migração 0188 → função `assinar-pdf` → site → cadastro dos certificados → teste no validador do ITI.
+migração 0189 → função `assinar-pdf` → site → cadastro dos certificados → teste no validador do ITI.

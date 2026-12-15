@@ -21,8 +21,8 @@ assinar })` → DER do SignedData destacado (contentType, messageDigest, signing
    fluxo XRef; segunda assinatura preserva os bytes anteriores; PDF cifrado recusado.
 4. **Orquestração** — `_shared/assinatura/assinar.ts` (+ teste): `assinarPdf(pdf, assinantes, libs,
 agora)` aplica uma assinatura por vez; carimbo com a hora de Brasília.
-5. **Migração 0188** — tabelas, funções do Vault, bucket privado; script de conferência
-   `supabase/tests/0188_conferencia.sql` para rodar depois de aplicar.
+5. **Migração 0189** — tabelas, funções do Vault, bucket privado; script de conferência
+   `supabase/tests/0189_conferencia.sql` para rodar depois de aplicar.
 6. **Função `assinar-pdf`** — `regras.ts` (+ teste: papel, autorizados, quem gerencia, retângulo,
    CPF mascarado, nome do arquivo) e `index.ts` (ações listar, cadastrar, autorizados, remover,
    assinar); alias `assinarPdf` no `sigoClient.js`; devDependencies `node-forge` e `pdf-lib` na raiz.

@@ -13,7 +13,7 @@
  *                certificado por pedido; `sha256` é o do PDF que a pessoa abriu (o servidor só
  *                assina esse mesmo arquivo) e a resposta traz o do assinado, para o próximo pedido
  *
- * O .pfx fica no bucket privado certificados-assinatura e a senha no Vault (migração 0188);
+ * O .pfx fica no bucket privado certificados-assinatura e a senha no Vault (migração 0189);
  * nenhuma resposta devolve arquivo ou senha.
  */
 import { createAdminClient } from "../_shared/supabase-admin.ts";
