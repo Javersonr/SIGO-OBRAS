@@ -1270,6 +1270,45 @@ chama `agente_despesas_lancar` nem `agente_despesas_anexar` (e elas recusariam, 
 (fornecedor, projeto, duplicidade com o que já existe, candidatas de D6b) e devolve com `transacao_id` e
 `documento_id` nulos: é o "o que lançaria". `ligar_documento` responde 409 `modo_ensaio`. É o "sem criar nada" de D14 (T6).
 
+### 7.13 Grupo de fundo fixo (0188, revisão de 15/12)
+
+Autorização do dono (15/12): nos grupos de **fundo fixo** a pessoa manda o que **já pagou** com o dinheiro do fundo
+(cupom, nota, comprovante PIX). Ali, e só ali, o agente lança a despesa **paga**, na conta do fundo. O fechamento do
+fundo é feito depois, no SIGO, pelo filtro de conta (ou pelo nome da conta na descrição) e pelo período.
+
+- **Vínculo:** tabela `agente_despesas_fundo_fixo` (canal, `grupo_hash`, `conta_id`). Só o servidor lê e grava; o
+  gatilho exige canal e conta da mesma empresa. O grupo precisa estar também em `grupos_hash` do canal.
+- **RPC:** `agente_despesas_lancar_paga` chama `agente_despesas_lancar` e, só na despesa que acabou de criar (em aberto,
+  sem conta, sem pagamento), põe `status = 'pago'`, a conta do fundo e `data = data_vencimento = data_pagamento`.
+  Recusa (`agente_despesas:fundo_fixo`) lote de grupo sem vínculo, grupo tirado do canal, conta inativa ou apagada, e
+  lote em ensaio. Nunca toca em despesa que já existia. O gatilho do extrato grava a saída na conta do fundo.
+- **Data do pagamento:** a do comprovante (ou do cupom), se estiver entre 60 dias antes e o dia da mensagem; senão, o
+  dia da mensagem. **Forma:** `pix` quando há comprovante PIX; senão fica em branco.
+- **Montagem (`montarFundoFixo`):** cada valor (em centavos) é um gasto; cupom/nota e comprovante do mesmo valor são o
+  mesmo gasto (a nota vai como documento da despesa, o comprovante anexo). Até 5 gastos por lote (aviso
+  `fundo_fixo_gastos_demais`). Boleto ou documento a pagar sem comprovante não é gasto pago (aviso
+  `fundo_fixo_sem_comprovante`); pedido em texto também não (`fundo_fixo_so_pago`); gasto sem valor não é lançado
+  (`fundo_fixo_sem_valor`). Texto "paguei R$ ..." sem arquivo vira gasto pago no dia da mensagem.
+- **Descrição:** a legenda de quem mandou (quando há um gasto só) + a descrição do documento + ` · <nome da conta>`.
+- Fora dos grupos de fundo fixo nada muda: despesa nasce em aberto e só uma pessoa paga.
+
+### 7.14 Revisão de leitura de 15/12
+
+Erros vistos nos lançamentos de 08 a 15/12, corrigidos:
+
+- **Legenda descreve:** o texto que acompanha o arquivo (lido como conversa, ex.: "Garantia da proposta Vila Exemplo -
+  SP") vai na frente da descrição do documento quando o lote tem uma despesa só (`legendaDoTexto`). Saudação, chave,
+  CNPJ, valor, data e rótulos ("segue", "boleto", "PIX", "chave") saem. "Nota em aberto", "programação" e afins não
+  descrevem.
+- **Mesmo documento duas vezes:** dois arquivos do mesmo valor e do mesmo emitente (apólice e o boleto dela) são uma
+  despesa; fica principal o que tem código de pagamento (sem código, o boleto). Dois boletos, ou dois códigos
+  diferentes, continuam duas despesas.
+- **Chave solta:** texto que é só chave PIX/CNPJ, sem valor, sem descrição e sem arquivo, não vira despesa "A
+  COMPLETAR" (era só o dado de pagamento de um pedido anterior).
+- **Nota que chega depois:** nota fiscal sozinha sem despesa exata pelo CNPJ, mas com uma despesa do mesmo valor, sem
+  nota e com o nome do fornecedor parecido com o da nota (`nomesParecidos`), é anexada a ela em vez de virar outra
+  despesa; duas ou mais assim ficam aguardando a escolha de uma pessoa.
+
 ---
 
 ## 8. Varredura semanal (`pendencias`)

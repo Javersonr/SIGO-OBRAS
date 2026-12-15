@@ -191,7 +191,8 @@ test("texto + boleto em PDF: uma despesa, boleto anexado como documento, sufixo 
   assert.equal(d.p_anexos.length, 1);
   assert.equal(d.p_anexos[0].tipo, "documento");
   assert.equal(d.p_anexos[0].ref, arq.arquivo!.ref);
-  assert.equal(d.p_despesa.descricao, "Boleto - Fornecedor Exemplo");
+  // a legenda (lida como conversa) descreve a despesa única do lote (revisão de 15/12)
+  assert.equal(d.p_despesa.descricao, "Obra exemplo, areia");
   assert.equal(d.p_despesa.projeto_id, "p1");
   assert.equal(d.p_marcas.linha_digitavel, "00190000090123456789701234567897516560000125000");
   assert.equal(d.p_marcas.documento_favorecido, CNPJ_FORN);
@@ -409,7 +410,7 @@ test("ordem dos motivos quando o lote mistura tipos", async () => {
 });
 
 test("valor ausente: 0, A COMPLETAR, faltando valor; vários valores no texto e IA com valor: 0", async () => {
-  const t1 = "PIX pix@exemplo.com.br";
+  const t1 = "PIX pix@exemplo.com.br areia";
   const p = await montarLote(comTexto(t1, [itemTexto(t1)]));
   assert.equal(p.despesas[0].p_despesa.valor, 0);
   assert.ok(p.despesas[0].p_despesa.descricao.startsWith("A COMPLETAR — "));
@@ -429,7 +430,7 @@ test("valor da IA em lote só de texto só vale se estiver escrito no texto", as
     comTexto(t, [itemTexto(t, "pedido_em_texto", { valor_total: 1250 })])
   );
   assert.equal(ok.despesas[0].p_despesa.valor, 1250);
-  const t2 = "PIX pix@exemplo.com.br obra";
+  const t2 = "PIX pix@exemplo.com.br areia da obra";
   const nao = await montarLote(
     comTexto(t2, [itemTexto(t2, "pedido_em_texto", { valor_total: 999 })])
   );
@@ -2397,4 +2398,301 @@ test("revisão 08/12 (5ª): R$ seguido de 'dia', 'à vista' ou 'a Fulano' é din
     );
     assert.equal(d.p_despesa.valor, 1250, pedido);
   }
+});
+
+// ------------------------------------------------------------------ revisão de 15/12 (descrição, duplicadas, fundo fixo)
+
+const CNPJ_SEGURADORA = gerarCnpj("565656560001");
+const CNPJ_LOJA_FF = gerarCnpj("787878780001");
+
+test("15/12: a legenda lida como conversa vai na frente da descrição do documento", async () => {
+  const texto = "Fulana bom dia\n\nGarantia da proposta Vila Exemplo -  SP";
+  const boleto = itemArq(
+    1,
+    "documento_a_pagar",
+    {
+      tipo: "boleto",
+      valor_total: 160,
+      emitente: {
+        nome: "Seguradora Exemplo S.A.",
+        documento: CNPJ_SEGURADORA,
+        ie: null,
+        endereco: null,
+      },
+    },
+    {
+      descricao_curta: "Seguro Empresarial Exemplo",
+      pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null },
+    }
+  );
+  const p = await montarLote(comTexto(texto, [itemTexto(texto, "conversa"), boleto]));
+  assert.equal(p.despesas.length, 1);
+  assert.equal(
+    p.despesas[0].p_despesa.descricao,
+    "Garantia da proposta Vila Exemplo - SP · Seguro Empresarial Exemplo"
+  );
+  // com dois documentos, cada um com a sua descrição (o texto não é de nenhum deles)
+  const outroBoleto = itemArq(
+    2,
+    "documento_a_pagar",
+    {
+      tipo: "boleto",
+      valor_total: 300,
+      emitente: { nome: "Outra Loja Exemplo", documento: null, ie: null, endereco: null },
+    },
+    { descricao_curta: "Material elétrico" }
+  );
+  const q = await montarLote(comTexto(texto, [itemTexto(texto, "conversa"), boleto, outroBoleto]));
+  assert.equal(q.despesas.length, 2);
+  assert.equal(q.despesas[0].p_despesa.descricao.startsWith("Seguro Empresarial Exemplo"), true);
+});
+
+test("15/12: o texto do pedido vem na frente; 'nota em aberto' não descreve", async () => {
+  const texto = "Peça manutenção caminhão exemplo";
+  const doc = itemArq(
+    1,
+    "documento_a_pagar",
+    {
+      tipo: "outro",
+      valor_total: 358,
+      emitente: { nome: "Peças Exemplo", documento: null, ie: null, endereco: null },
+    },
+    { descricao_curta: "Peças automotivas (aditivo e bomba d'água)" }
+  );
+  const p = await montarLote(
+    comTexto(texto, [
+      itemTexto(
+        texto,
+        "pedido_em_texto",
+        {},
+        { descricao_curta: "Peça manutenção caminhão exemplo" }
+      ),
+      doc,
+    ])
+  );
+  assert.equal(
+    p.despesas[0].p_despesa.descricao,
+    "Peça manutenção caminhão exemplo · Peças automotivas (aditivo e bomba d'água)"
+  );
+  const t2 =
+    "Passando para verificar a nota em aberto no valor total de R$ 210,00\nPIX pix@exemplo.com.br";
+  const q = await montarLote(
+    comTexto(t2, [
+      itemTexto(t2, "pedido_em_texto", { valor_total: 210 }, { descricao_curta: "nota em aberto" }),
+    ])
+  );
+  assert.ok(!q.despesas[0].p_despesa.descricao.toLowerCase().startsWith("nota em aberto"));
+});
+
+test("15/12: a apólice e o boleto dela (mesmo valor, mesmo emitente) são uma despesa; dois boletos seguem dois", async () => {
+  const emit = {
+    nome: "Seguradora Exemplo S.A.",
+    documento: CNPJ_SEGURADORA,
+    ie: null,
+    endereco: null,
+  };
+  const apolice = itemArq(1, "documento_a_pagar", {
+    tipo: "outro",
+    valor_total: 160,
+    emitente: emit,
+  });
+  const boleto = itemArq(2, "documento_a_pagar", {
+    tipo: "boleto",
+    valor_total: 160,
+    emitente: { ...emit, nome: "SEGURADORA EXEMPLO SA", documento: null },
+  });
+  const texto = "Oportunidade Vila Exemplo";
+  const p = await montarLote(comTexto(texto, [itemTexto(texto, "conversa"), apolice, boleto]));
+  assert.equal(p.despesas.length, 1);
+  const d = p.despesas[0];
+  assert.equal(d.p_despesa.valor, 160);
+  assert.equal(d.p_despesa.forma_pagamento, "boleto");
+  assert.deepEqual(
+    d.p_anexos.map((a) => a.item).sort(),
+    [1, 2],
+    "o boleto origina, a apólice vai anexa"
+  );
+  assert.ok(!d.resumo.avisos.some((a) => a.codigo === "texto_com_varios_documentos"));
+  assert.ok(d.p_despesa.descricao.startsWith("Oportunidade Vila Exemplo"));
+  // outro valor, ou outro emitente: duas despesas
+  const outroValor = itemArq(3, "documento_a_pagar", {
+    tipo: "outro",
+    valor_total: 170,
+    emitente: emit,
+  });
+  assert.equal(
+    (await montarLote(comTexto(texto, [itemTexto(texto, "conversa"), outroValor, boleto]))).despesas
+      .length,
+    2
+  );
+});
+
+test("15/12: texto só com a chave (sem valor, sem descrição, sem arquivo) não vira despesa A COMPLETAR", async () => {
+  const cnpj = gerarCnpj("454545450001");
+  for (const t of [cnpj, `Chave PIX CNPJ: ${formatarCnpjTeste(cnpj)}`, "pix@exemplo.com.br"]) {
+    const p = await montarLote(comTexto(t, [itemTexto(t)]));
+    assert.equal(p.despesas.length, 0, t);
+    assert.equal(p.base.resultado, "ignorada", t);
+  }
+  // com o que pagar, continua sendo pedido (A COMPLETAR se não tem valor)
+  const t = `${cnpj}\nareia lavada`;
+  const q = await montarLote(comTexto(t, [itemTexto(t)]));
+  assert.equal(q.despesas.length, 1);
+  assert.equal(q.despesas[0].resumo.a_completar, true);
+});
+
+// ---------- grupo de fundo fixo ----------
+const FF = { conta_nome: "Fundo Fixo Exemplo" };
+const cupom = (
+  indice: number,
+  valor: number | null,
+  data: string | null = "2026-11-30",
+  extra = {}
+) =>
+  itemArq(
+    indice,
+    "nota_ou_recibo",
+    {
+      tipo: "cupom",
+      numero: `10${indice}`,
+      data_emissao: data,
+      valor_total: valor,
+      emitente: {
+        nome: "Restaurante Exemplo Ltda",
+        documento: CNPJ_LOJA_FF,
+        ie: null,
+        endereco: null,
+      },
+    },
+    { descricao_curta: "Refeição", ...extra }
+  );
+
+test("fundo fixo: o cupom vira despesa PAGA, com a data dele, a conta no fim da descrição e sem vencimento faltando", async () => {
+  const texto = "Almoço da equipe obra exemplo";
+  const c = cupom(1, 45.9);
+  const p = await montarLote(
+    comTexto(texto, [itemTexto(texto, "conversa"), c], {
+      fundoFixo: FF,
+      projetos: [{ id: "p1", nome: "Obra Exemplo" }],
+    })
+  );
+  assert.equal(p.despesas.length, 1);
+  const d = p.despesas[0];
+  assert.equal(d.p_despesa.valor, 45.9);
+  assert.equal(d.p_despesa.data, "2026-11-30");
+  assert.equal(d.p_despesa.data_vencimento, "2026-11-30");
+  assert.deepEqual(d.pagamento, { data_pagamento: "2026-11-30", forma_pagamento: null });
+  assert.deepEqual(d.resumo.paga, {
+    conta_nome: "Fundo Fixo Exemplo",
+    data_pagamento: "2026-11-30",
+  });
+  assert.ok(d.p_despesa.descricao.startsWith("Almoço da equipe obra exemplo"));
+  assert.ok(d.p_despesa.descricao.endsWith(" · Fundo Fixo Exemplo"));
+  assert.equal(d.p_despesa.projeto_id, "p1");
+  assert.ok(!d.resumo.faltando.includes("vencimento"));
+  assert.ok(!d.p_marcas.faltando.includes("vencimento"));
+  assert.equal(d.p_marcas.vencimento_padrao, null);
+  assert.equal(d.resumo.vencimento_informado, true);
+  // o cupom vai como documento da despesa (não como anexo comum)
+  assert.equal(d.p_anexos.length, 0);
+  assert.equal(p.documentos.length, 1);
+  assert.equal(p.documentos[0].despesa_indice, 0);
+  assert.equal(p.documentos[0].sozinho, false);
+  assert.equal(p.base.resultado, "lancada");
+});
+
+test("fundo fixo: cupom e comprovante PIX do mesmo valor são um gasto só, pago por PIX na data do comprovante", async () => {
+  const comp = itemArq(2, "comprovante_pagamento", {
+    tipo: "comprovante_pix",
+    valor_total: 45.9,
+    data_emissao: "2026-11-29",
+    emitente: { nome: "Restaurante Exemplo Ltda", documento: null, ie: null, endereco: null },
+  });
+  const p = await montarLote(entrada([cupom(1, 45.9), comp], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 1);
+  const d = p.despesas[0];
+  assert.deepEqual(d.pagamento, { data_pagamento: "2026-11-29", forma_pagamento: "pix" });
+  assert.deepEqual(
+    d.p_anexos.map((a) => a.item),
+    [2],
+    "o comprovante vai anexo"
+  );
+  assert.equal(p.documentos.length, 1);
+  assert.ok(!p.apagar_itens.includes(2));
+});
+
+test("fundo fixo: dois cupons de valores diferentes são dois gastos; mais de 5 avisa e lança os 5 primeiros", async () => {
+  const p = await montarLote(entrada([cupom(1, 45.9), cupom(2, 12)], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 2);
+  assert.deepEqual(
+    p.despesas.map((d) => d.p_despesa.valor),
+    [45.9, 12]
+  );
+  assert.deepEqual(
+    p.documentos.map((n) => n.despesa_indice),
+    [0, 1]
+  );
+  const muitos = await montarLote(
+    entrada(
+      [1, 2, 3, 4, 5, 6].map((i) => cupom(i, 10 + i)),
+      { fundoFixo: FF }
+    )
+  );
+  assert.equal(muitos.despesas.length, 5);
+  assert.ok(muitos.avisos_lote.some((a) => a.codigo === "fundo_fixo_gastos_demais" && a.no_grupo));
+});
+
+test("fundo fixo: boleto sem comprovante e pedido em texto não são gasto pago; cupom sem valor avisa", async () => {
+  const boleto = itemArq(
+    1,
+    "documento_a_pagar",
+    {
+      tipo: "boleto",
+      valor_total: 300,
+      emitente: { nome: "Loja Exemplo", documento: null, ie: null, endereco: null },
+    },
+    { pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null } }
+  );
+  const a = await montarLote(entrada([boleto], { fundoFixo: FF }));
+  assert.equal(a.despesas.length, 0);
+  assert.ok(a.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
+  assert.deepEqual(a.base, { resultado: "ignorada", motivo_ignorada: "sem_pedido" });
+  assert.ok(a.apagar_itens.includes(1));
+
+  const t = "Pagar R$ 80,00 ao borracheiro\nPIX pix@exemplo.com.br";
+  const b = await montarLote(
+    comTexto(t, [itemTexto(t, "pedido_em_texto", { valor_total: 80 })], { fundoFixo: FF })
+  );
+  assert.equal(b.despesas.length, 0);
+  assert.ok(b.avisos_lote.some((x) => x.codigo === "fundo_fixo_so_pago"));
+
+  const c = await montarLote(entrada([cupom(1, null)], { fundoFixo: FF }));
+  assert.equal(c.despesas.length, 0);
+  assert.ok(c.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_valor"));
+});
+
+test("fundo fixo: 'paguei R$ ...' sem documento vira gasto pago no dia da mensagem; data fora da janela também", async () => {
+  const t = "Paguei R$ 30,00 de estacionamento na obra";
+  const p = await montarLote(
+    comTexto(
+      t,
+      [itemTexto(t, "comprovante_pagamento", {}, { descricao_curta: "Estacionamento na obra" })],
+      { fundoFixo: FF }
+    )
+  );
+  assert.equal(p.despesas.length, 1);
+  assert.equal(p.despesas[0].p_despesa.valor, 30);
+  assert.equal(p.despesas[0].pagamento?.data_pagamento, "2026-12-01");
+  assert.ok(p.despesas[0].p_despesa.descricao.endsWith(" · Fundo Fixo Exemplo"));
+  for (const data of ["2026-12-05", "2026-09-01", "2026-02-30", null]) {
+    const q = await montarLote(entrada([cupom(1, 20, data)], { fundoFixo: FF }));
+    assert.equal(q.despesas[0].pagamento?.data_pagamento, "2026-12-01", String(data));
+  }
+});
+
+test("fora do fundo fixo nada muda: o cupom sozinho segue para D6(b), sem pagamento", async () => {
+  const p = await montarLote(entrada([cupom(1, 45.9)]));
+  assert.equal(p.despesas.length, 0);
+  assert.equal(p.documentos.length, 1);
+  assert.equal(p.documentos[0].sozinho, true);
 });

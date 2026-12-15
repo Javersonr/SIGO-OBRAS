@@ -118,7 +118,7 @@ test("INSERT repetido de documento por (lote_id, indice) devolve a linha existen
   assert.equal(b.tabela("agente_despesas_documento").length, 1);
 });
 
-test("RPC fora da lista lança; as seis passam com p_empresa_id injetado", async () => {
+test("RPC fora da lista lança; as sete passam com p_empresa_id injetado", async () => {
   const { b, c } = montar();
   // deno-lint-ignore no-explicit-any
   await assert.rejects(c.rpc("financeiro_marcar_parcela" as any, {}), codigo("rpc_nao_permitida"));
@@ -127,10 +127,10 @@ test("RPC fora da lista lança; as seis passam com p_empresa_id injetado", async
     codigo("campo_proibido")
   );
   assert.equal(b.chamadas.length, 0);
-  assert.equal(RPCS_AGENTE.length, 6);
+  assert.equal(RPCS_AGENTE.length, 7);
   for (const nome of RPCS_AGENTE) await c.rpc(nome, { p_x: 1 }).catch(() => undefined);
   const rpcs = b.chamadas.filter((x) => x.op === "rpc");
-  assert.equal(rpcs.length, 6);
+  assert.equal(rpcs.length, 7);
   for (const r of rpcs) assert.equal((r.payload as Record<string, unknown>).p_empresa_id, EMPRESA);
 });
 

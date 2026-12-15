@@ -40,6 +40,7 @@ import {
   escolherDocumento,
   formatarReais,
   limparCurto,
+  nomesParecidos,
   normalizarParaProjeto,
   tipoDoDocumento,
   type Aviso,
@@ -76,6 +77,11 @@ export interface EntradaMontagem {
   fornecedores: FornecedorCad[];
   projetos: ProjetoCad[];
   historico: { lancamentos: LancamentoHistorico[]; despesas: DespesaHistorico[] };
+  /**
+   * Grupo de fundo fixo (0188, decisão do dono de 15/12): o gasto já foi pago com o dinheiro do fundo; a despesa sai
+   * paga, na conta do fundo (o nome dela vai no fim da descrição, para o filtro do fechamento). null = grupo de pedidos.
+   */
+  fundoFixo?: { conta_nome: string } | null;
 }
 
 export interface MarcasDespesa {
@@ -116,6 +122,8 @@ export interface DespesaPlano {
    * cadastra e liga à despesa na mesma transação. null = nada a cadastrar. No ensaio a RPC não roda: nada é criado.
    */
   fornecedor_novo: FornecedorNovo | null;
+  /** Só no grupo de fundo fixo: a RPC agente_despesas_lancar_paga (0188) lança paga com estes dados. */
+  pagamento?: { data_pagamento: string | null; forma_pagamento: string | null } | null;
   resumo: {
     indice: number;
     origem: "pedido" | "nota_fiscal";
@@ -145,6 +153,8 @@ export interface DespesaPlano {
     anexos: Array<{ nome: string; tipo: string }>;
     faltando: string[];
     avisos: Aviso[];
+    /** Só no grupo de fundo fixo: a conta do fundo e a data do pagamento (no real, as que a RPC gravou). */
+    paga?: { conta_nome: string; data_pagamento: string } | null;
   };
 }
 
@@ -239,6 +249,11 @@ const NO_GRUPO = new Set([
   "parcelas_nao_conferidas",
   "parcelas_varios_favorecidos",
   "parcelas_varios_pedidos",
+  // grupo de fundo fixo (0188)
+  "fundo_fixo_sem_valor",
+  "fundo_fixo_so_pago",
+  "fundo_fixo_gastos_demais",
+  "fundo_fixo_sem_comprovante",
 ]);
 
 const MODELOS: Record<string, (p: Record<string, string>) => string> = {
@@ -324,6 +339,14 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
     `${p.n} mensagem(ns) deste lote já estava(m) em outro lote e não foi(ram) lida(s) de novo.`,
   ia_nao_leu: () =>
     "A IA não leu este pedido: a despesa saiu só com o que o código conferiu (valor, PIX copia e cola ou linha digitável). Confira antes de pagar.",
+  fundo_fixo_sem_valor: (p) =>
+    `Não achei o valor do gasto${p.nome ? ` (${p.nome})` : ""}: não lancei. Lance no SIGO.`,
+  fundo_fixo_so_pago: () =>
+    'No grupo de fundo fixo eu só lanço gasto já pago (cupom, nota, comprovante ou "paguei R$ ..."): esta mensagem não foi lançada.',
+  fundo_fixo_gastos_demais: (p) =>
+    `Vieram ${p.n} gastos juntos: lancei os 5 primeiros. Mande o resto de novo, separado.`,
+  fundo_fixo_sem_comprovante: () =>
+    "Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo só lanço o que já foi pago. Mande o comprovante junto.",
 };
 
 /** Os campos entre chaves são saneados e cortados em 80 caracteres. */
@@ -569,12 +592,81 @@ const NAO_DESCREVEM = new Set([
   "pela",
   "dos",
   "das",
+  // "nota em aberto", "programação do pagamento": a cobrança do fornecedor, não o que está sendo pago (08/12)
+  "nota",
+  "notas",
+  "fiscal",
+  "aberto",
+  "aberta",
+  "programacao",
 ]);
 
 const palavras = (s: string | null | undefined) =>
   normalizarParaProjeto(s ?? "")
     .split(" ")
     .filter(Boolean);
+
+const RE_SAUDACAO = /\b(?:bom dia|boa tarde|boa noite|oi|ola|ok|obrigad[oa]|blz|beleza)\b/;
+const RE_ABERTURA =
+  /^(?:(?:segue|seguem|boleto|nota|nf|nfe|fatura|pagar|pagamento|pix)\b[\s:,.\-–—]*)+(?:(?:d[aeo]s?|referente\s+a[o]?|ref\.?)\s+)?/i;
+
+/**
+ * A legenda que vem com o documento ("Garantia da proposta Vila Exemplo - SP", "ART da obra X"): diz a que se refere o
+ * pagamento, mas a IA lê como conversa e não dá descrição (09-14/12). Só texto curto: até 2 linhas que sobram depois
+ * de tirar saudação ("Fulana bom dia"), linha só de chave, número ou rótulo e a palavra do documento no começo
+ * ("boleto ..."). Mensagem longa (cobrança encaminhada) não é legenda.
+ */
+/** Uma linha sem chave, documento, código, dinheiro e data: só as palavras de quem escreveu. */
+function semDadosDaLinha(linha: string): string {
+  return tirarDadosDePagamento(linha)
+    .replace(/R\$\s*[\d.,]+/gi, " ")
+    .replace(/\b\d+(?:\.\d{3})*,\d{2}\b/g, " ")
+    .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, " ")
+    .replace(/\s*…\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A linha diz alguma coisa além de rótulo, chave, valor e data? */
+const linhaDescreve = (semDados: string) =>
+  palavras(semDados).some((w) => !NAO_DESCREVEM.has(w) && /[a-z]/.test(w) && w.length >= 2);
+
+// rótulos e ligações que saem das pontas da legenda ("PIX ... chave", "pagar ... dia"); "obra" e "projeto" ficam
+const PONTA_FRACA = new Set(
+  [...NAO_DESCREVEM, "dia", "em", "no", "na", "de", "do", "da", "e", "o", "a"].filter(
+    (w) => !["obra", "projeto", "razao", "social"].includes(w)
+  )
+);
+
+export function legendaDoTexto(texto: string | null | undefined): string | null {
+  const linhas: string[] = [];
+  for (const bruta of String(texto ?? "").split(/\r?\n/)) {
+    const l = bruta.replace(/[*_~]/g, " ").replace(/\s+/g, " ").trim();
+    if (!l) continue;
+    const norm = semAcento(l).toLowerCase();
+    if (RE_SAUDACAO.test(norm) && l.split(" ").length <= 4) continue;
+    const semDados = semDadosDaLinha(l);
+    if (!linhaDescreve(semDados)) continue;
+    // tira do começo e do fim os rótulos (PIX, chave, CNPJ, boleto, segue...) e a pontuação solta
+    let limpa = semDados.replace(RE_ABERTURA, "");
+    for (let i = 0; i < 8; i++) {
+      const antes = limpa;
+      limpa = limpa
+        .replace(/^[\s\-–—:;,.]+|[\s\-–—:;,.]+$/g, "")
+        .replace(/^(\S+)\s*/, (m, w: string) =>
+          PONTA_FRACA.has(normalizarParaProjeto(w)) ? "" : m
+        )
+        .replace(/\s*(\S+)$/, (m, w: string) =>
+          PONTA_FRACA.has(normalizarParaProjeto(w)) ? "" : m
+        );
+      if (limpa === antes) break;
+    }
+    if (limpa) linhas.push(limpa);
+  }
+  if (linhas.length === 0 || linhas.length > 2) return null;
+  const t = linhas.join(" - ");
+  return t.length <= 100 ? t.charAt(0).toUpperCase() + t.slice(1) : null;
+}
 
 /**
  * A descrição curta da IA só vale quando descreve o que está sendo pago: nunca o nome de um arquivo do lote
@@ -701,6 +793,11 @@ interface ParamsDespesa {
   notas: DocumentoPlano[];
   textoDizPago: boolean;
   variosDocumentos: number;
+  /**
+   * A despesa é a única do lote: o que o texto diz (a descrição da IA do texto ou a legenda curta) vai na frente da
+   * descrição do documento (09-14/12: "Garantia da proposta ..." perdia para "Seguro Empresarial ...").
+   */
+  usarLegenda?: boolean;
 }
 
 async function construirDespesa(e: EntradaMontagem, p: ParamsDespesa): Promise<DespesaPlano> {
@@ -1252,16 +1349,33 @@ async function construirDespesa(e: EntradaMontagem, p: ParamsDespesa): Promise<D
     nomesArquivos: e.itens.map((i) => i.arquivo?.nome ?? "").filter(Boolean),
     naoContam,
   };
-  const curta = tirarDadosDePagamento(
-    descricaoQueDescreve(final?.descricao_curta, ctxDescricao) ??
-      descricaoQueDescreve(p.textoFinal?.descricao_curta, ctxDescricao)
-  );
+  const curtaDoc = descricaoQueDescreve(final?.descricao_curta, ctxDescricao);
+  const curtaTexto = descricaoQueDescreve(p.textoFinal?.descricao_curta, ctxDescricao);
+  const curta = tirarDadosDePagamento(curtaDoc ?? curtaTexto);
   const docDesc = descricaoDoDocumento(docRef, [
     (docRef === doc ? p.fonte : itemAnexo)?.arquivo?.nome,
     (docRef === doc ? final : itemAnexo?.leitura?.final)?.descricao_curta,
   ]);
+  // a única despesa do lote: o que o texto diz vem na frente e o documento completa ("Garantia da proposta Vila
+  // Exemplo - SP · Seguro Empresarial Exemplo")
+  const doTexto = p.usarLegenda
+    ? tirarDadosDePagamento(
+        curtaTexto ?? descricaoQueDescreve(legendaDoTexto(textoLote), ctxDescricao)
+      )
+    : "";
+  const complemento = tirarDadosDePagamento(curtaDoc) || docDesc;
+  const jaDito = (a: string, b: string) => {
+    const n = (s: string) =>
+      semAcento(s)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+    return n(a).includes(n(b)) || n(b).includes(n(a));
+  };
   let base: string;
-  if (curta) base = curta;
+  if (doTexto)
+    base = complemento && !jaDito(doTexto, complemento) ? `${doTexto} · ${complemento}` : doTexto;
+  else if (curta) base = curta;
   else if (docDesc) base = docDesc;
   else if (p.ehNota && doc?.emitente.nome)
     base = `Nota fiscal - ${tirarDadosDePagamento(doc.emitente.nome)}`;
@@ -1552,9 +1666,40 @@ export async function montarLote(e: EntradaMontagem): Promise<PlanoLote> {
       else if (det0?.sinal) textoNaoLidoComSinal = true;
     }
   }
+  // só uma chave PIX ou um CPF/CNPJ, sem valor, sem descrição e sem arquivo (alguém completa um pedido já lançado): não
+  // é pedido novo; a despesa A COMPLETAR de R$ 0 duplicava a de antes (08 e 09/12)
+  if (
+    P &&
+    arquivos.length === 0 &&
+    soChaveSemPedido(e.textoLote, det0, item0?.leitura?.final ?? null)
+  ) {
+    P = false;
+    textoConversa = true;
+  }
   const despesasPedidoTexto = P || Pd;
   const textoFinal = item0?.leitura?.final ?? null;
   const textoDizPago = Tc && A.length > 0;
+
+  if (e.fundoFixo)
+    return montarFundoFixo(e, e.fundoFixo, {
+      item0,
+      arquivos,
+      A,
+      N,
+      C,
+      O,
+      Onl,
+      audios,
+      recusados,
+      avisosLote,
+      det0,
+      Tc,
+      P,
+      Pd,
+      textoFinal,
+      textoConversa,
+      textoNaoLidoComSinal,
+    });
 
   const apagar: number[] = [];
   const despesas: DespesaPlano[] = [];
@@ -1569,8 +1714,9 @@ export async function montarLote(e: EntradaMontagem): Promise<PlanoLote> {
   if (Tc && A.length === 0) {
     for (const i of [...O, ...C]) apagar.push(i.indice);
   } else {
-    // despesas de pedido
-    const fontes = A.slice(0, 5);
+    // despesas de pedido: o mesmo valor do mesmo emitente (apólice e o boleto dela) é uma despesa só (09/12)
+    const { principais, juntos } = juntarMesmoDocumento(A);
+    const fontes = principais.slice(0, 5);
     const anexosParaUma = (despesasCount: number) => (despesasCount === 1 ? O : []);
     if (fontes.length > 0) {
       const um = fontes.length === 1;
@@ -1586,10 +1732,11 @@ export async function montarLote(e: EntradaMontagem): Promise<PlanoLote> {
             det: det0,
             textoFinal,
             iaNaoLeu: anexosParaUma(total).some((x) => Onl.includes(x)),
-            anexosExtra: anexosParaUma(total),
+            anexosExtra: [...(juntos.get(fontes[k].indice) ?? []), ...anexosParaUma(total)],
             notas: [],
             textoDizPago,
             variosDocumentos: um ? 0 : total,
+            usarLegenda: um && !textoDizPago,
           })
         );
       }
@@ -1728,6 +1875,322 @@ export async function montarLote(e: EntradaMontagem): Promise<PlanoLote> {
     base,
     nao_lido_ia: Onl.length > 0 || Pd || textoNaoLidoComSinal,
     texto_diz_pago: Tc,
+  };
+}
+
+// ------------------------------------------------------------------ ajudantes do lote (revisão de 15/12)
+
+/**
+ * Texto só com chave PIX ou CPF/CNPJ, sem valor, sem descrição e sem nome: alguém completando um pedido já lançado
+ * (08/12: a mesma chave de uma despesa de minutos antes; 09/12: a chave de um pedido do colega). Não vira despesa.
+ */
+export function soChaveSemPedido(
+  texto: string | null,
+  det: PedidoLido | null,
+  final: LeituraFinal | null
+): boolean {
+  if (!det) return false;
+  if (det.chaves.length === 0 && det.documentos.length === 0) return false;
+  if (det.valoresTexto.length > 0 || det.copiaECola?.ok || det.linhaDigitavel?.ok) return false;
+  if (final?.valor_pedido?.valor != null) return false;
+  if (dinheiroEscrito(texto ?? "").length > 0) return false;
+  const naoContam = new Set([...palavras(final?.documento.emitente.nome), ...palavras(det.nome)]);
+  if (descricaoQueDescreve(final?.descricao_curta, { nomesArquivos: [], naoContam })) return false;
+  return !String(texto ?? "")
+    .split(/\r?\n/)
+    .some((l) => linhaDescreve(semDadosDaLinha(l.replace(/[*_~]/g, " "))));
+}
+
+/** O documento tem código de pagamento (linha digitável ou PIX copia e cola)? Devolve o código. */
+function codigoDePagamento(i: ItemMontagem): string | null {
+  const p = i.leitura?.final?.pagamento;
+  return p?.linha?.digitos ?? p?.copia?.bruto ?? null;
+}
+
+function mesmoEmitente(a: ItemMontagem, b: ItemMontagem): boolean {
+  const ea = a.leitura?.final?.documento.emitente;
+  const eb = b.leitura?.final?.documento.emitente;
+  const da = soDigitos(ea?.documento ?? "");
+  const db = soDigitos(eb?.documento ?? "");
+  if (da && db) return da === db;
+  return nomesParecidos(ea?.nome, eb?.nome);
+}
+
+/**
+ * Documentos a pagar do lote com o mesmo valor e o mesmo emitente são UMA despesa (09/12: a apólice e o boleto dela
+ * viraram duas). Fica principal o que tem código de pagamento (sem código, o boleto); o outro vai anexo. Dois boletos, ou dois códigos de
+ * pagamento diferentes, continuam duas despesas.
+ */
+export function juntarMesmoDocumento(A: ItemMontagem[]): {
+  principais: ItemMontagem[];
+  juntos: Map<number, ItemMontagem[]>;
+} {
+  const principais: ItemMontagem[] = [];
+  const juntos = new Map<number, ItemMontagem[]>();
+  const centavos = (i: ItemMontagem) => {
+    const v = i.leitura?.final?.documento.valor_total;
+    return typeof v === "number" && v > 0 ? Math.round(v * 100) : null;
+  };
+  for (const i of A) {
+    const v = centavos(i);
+    const par =
+      v === null
+        ? undefined
+        : principais.find((pr) => {
+            const ca = codigoDePagamento(pr);
+            const cb = codigoDePagamento(i);
+            const doisBoletos =
+              pr.leitura?.final?.documento.tipo === "boleto" &&
+              i.leitura?.final?.documento.tipo === "boleto";
+            return (
+              centavos(pr) === v && mesmoEmitente(pr, i) && !doisBoletos && !(ca && cb && ca !== cb)
+            );
+          });
+    if (!par) {
+      principais.push(i);
+      continue;
+    }
+    // fica principal o que tem código de pagamento; sem código, o boleto
+    const melhor = (x: ItemMontagem) =>
+      (codigoDePagamento(x) ? 2 : 0) + (x.leitura?.final?.documento.tipo === "boleto" ? 1 : 0);
+    if (melhor(i) > melhor(par)) {
+      principais[principais.indexOf(par)] = i;
+      juntos.set(i.indice, [...(juntos.get(par.indice) ?? []), par]);
+      juntos.set(par.indice, []);
+    } else juntos.set(par.indice, [...(juntos.get(par.indice) ?? []), i]);
+  }
+  return { principais, juntos };
+}
+
+// ------------------------------------------------------------------ grupo de fundo fixo (0188)
+
+interface ClassesLote {
+  item0: ItemMontagem | null;
+  arquivos: ItemMontagem[];
+  A: ItemMontagem[];
+  N: ItemMontagem[];
+  C: ItemMontagem[];
+  O: ItemMontagem[];
+  Onl: ItemMontagem[];
+  audios: ItemMontagem[];
+  recusados: number;
+  avisosLote: Aviso[];
+  det0: PedidoLido | null;
+  Tc: boolean;
+  P: boolean;
+  Pd: boolean;
+  textoFinal: LeituraFinal | null;
+  textoConversa: boolean;
+  textoNaoLidoComSinal: boolean;
+}
+
+const MAX_GASTOS = 5;
+
+/** A data lida do comprovante vale de 60 dias antes da mensagem até o dia dela; fora disso, o dia da mensagem. */
+export function dataDoGasto(lida: string | null | undefined, dataMsg: string): string {
+  if (!lida || !/^\d{4}-\d{2}-\d{2}$/.test(lida)) return dataMsg;
+  const t = Date.parse(`${lida}T12:00:00Z`);
+  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== lida) return dataMsg;
+  const msg = Date.parse(`${dataMsg}T12:00:00Z`);
+  return t > msg || t < msg - 60 * DIA_MS ? dataMsg : lida;
+}
+
+/**
+ * No grupo de fundo fixo o gasto já foi pago com o dinheiro do fundo: cada valor diferente entre cupons, notas,
+ * recibos e comprovantes é um gasto, lançado PAGO na conta do fundo, com a data do comprovante (ou da nota). O cupom e o
+ * comprovante do mesmo valor são o mesmo gasto. O valor é sempre o do documento; o texto dá a descrição e o projeto.
+ * Documento a pagar sem comprovante (boleto) e pedido em texto não são gasto pago: avisam e não lançam.
+ */
+async function montarFundoFixo(
+  e: EntradaMontagem,
+  ff: { conta_nome: string },
+  c: ClassesLote
+): Promise<PlanoLote> {
+  const avisosLote = c.avisosLote;
+  const dataMsg = dataBrasilia(e.primeiraMensagemEm);
+  const centavos = (i: ItemMontagem) => {
+    const v = i.leitura?.final?.documento.valor_total;
+    return typeof v === "number" && v > 0 && v < 10_000_000 ? Math.round(v * 100) : null;
+  };
+  const peso = (i: ItemMontagem) => (c.N.includes(i) ? 0 : c.C.includes(i) ? 1 : 2);
+  const porValor = new Map<number, ItemMontagem[]>();
+  const semValor: ItemMontagem[] = [];
+  for (const i of [...c.N, ...c.A, ...c.C].sort((a, b) => a.indice - b.indice)) {
+    const v = centavos(i);
+    if (v === null) semValor.push(i);
+    else porValor.set(v, [...(porValor.get(v) ?? []), i]);
+  }
+  let gastos = [...porValor.values()].map((g) =>
+    [...g].sort((a, b) => peso(a) - peso(b) || a.indice - b.indice)
+  );
+  // boleto ou fatura sozinho é conta a pagar, não gasto pago
+  const aPagar = gastos.filter((g) => g.every((i) => c.A.includes(i)));
+  if (aPagar.length > 0) avisosLote.push(criarAviso("fundo_fixo_sem_comprovante"));
+  gastos = gastos.filter((g) => !aPagar.includes(g));
+  if (gastos.length > MAX_GASTOS) {
+    avisosLote.push(criarAviso("fundo_fixo_gastos_demais", { n: String(gastos.length) }));
+    gastos = gastos.slice(0, MAX_GASTOS);
+  }
+  const um = gastos.length === 1;
+  const sufixo = ` · ${limparCurto(ff.conta_nome, 80)}`;
+  const despesas: DespesaPlano[] = [];
+  const documentos: DocumentoPlano[] = [];
+  let semValorAvisado = false;
+  const avisarSemValor = (i: ItemMontagem | null) => {
+    if (semValorAvisado) return;
+    semValorAvisado = true;
+    avisosLote.push(criarAviso("fundo_fixo_sem_valor", { nome: i?.arquivo?.nome ?? "" }));
+  };
+  const fechar = (desp: DespesaPlano, data: string, forma: string | null) => {
+    const descricao = desp.p_despesa.descricao.slice(0, 600 - sufixo.length).trimEnd() + sufixo;
+    const faltando = desp.resumo.faltando.filter((f) => f !== "vencimento");
+    desp.p_despesa = {
+      ...desp.p_despesa,
+      descricao,
+      data,
+      data_vencimento: data,
+      forma_pagamento: forma,
+    };
+    desp.p_marcas = { ...desp.p_marcas, faltando: [...faltando], vencimento_padrao: null };
+    desp.pagamento = { data_pagamento: data, forma_pagamento: forma };
+    desp.resumo = {
+      ...desp.resumo,
+      descricao,
+      data_vencimento: data,
+      vencimento_informado: true,
+      forma_pagamento: forma,
+      faltando,
+      // "confira antes de pagar" não vale para o que já foi pago
+      avisos: desp.resumo.avisos.filter((a) => a.codigo !== "valor_alto"),
+      paga: { conta_nome: ff.conta_nome, data_pagamento: data },
+    };
+  };
+
+  for (const g of gastos) {
+    const [principal, ...resto] = g;
+    const ehNota = c.N.includes(principal);
+    const extras = [
+      ...resto.filter((x) => !c.N.includes(x)),
+      ...(um ? [...c.O, ...semValor.filter((x) => !c.N.includes(x))] : []),
+    ];
+    const notasDoGasto = [
+      ...(ehNota ? [principal] : []),
+      ...resto.filter((x) => c.N.includes(x)),
+      ...(um ? semValor.filter((x) => c.N.includes(x)) : []),
+    ];
+    const desp = await construirDespesa(e, {
+      indice: despesas.length,
+      origem: ehNota ? "nota_fiscal" : "pedido",
+      fonte: principal,
+      ehNota,
+      textoModo: "so_projeto",
+      det: c.det0,
+      textoFinal: c.textoFinal,
+      iaNaoLeu: um && c.O.some((x) => c.Onl.includes(x)),
+      anexosExtra: extras,
+      notas: [],
+      textoDizPago: false,
+      variosDocumentos: 0,
+      usarLegenda: um,
+    });
+    if (desp.resumo.a_completar) {
+      avisarSemValor(principal);
+      continue;
+    }
+    const comprovante = g.find((x) => c.C.includes(x)) ?? null;
+    const data = dataDoGasto(
+      comprovante?.leitura?.final?.documento.data_emissao ??
+        principal.leitura?.final?.documento.data_emissao,
+      dataMsg
+    );
+    const forma =
+      comprovante?.leitura?.final?.documento.tipo === "comprovante_pix"
+        ? "pix"
+        : desp.p_despesa.forma_pagamento;
+    fechar(desp, data, forma);
+    despesas.push(desp);
+    for (const n of notasDoGasto) {
+      const nota = planoDeNota(n);
+      nota.despesa_indice = desp.indice;
+      documentos.push(nota);
+    }
+  }
+  if (gastos.length === 0 && semValor.length > 0) avisarSemValor(semValor[0]);
+
+  // texto que diz que já pagou ("paguei R$ 45,90 no almoço"), sem documento: o gasto sai do texto
+  const soTexto = porValor.size === 0 && semValor.length === 0;
+  if (soTexto && c.Tc) {
+    const desp = await construirDespesa(e, {
+      indice: 0,
+      origem: "pedido",
+      fonte: null,
+      ehNota: false,
+      textoModo: "completo",
+      det: c.det0,
+      textoFinal: c.textoFinal,
+      iaNaoLeu: false,
+      anexosExtra: c.O.filter((x) => !c.Onl.includes(x)),
+      notas: [],
+      textoDizPago: false,
+      variosDocumentos: 0,
+      usarLegenda: true,
+    });
+    if (desp.resumo.a_completar) avisarSemValor(null);
+    else {
+      fechar(desp, dataMsg, desp.p_despesa.forma_pagamento);
+      despesas.push(desp);
+    }
+  } else if (soTexto && c.P && !c.Pd) avisosLote.push(criarAviso("fundo_fixo_so_pago"));
+
+  // o que não virou anexo nem documento sai do Storage; comprovante, conversa e outro ficam só com a classe (T19)
+  const anexados = new Set(despesas.flatMap((d) => d.itens_anexados));
+  const docsItens = new Set(documentos.map((d) => d.indice));
+  const apagar = [...c.A, ...c.N, ...c.C, ...c.O]
+    .filter((i) => !anexados.has(i.indice) && !docsItens.has(i.indice))
+    .map((i) => i.indice);
+  const classesFinais: PlanoLote["classes_finais"] = [];
+  for (const i of c.arquivos) {
+    const classe = i.leitura?.final?.classe;
+    if (
+      i.estado === "lido" &&
+      classe &&
+      ["comprovante_pagamento", "conversa", "outro"].includes(classe) &&
+      !anexados.has(i.indice) &&
+      !docsItens.has(i.indice)
+    )
+      classesFinais.push({ indice: i.indice, classe });
+  }
+  if (
+    despesas.length === 0 &&
+    c.item0?.estado === "lido" &&
+    c.textoFinal &&
+    ["comprovante_pagamento", "conversa"].includes(c.textoFinal.classe)
+  )
+    classesFinais.push({ indice: 0, classe: c.textoFinal.classe });
+
+  let base: PlanoLote["base"];
+  if (despesas.length > 0) base = { resultado: "lancada", motivo_ignorada: null };
+  else if (c.Onl.length > 0 || c.textoNaoLidoComSinal || (soTexto && c.Pd))
+    base = { resultado: "nao_lido", motivo_ignorada: null };
+  else {
+    let motivo: Motivo = "conversa";
+    if (porValor.size > 0 || semValor.length > 0 || (soTexto && (c.P || c.Tc)))
+      motivo = "sem_pedido";
+    else if (c.audios.length > 0) motivo = "audio";
+    else if (c.recusados > 0) motivo = "formato";
+    base = { resultado: "ignorada", motivo_ignorada: motivo };
+  }
+
+  return {
+    despesas,
+    documentos,
+    avisos_lote: avisosLote,
+    apagar_itens: [...new Set(apagar)],
+    classes_finais: classesFinais,
+    proximo_indice: despesas.length,
+    base,
+    nao_lido_ia: c.Onl.length > 0 || c.Pd || c.textoNaoLidoComSinal,
+    texto_diz_pago: false,
   };
 }
 

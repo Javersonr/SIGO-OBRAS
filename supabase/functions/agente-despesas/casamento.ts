@@ -435,15 +435,74 @@ export type DecisaoNota =
 
 export const ehExata = (c: CandidataNota) => !!c.mesmo_documento && !!c.mesmo_valor && !c.tem_nota;
 
-/** `candidatas` = resposta da RPC; sem emitente ou sem valor lido, passe `{exatas_total: 0, candidatas: []}`. */
-export function decidirNotaSozinha(tipo: TipoDocumentoAgente, r: RespostaCandidatas): DecisaoNota {
+const SUFIXOS_EMPRESA = new Set([
+  "ltda",
+  "me",
+  "epp",
+  "eireli",
+  "sa",
+  "s",
+  "a",
+  "e",
+  "de",
+  "da",
+  "do",
+  "dos",
+  "das",
+  "comercio",
+  "industria",
+  "servicos",
+]);
+
+/**
+ * Dois nomes de empresa são da mesma: as palavras que contam do nome mais curto estão todas no mais longo ("PECAS EXEMPLO"
+ * e "PECAS EXEMPLO & ACESSORIOS LTDA"), com pelo menos uma de 4 letras ou mais.
+ */
+export function nomesParecidos(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  const ws = (s: string | null | undefined) =>
+    normalizarParaProjeto(s ?? "")
+      .split(" ")
+      .filter((w) => w && !SUFIXOS_EMPRESA.has(w));
+  const x = ws(a);
+  const y = ws(b);
+  if (x.length === 0 || y.length === 0) return false;
+  const [curto, longo] = x.length <= y.length ? [x, new Set(y)] : [y, new Set(x)];
+  return curto.some((w) => w.length >= 4) && curto.every((w) => longo.has(w));
+}
+
+/**
+ * `candidatas` = resposta da RPC; sem emitente ou sem valor lido, passe `{exatas_total: 0, candidatas: []}`.
+ * `emitenteNome`: o nome lido na nota. Nota fiscal sem despesa exata, mas com despesa de MESMO valor, sem nota e com
+ * o nome do fornecedor parecido com o da nota (lançada antes só com o nome, sem CPF/CNPJ que case): é a mesma compra
+ * (09/12, a NF da peça virou uma segunda despesa). Uma só → anexa; duas ou mais → aguarda a escolha de uma pessoa.
+ */
+export function decidirNotaSozinha(
+  tipo: TipoDocumentoAgente,
+  r: RespostaCandidatas,
+  emitenteNome: string | null = null
+): DecisaoNota {
   if (r.exatas_total === 1) {
     const exata = r.candidatas.find(ehExata);
     if (exata) return { acao: "anexar", transacao_id: exata.transacao_id };
     return { acao: "aguardando", candidatas: r.candidatas };
   }
   if (r.exatas_total >= 2) return { acao: "aguardando", candidatas: r.candidatas.filter(ehExata) };
-  if (tipo === "nota_fiscal") return { acao: "criar_despesa" };
+  if (tipo === "nota_fiscal") {
+    const mesmaCompra = r.candidatas.filter(
+      (c) =>
+        !!c.mesmo_valor &&
+        !c.mesmo_documento &&
+        !c.tem_nota &&
+        nomesParecidos(c.fornecedor_nome, emitenteNome)
+    );
+    if (mesmaCompra.length === 1)
+      return { acao: "anexar", transacao_id: mesmaCompra[0].transacao_id };
+    if (mesmaCompra.length > 1) return { acao: "aguardando", candidatas: mesmaCompra };
+    return { acao: "criar_despesa" };
+  }
   return { acao: "aguardando", candidatas: r.candidatas };
 }
 

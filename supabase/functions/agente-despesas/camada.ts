@@ -31,6 +31,8 @@ export const TABELAS_LEITURA = [
   "agente_despesas_item",
   "agente_despesas_lancamento",
   "agente_despesas_documento",
+  "agente_despesas_fundo_fixo",
+  "conta_financeira",
 ] as const;
 export type TabelaLeitura = (typeof TABELAS_LEITURA)[number];
 
@@ -43,6 +45,7 @@ export type TabelaGravacao = (typeof TABELAS_GRAVACAO)[number];
 
 export const RPCS_AGENTE = [
   "agente_despesas_lancar",
+  "agente_despesas_lancar_paga",
   "agente_despesas_anexar",
   "agente_despesas_descartar",
   "agente_despesas_candidatas_nota",
@@ -59,6 +62,7 @@ const SEM_EXCLUSAO_LOGICA = new Set<string>([
   "agente_despesas_item",
   "agente_despesas_lancamento",
   "agente_despesas_documento",
+  "agente_despesas_fundo_fixo",
 ]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROIBIDOS_INSERT = ["created_at", "deleted_at"];

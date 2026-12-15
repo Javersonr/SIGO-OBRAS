@@ -670,6 +670,26 @@ const resumoCandidata = (c: CandidataNota) => ({
   tem_nota: c.tem_nota,
 });
 
+/**
+ * O grupo do lote é de fundo fixo (0188)? Devolve o nome da conta do fundo. O vínculo existe mas a conta sumiu: ainda é
+ * fundo fixo (o lançamento pago é recusado pela RPC; nunca cai para "em aberto").
+ */
+async function fundoFixoDoLote(
+  d: Dependencias,
+  lote: Linha
+): Promise<{ conta_nome: string } | null> {
+  if (!d.config.grupos_hash.includes(lote.grupo_hash)) return null;
+  const vinculos = await d.camada.lerLinhas<Linha>("agente_despesas_fundo_fixo", "conta_id", (q) =>
+    q.eq("config_id", d.config.id).eq("grupo_hash", lote.grupo_hash)
+  );
+  if (vinculos.length === 0) return null;
+  const conta = await d.camada.porId<Linha>("conta_financeira", vinculos[0].conta_id, "id,nome");
+  return { conta_nome: limparNomeConta(conta?.nome) };
+}
+
+const limparNomeConta = (s: unknown) =>
+  (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, 80) : "") || "Fundo fixo";
+
 async function concluirLote(
   d: Dependencias,
   e: { lote_id: string; forcar: boolean }
@@ -713,6 +733,7 @@ async function concluirLote(
     .map((i) => i.leitura?.final?.documento?.chave)
     .filter((c): c is string => typeof c === "string" && /^[0-9]{44}$/.test(c));
   const historico = await carregarHistorico(d, lote, fornecedores, chavesNfe);
+  const fundoFixo = await fundoFixoDoLote(d, lote);
 
   const entrada: EntradaMontagem = {
     loteId: lote.id,
@@ -739,6 +760,7 @@ async function concluirLote(
       numero_contrato: p.numero_contrato ?? null,
     })),
     historico,
+    fundoFixo,
   };
   const plano = await montarLote(entrada);
 
@@ -754,13 +776,7 @@ async function concluirLote(
 
   const lancar = async (desp: DespesaPlano) => {
     if (!real) return; // ensaio: nada gravado, nenhum fornecedor cadastrado (criado_agora fica false)
-    const r = await camada.rpc<{
-      transacao_id: string;
-      chave_nfe_descartada?: boolean;
-      fornecedor_id?: string | null;
-      fornecedor_nome?: string | null;
-      fornecedor_criado?: boolean;
-    }>("agente_despesas_lancar", {
+    const params = {
       p_lote_id: lote.id,
       p_indice: desp.indice,
       // o favorecido fora do cadastro vai junto: a RPC (0186) acha pelo CPF/CNPJ ou cadastra, na mesma transação
@@ -769,8 +785,32 @@ async function concluirLote(
         : desp.p_despesa,
       p_anexos: desp.p_anexos.map((a) => ({ ref: a.ref, nome: a.nome, tipo: a.tipo })),
       p_marcas: desp.p_marcas,
-    });
+    };
+    type Lancada = {
+      transacao_id: string;
+      chave_nfe_descartada?: boolean;
+      fornecedor_id?: string | null;
+      fornecedor_nome?: string | null;
+      fornecedor_criado?: boolean;
+      paga?: { conta_nome?: string | null; data_pagamento?: string | null } | null;
+    };
+    // grupo de fundo fixo: a RPC da 0188 confere o grupo do lote e lança paga na conta do fundo
+    const r = fundoFixo
+      ? await camada.rpc<Lancada>("agente_despesas_lancar_paga", {
+          ...params,
+          p_pagamento: desp.pagamento ?? { data_pagamento: null, forma_pagamento: null },
+        })
+      : await camada.rpc<Lancada>("agente_despesas_lancar", params);
     desp.resumo.transacao_id = r.transacao_id;
+    if (fundoFixo) {
+      desp.resumo.paga =
+        r.paga && typeof r.paga.data_pagamento === "string"
+          ? {
+              conta_nome: limparNomeConta(r.paga.conta_nome),
+              data_pagamento: r.paga.data_pagamento,
+            }
+          : null;
+    }
     if (r.chave_nfe_descartada) desp.resumo.avisos.push(criarAviso("chave_nfe_repetida"));
     if (r.fornecedor_id) {
       desp.resumo.fornecedor = {
@@ -886,7 +926,8 @@ async function concluirLote(
       doc.tipo,
       semExata
         ? { exatas_total: 0, candidatas: rc.candidatas ?? [] }
-        : { ...rc, candidatas: rc.candidatas ?? [] }
+        : { ...rc, candidatas: rc.candidatas ?? [] },
+      doc.emitente_nome
     );
     if (decisao.acao === "criar_despesa" && proximo >= MAX_DESPESAS) {
       decisao = { acao: "aguardando", candidatas: rc.candidatas ?? [] };
@@ -1194,6 +1235,7 @@ export async function executarAcao(
 /** Para o teste: o ensaio nunca chama as RPCs de gravação. */
 export const RPCS_DE_GRAVACAO = [
   "agente_despesas_lancar",
+  "agente_despesas_lancar_paga",
   "agente_despesas_anexar",
   "agente_despesas_descartar",
 ];

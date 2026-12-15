@@ -761,3 +761,112 @@ test("concluir_lote no ensaio: o fornecedor fora do cadastro não é criado", as
   });
   assert.ok(c.despesas[0].faltando.includes("fornecedor"));
 });
+
+// ------------------------------------------------------------------ grupo de fundo fixo (0188)
+
+const CUPOM = bruto("nota_ou_recibo", {
+  tipo: "cupom",
+  numero: "77",
+  data_emissao: "2026-11-30",
+  valor_total: 45.9,
+  emitente: { nome: "Restaurante Exemplo", documento: CNPJ_FORN, ie: null, endereco: null },
+});
+const CONTA_FF = "00000000-0000-4000-8000-0000000000f1";
+
+async function cenarioFundoFixo(
+  conta: Record<string, unknown> = {},
+  modo: "real" | "ensaio" = "real"
+) {
+  const s = await cenario(modo);
+  s.b.tabela("conta_financeira").push({
+    id: CONTA_FF,
+    empresa_id: EMPRESA,
+    nome: "Fundo Fixo Exemplo",
+    tipo: "Fundo Fixo",
+    ativo: true,
+    deleted_at: null,
+    ...conta,
+  });
+  s.b.tabela("agente_despesas_fundo_fixo").push({
+    config_id: CONFIG,
+    empresa_id: EMPRESA,
+    grupo_hash: await hashGrupo(GRUPO),
+    conta_id: CONTA_FF,
+  });
+  s.ia.arquivo = CUPOM;
+  return s;
+}
+
+test("fundo fixo: o cupom vira despesa paga na conta do fundo, pela RPC da 0188, com a nota anexada", async () => {
+  const s = await cenarioFundoFixo();
+  const id = await loteLido(s, "a", [await s.arquivo("M1", 1)], [PDF(1)]);
+  const c = corpo(await s.concluir(id));
+  assert.equal(c.resultado, "lancada");
+  assert.equal(c.despesas.length, 1);
+  assert.deepEqual(c.despesas[0].paga, {
+    conta_nome: "Fundo Fixo Exemplo",
+    data_pagamento: "2026-11-30",
+  });
+  const rpcs = s.b.chamadas.filter((x) => x.op === "rpc").map((x) => x.tabela);
+  assert.ok(rpcs.includes("agente_despesas_lancar_paga"));
+  assert.ok(!rpcs.includes("agente_despesas_lancar"), "nunca o lançamento em aberto");
+  const pl = s.b.chamadas.find((x) => x.tabela === "agente_despesas_lancar_paga")!
+    .payload as Record<string, any>;
+  assert.deepEqual(pl.p_pagamento, { data_pagamento: "2026-11-30", forma_pagamento: null });
+  assert.ok(String(pl.p_despesa.descricao).endsWith(" · Fundo Fixo Exemplo"));
+  const [tx] = s.b.tabela("transacao_financeira");
+  assert.equal(tx.status, "pago");
+  assert.equal(tx.conta_id, CONTA_FF);
+  assert.equal(tx.data_pagamento, "2026-11-30");
+  // a nota foi para a despesa (D6(a)), sem perguntar candidatas
+  assert.equal(c.documentos.length, 1);
+  assert.equal(c.documentos[0].situacao, "anexado");
+  assert.equal(c.documentos[0].transacao_id, tx.id);
+  assert.ok(!rpcs.includes("agente_despesas_candidatas_nota"));
+});
+
+test("fundo fixo: grupo sem vínculo segue o caminho normal (em aberto); vínculo de outro canal não vale", async () => {
+  const s = await cenario("real");
+  s.b.tabela("agente_despesas_fundo_fixo").push({
+    config_id: "00000000-0000-4000-8000-0000000000c2",
+    empresa_id: EMPRESA,
+    grupo_hash: await hashGrupo(GRUPO),
+    conta_id: CONTA_FF,
+  });
+  const id = await loteLido(
+    s,
+    "a",
+    [s.msg("M1", { texto: TEXTO_PIX }), await s.arquivo("M2", 1)],
+    [PDF(1)]
+  );
+  const c = corpo(await s.concluir(id));
+  assert.equal(c.despesas.length, 1);
+  assert.equal(c.despesas[0].paga ?? null, null);
+  const rpcs = s.b.chamadas.filter((x) => x.op === "rpc").map((x) => x.tabela);
+  assert.ok(rpcs.includes("agente_despesas_lancar"));
+  assert.ok(!rpcs.includes("agente_despesas_lancar_paga"));
+  assert.equal(s.b.tabela("transacao_financeira")[0].status, "em_aberto");
+});
+
+test("fundo fixo: conta inativa — a RPC recusa e nada vira despesa em aberto no lugar", async () => {
+  const s = await cenarioFundoFixo({ ativo: false });
+  const id = await loteLido(s, "a", [await s.arquivo("M1", 1)], [PDF(1)]);
+  const r = await s.concluir(id);
+  assert.notEqual(r.status, 200);
+  assert.equal(s.b.tabela("transacao_financeira").length, 0);
+  const rpcs = s.b.chamadas.filter((x) => x.op === "rpc").map((x) => x.tabela);
+  assert.ok(!rpcs.includes("agente_despesas_lancar"));
+});
+
+test("fundo fixo no ensaio: nada é gravado; a resposta mostra o gasto como ficaria", async () => {
+  const s2 = await cenarioFundoFixo({}, "ensaio");
+  const id = await loteLido(s2, "a", [await s2.arquivo("M1", 1)], [PDF(1)]);
+  const c = corpo(await s2.concluir(id));
+  assert.equal(c.despesas.length, 1);
+  assert.equal(s2.b.tabela("transacao_financeira").length, 0);
+  assert.equal(escritasFinanceiras(s2.b).length, 0);
+  assert.equal(c.despesas[0].paga.conta_nome, "Fundo Fixo Exemplo");
+  assert.ok(
+    !s2.b.chamadas.some((x) => x.op === "rpc" && x.tabela.startsWith("agente_despesas_lancar"))
+  );
+});

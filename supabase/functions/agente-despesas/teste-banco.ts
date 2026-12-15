@@ -659,6 +659,46 @@ export function rpcsDoAgente(
       },
     };
   };
+  // 0188: o lote é de um grupo de fundo fixo ainda ligado ao canal, com a conta viva → lança e marca paga
+  b.rpcs.agente_despesas_lancar_paga = (p) => {
+    const lote = b.tabela("agente_despesas_lote").find((l) => l.id === p.p_lote_id);
+    if (!lote || lote.empresa_id !== p.p_empresa_id) return erro("lote_nao_encontrado");
+    const vinculo = b
+      .tabela("agente_despesas_fundo_fixo")
+      .find((v) => v.config_id === lote.config_id && v.grupo_hash === lote.grupo_hash);
+    const conta = vinculo
+      ? b
+          .tabela("conta_financeira")
+          .find((c) => c.id === vinculo.conta_id && !c.deleted_at && c.ativo !== false)
+      : null;
+    if (!conta) return erro("fundo_fixo");
+    const r = b.rpcs.agente_despesas_lancar(p);
+    if (r.error) return r;
+    const lancada = r.data as Linha;
+    const tx = b.tabela("transacao_financeira").find((x) => x.id === lancada.transacao_id)!;
+    const pg = (p.p_pagamento ?? {}) as Linha;
+    if (lancada.criada && tx.status === "em_aberto" && !tx.conta_id) {
+      const data = pg.data_pagamento ?? String(lote.primeira_mensagem_em).slice(0, 10);
+      Object.assign(tx, {
+        status: "pago",
+        conta_id: conta.id,
+        conta_nome: conta.nome,
+        data_pagamento: data,
+        data,
+        data_vencimento: data,
+        forma_pagamento: pg.forma_pagamento ?? tx.forma_pagamento ?? null,
+      });
+    }
+    return {
+      data: {
+        ...lancada,
+        paga:
+          tx.status === "pago"
+            ? { conta_nome: tx.conta_nome, data_pagamento: tx.data_pagamento }
+            : null,
+      },
+    };
+  };
   b.rpcs.agente_despesas_anexar = (p) => {
     const doc = b
       .tabela("agente_despesas_documento")
