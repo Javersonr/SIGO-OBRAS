@@ -624,6 +624,9 @@ const palavras = (s: string | null | undefined) =>
     .filter(Boolean);
 
 const RE_SAUDACAO = /\b(?:bom dia|boa tarde|boa noite|oi|ola|ok|obrigad[oa]|blz|beleza)\b/;
+// a despedida no fim ("Segue boleto. Bom fim de semana", "bom trabalho") não descreve nada
+const RE_DESPEDIDA =
+  /(?:^|[.!,;]\s*|\s)(?:(?:bom|boa|otimo|otima)\s+(?:fim de semana|final de semana|trabalho|semana|descanso|feriado|dia|tarde|noite)|obrigad[oa]|grat[oa]|valeu|abracos?|abs)\b[\s.!]*$/;
 const RE_ABERTURA =
   /^(?:(?:segue|seguem|boleto|nota|nf|nfe|fatura|pagar|pagamento|pix)\b[\s:,.\-–—]*)+(?:(?:d[aeo]s?|referente\s+a[o]?|ref\.?)\s+)?/i;
 
@@ -708,11 +711,23 @@ const RE_COMO_VAI = /^(?:tudo bem|tudo bom|td bem|como vai|como vao)\b[\s?,!.;:-
 // "Ag 1234 cc 98765-4", "Banco 001 agência 1234 conta 5678-9": o rótulo seguido logo do número (dado bancário). Sai
 // da linha do rótulo até o fim; "Conta de luz", "Banco de capacitores 300 kvar" não casam (revisão de 15/12)
 const RE_DADO_BANCARIO =
-  /\b(?:ag|agencia|cc|c\/c|conta(?: corrente| poupanca)?|banco)\b\.?\s*(?:n[o.]?\s*)?[:.\-]?\s*\d{3,}[\s\S]*$/;
+  /\b(?:(?:ag|agencia|cc|c\/c|conta(?: corrente| poupanca)?|banco)\b\.?\s*(?:n[o.]?\s*)?[:.\-]?\s*\d{3,}|op\s*\d{3}\b|conta (?:corrente|poupanca)\b)[\s\S]*$/;
+// o nome do banco logo antes da agência e da conta ("Banco do Brasil ag 1234", "Itaú conta 5678-9") sai junto
+const RE_SO_BANCO =
+  /^(?:pix\s+)?(?:(?:banco(?: do brasil)?|bb|itau|bradesco|caixa(?: economica(?: federal)?)?|cef|santander|nubank|inter|sicoob|sicredi|c6(?: bank)?|safra|btg|mercado pago|pagbank|pagseguro|picpay)\s*[-–—:,]?\s*)+$/;
+const RE_NOME_DE_BANCO =
+  /(?:\b(?:banco(?: do brasil)?|bb|itau|bradesco|caixa(?: economica(?: federal)?)?|cef|santander|nubank|inter|sicoob|sicredi|c6(?: bank)?|safra|btg|mercado pago|pagbank|pagseguro|picpay)\s*[-–—:,]?\s*)+$/;
 // depois da saudação com pontuação ("Boa tarde! Cimento, areia"), a palavra com vírgula só é vocativo se o resto
-// começa como conversa ("Bom dia, Fulana, segue o boleto")
+// começa como conversa ou pedido ("Bom dia, Fulana, segue o boleto", "Bom dia, Maria, boleto do aluguel"), se é
+// tratamento ("Seu Joao,") ou se termina em exclamação ("Bom dia, Pedro! Frete")
 const RE_DEPOIS_DO_VOCATIVO =
-  /^(?:segue|seguem|tudo|td|como|por favor|favor|pode|poderia|preciso|precisa|pagar|paga|consegue|me)\b/;
+  /^(?:segue|seguem|tudo|td|como|por favor|favor|pode|poderia|preciso|precisa|pagar|paga|consegue|me|o|a|os|as|aqui|em anexo|anexo|estou|envio|referente|boleto|nota|nf|fatura|pix|comprovante|recibo)\b/;
+const RE_TRATAMENTO = /^(?:seu|dona|sr|sra|dr|dra)\b/;
+/** O resto da linha continua uma lista ("areia e brita", "areia, brita"): a palavra antes é item, não nome. */
+const continuaLista = (resto: string) => {
+  const r = semAcento(resto).toLowerCase().trim();
+  return !RE_DEPOIS_DO_VOCATIVO.test(r) && /,|\se\s/.test(r);
+};
 
 /** Tira do começo da linha a saudação, o vocativo que vem depois dela e o "tudo bem?". */
 function semSaudacao(l: string): string {
@@ -726,11 +741,20 @@ function semSaudacao(l: string): string {
       // se a saudação já terminou em pontuação, só quando o resto começa como conversa (senão é o 1º item da lista)
       const pontuada = /[,!.;:]\s*$/.test(m[0]);
       const voc = /^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?\s*[,!.;:]+\s*/u.exec(r);
+      // "Bom dia, Fulana, ..." (a saudação segue com vírgula): é nome, a menos que o resto continue uma lista
+      // ("Boa tarde, Cimento, areia e brita"); "Bom dia. Combustível, caminhão" (a frase acabou): só com abertura
+      const vocNorm = voc ? semAcento(voc[0]).toLowerCase() : "";
+      const resto = voc ? r.slice(voc[0].length) : "";
       if (
         voc &&
-        (!pontuada || RE_DEPOIS_DO_VOCATIVO.test(semAcento(r.slice(voc[0].length)).toLowerCase()))
+        (!pontuada ||
+          (/,\s*$/.test(m[0]) && !continuaLista(resto)) ||
+          RE_DEPOIS_DO_VOCATIVO.test(semAcento(resto).toLowerCase()) ||
+          RE_TRATAMENTO.test(vocNorm) ||
+          /^\p{Lu}\S*\s+\p{Lu}/u.test(voc[0]) ||
+          /!/.test(voc[0]))
       )
-        r = r.slice(voc[0].length);
+        r = resto;
       continue;
     }
     const c = RE_COMO_VAI.exec(norm);
@@ -762,7 +786,10 @@ export function legendaDoTexto(texto: string | null | undefined): string | null 
     if (
       k === 0 &&
       /^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?[,!.]?$/u.test(l0) &&
-      (/[,!]$/.test(l0) ||
+      (((/!$/.test(l0) ||
+        (/,$/.test(l0) &&
+          (/^\p{Lu}/u.test(proxima) || RE_DEPOIS_DO_VOCATIVO.test(proximaNorm) || !proxima))) &&
+        !continuaLista(proxima)) ||
         RE_SAUDACAO_INICIO.test(proximaNorm) ||
         (/^(?:segue|seguem)\b/.test(proximaNorm) && linhaDescreve(semDadosDaLinha(proxima))))
     )
@@ -773,7 +800,17 @@ export function legendaDoTexto(texto: string | null | undefined): string | null 
       .replace(/R\$\s*[\d.,]+/gi, " ")
       .replace(/\b\d+(?:\.\d{3})*,\d{2}\b/g, " ");
     const banco = RE_DADO_BANCARIO.exec(semAcento(semValor).toLowerCase());
-    const l = (banco ? semValor.slice(0, banco.index) : l0sem).trim();
+    let l = (banco ? semValor.slice(0, banco.index) : l0sem).trim();
+    if (banco) {
+      const nome = RE_NOME_DE_BANCO.exec(semAcento(l).toLowerCase());
+      if (nome) l = l.slice(0, nome.index).trim();
+    }
+    // a linha só com o nome do banco ("Banco Inter", "Pix Itaú") e a despedida no fim saem
+    if (RE_SO_BANCO.test(semAcento(l).toLowerCase())) continue;
+    for (let i = 0; i < 2; i++) {
+      const d = RE_DESPEDIDA.exec(semAcento(l).toLowerCase());
+      if (d) l = l.slice(0, d.index).trim();
+    }
     if (!l) continue;
     const semDados = semDadosDaLinha(l);
     if (!linhaDescreve(semDados)) continue;
@@ -2071,15 +2108,17 @@ function mesmoPagamento(a: ItemMontagem, b: ItemMontagem): boolean {
   const cb = codigoDePagamento(b);
   if (ca && cb) return ca === cb;
   if (ehBoleto(a) && ehBoleto(b)) return false;
-  if (ehCobranca(a) || ehCobranca(b)) return true;
   const da = a.leitura?.final?.documento;
   const db = b.leitura?.final?.documento;
   const difere = (x: string | null | undefined, y: string | null | undefined) =>
     !!x && !!y && x !== y;
-  return (
-    !difere(da?.numero, db?.numero) &&
-    !difere(da?.vencimentos?.[0]?.data, db?.vencimentos?.[0]?.data)
-  );
+  // vencimentos lidos diferentes: contas de meses diferentes (a fatura de dezembro e o boleto de novembro)
+  const vencA = da?.vencimentos?.[0]?.data ?? a.leitura?.final?.pagamento?.linha?.vencimento;
+  const vencB = db?.vencimentos?.[0]?.data ?? b.leitura?.final?.pagamento?.linha?.vencimento;
+  if (difere(vencA, vencB)) return false;
+  // números diferentes separam duas faturas; o boleto tem número próprio (o da apólice é outro)
+  if (!ehBoleto(a) && !ehBoleto(b) && difere(da?.numero, db?.numero)) return false;
+  return true;
 }
 
 /**
@@ -2282,7 +2321,11 @@ async function montarFundoFixo(
   //    comprovante é compra faturada, ainda a pagar; sozinha, é conta a pagar
   const aPagar: ItemMontagem[] = [];
   for (const a of emOrdem(c.A)) {
-    const v = centavos(a);
+    // o boleto sem o valor lido: o da linha digitável
+    const valorLinha = a.leitura?.final?.pagamento?.linha?.valor;
+    const v =
+      centavos(a) ??
+      (typeof valorLinha === "number" && valorLinha > 0 ? Math.round(valorLinha * 100) : null);
     const cod = codigoDePagamento(a);
     const paga =
       gastos.find((g) => g.comp && !!cod && codigoDePagamento(g.comp) === cod) ??
@@ -2295,14 +2338,24 @@ async function montarFundoFixo(
       paga.cobrancas.push(a);
       // o comprovante pagou o boleto pela linha (com juros ou desconto, a outro CNPJ): a nota do valor do boleto é a
       // mesma compra — entra no gasto do comprovante em vez de virar outro gasto pago
+      // (o boleto pode ser de uma parcela: as duplicatas da nota trazem o valor dele, ou o boleto é do mesmo CNPJ)
       if (paga.notas.length === 0 && v !== null) {
+        const cnpjBoleto = cnpjDoItem(a);
+        const temParcela = (g: GastoFundo) =>
+          g.notas.some(
+            (n) =>
+              (!!cnpjBoleto && cnpjBoleto.length === 14 && cnpjDoItem(n) === cnpjBoleto) ||
+              (n.leitura?.final?.documento.vencimentos ?? []).some(
+                (x) => Math.round(Number(x.valor) * 100) === v
+              )
+          );
         const daNota = gastos.find(
           (g) =>
             g !== paga &&
             !g.comp &&
             g.cobrancas.length === 0 &&
             g.notas.length > 0 &&
-            g.centavos === v
+            (g.centavos === v || temParcela(g))
         );
         if (daNota) {
           paga.notas = daNota.notas;
@@ -2332,7 +2385,29 @@ async function montarFundoFixo(
   if (compSolos.length > 0 && notasSolas.length > 0) {
     const [k, n] = [compSolos[0], notasSolas[0]];
     const razao = k.centavos / n.centavos;
-    if (compSolos.length === 1 && notasSolas.length === 1 && razao >= 0.8 && razao <= 1.25) {
+    // CNPJ lido no comprovante e outro em todas as notas (o PIX foi ao posto, o cupom é do restaurante): não é a mesma
+    // compra. CPF (o dono, a maquininha de pessoa física) ou nada lido pode ser. Sem boleto, a data do cupom é a do
+    // pagamento: datas lidas diferentes também separam
+    const docK = cnpjDoItem(k.comp!);
+    const cnpjsDiferentes =
+      !!docK &&
+      docK.length === 14 &&
+      n.notas.every((x) => {
+        const d = cnpjDoItem(x);
+        return !!d && d !== docK;
+      }) &&
+      !n.cobrancas.some((x) => cnpjDoItem(x) === docK);
+    const dataK = k.comp!.leitura?.final?.documento.data_emissao ?? null;
+    const dataN = n.notas[0].leitura?.final?.documento.data_emissao ?? null;
+    const datasDiferentes = n.cobrancas.length === 0 && !!dataK && !!dataN && dataK !== dataN;
+    if (
+      compSolos.length === 1 &&
+      notasSolas.length === 1 &&
+      razao >= 0.8 &&
+      razao <= 1.25 &&
+      !cnpjsDiferentes &&
+      !datasDiferentes
+    ) {
       n.comp = k.comp;
       n.cobrancas.push(...k.cobrancas);
       if (k.centavos !== n.centavos) n.valorNota = n.centavos;
@@ -2383,6 +2458,10 @@ async function montarFundoFixo(
     const mesmoDoc = desp.resumo.avisos.some((a) => a.codigo === "possivel_duplicada_documento");
     const difere = (x: string | null | undefined, y: string | null | undefined) =>
       !!x && !!y && x !== y;
+    const numero = (x: string | null | undefined) =>
+      (x ?? "").replace(/\D/g, "").replace(/^0+/, "") || null;
+    const meuNumero = numero(desp.p_despesa.numero_documento);
+    const minhaChave = desp.p_despesa.chave_nfe || null;
     const mesmoGasto =
       !!e.remetente.hash &&
       e.historico.lancamentos.some(
@@ -2393,10 +2472,18 @@ async function montarFundoFixo(
           Math.round(l.valor * 100) === cent &&
           !!l.data &&
           l.data.slice(0, 10) === data &&
-          // outro número, outra chave ou outro favorecido: é outro gasto (pedágio de ida e de volta)
-          !difere(l.numero_documento, desp.p_despesa.numero_documento) &&
-          !difere(l.chave_nfe, desp.p_despesa.chave_nfe) &&
-          !difere(l.documento_favorecido, desp.p_marcas.documento_favorecido)
+          // outro número ou outra chave (lidos nos dois): outro gasto (o pedágio de ida e o de volta). O favorecido só
+          // separa dois gastos SEM número nem chave (dois PIX do mesmo valor a pessoas diferentes): o comprovante do
+          // PIX à maquininha e, noutro lote, o cupom da loja são o mesmo gasto (revisão de 15/12)
+          !difere(numero(l.numero_documento), meuNumero) &&
+          !difere(l.chave_nfe || null, minhaChave) &&
+          !(
+            !meuNumero &&
+            !minhaChave &&
+            !numero(l.numero_documento) &&
+            !l.chave_nfe &&
+            difere(l.documento_favorecido, desp.p_marcas.documento_favorecido)
+          )
       );
     if (!mesmoDoc && !mesmoGasto) return false;
     avisosLote.push(

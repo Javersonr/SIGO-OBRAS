@@ -327,7 +327,7 @@ console.log("grupo de fundo fixo só com canal e conta da mesma empresa: OK");
   const r2 = await lancarPaga(E1, l2, 0, { data_pagamento: "2026-12-13", com_prova: true });
   assert.equal(await tem(r2.transacao_id), false);
   // só de texto, com uma foto que não é prova anexada (com_prova ausente ou false): não conta
-  for (const com_prova of [false, undefined, "sim"]) {
+  for (const com_prova of [false, undefined, "sim", "true", 1]) {
     const l3 = await lote(E1, cfg1, GRUPO_FF);
     const r3 = await lancarPaga(
       E1,

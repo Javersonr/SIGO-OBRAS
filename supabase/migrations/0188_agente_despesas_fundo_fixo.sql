@@ -164,7 +164,7 @@ begin
        and t.conta_id is null;
     get diagnostics v_n = row_count;
     if v_n = 1 then
-      if coalesce(p_pagamento ->> 'com_prova', '') = 'true' then
+      if jsonb_typeof(p_pagamento -> 'com_prova') = 'boolean' and (p_pagamento ->> 'com_prova')::boolean then
         update public.agente_despesas_lancamento l
            set prova_no_fundo = true
          where l.transacao_id = v_tx and l.empresa_id = p_empresa_id;
