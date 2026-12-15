@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { Search, Filter, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
