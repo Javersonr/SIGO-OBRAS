@@ -172,8 +172,10 @@ Idioma do projeto: **português do Brasil** (textos de tela, comentários, commi
   RLS e servidor. Aba/função nova de permissão entra em `ESTRUTURA_PERMISSOES`
   (`components/shared/PermissoesGranularesEditor.jsx`).
 - Toasts: `import { toast } from "sonner"`. Padrão de dados: `useEffect` + `sigo.entities` + `useState` (não
-  introduza React Query nem react-hook-form). Não há `AlertDialog` pronto; `Select`/`Popover` dentro de `Dialog` precisam
-  de `className="z-[9999]"`. Página pública entra em `publicPages` do `Layout.jsx`.
+  introduza React Query nem react-hook-form). Não há `AlertDialog` pronto. O `Dialog` fica na camada `z-[9999]`, e
+  `Select`, `Popover` e `DropdownMenu` já abrem na `z-[10000]` (`components/ui`): funcionam dentro de qualquer janela
+  sem `className` extra; não passe uma camada menor no `className` deles. Página pública entra em `publicPages` do
+  `Layout.jsx`.
 - Testes: Vitest em ambiente **node, sem DOM** (`apps/web/vitest.config.js`, só `src/**/*.test.{js,jsx}`). Lógica nova
   vai para `src/lib/<nome>.js` com `src/lib/<nome>.test.js` (`import { describe, it, expect } from "vitest"`); a lib
   pura não importa `@/api/sigoClient`.
