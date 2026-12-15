@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ALTURA_CARIMBO,
+  assinaturasMarcadas,
+  LARGURA_MINIMA_CARIMBO,
   LARGURA_CARIMBO,
   linhasDaJanela,
   localizarAssinaturas,
@@ -145,6 +147,39 @@ describe("localizarAssinaturas", () => {
     expect((r.c1.rect[0] + r.c1.rect[2]) / 2).toBeCloseTo(432.5, 0);
   });
 
+  it("três blocos lado a lado: os carimbos estreitam e não se cobrem", () => {
+    const pagina = {
+      numero: 1,
+      ...A4,
+      itens: [
+        item("ANA PRIMEIRA", 95, 300, 75),
+        item("BIA SEGUNDA", 262, 300, 70),
+        item("CIDA TERCEIRA", 425, 300, 80),
+      ],
+    };
+    const r = localizarAssinaturas(
+      [pagina],
+      [
+        { id: "a", titular_nome: "Ana Primeira" },
+        { id: "b", titular_nome: "Bia Segunda" },
+        { id: "c", titular_nome: "Cida Terceira" },
+      ]
+    );
+    const rs = ["a", "b", "c"].map((k) => r[k].rect);
+    const cruza = (x, y) => x[0] < y[2] && y[0] < x[2] && x[1] < y[3] && y[1] < x[3];
+    expect(cruza(rs[0], rs[1]) || cruza(rs[1], rs[2]) || cruza(rs[0], rs[2])).toBe(false);
+    for (const x of rs) {
+      expect(x[2] - x[0]).toBeGreaterThanOrEqual(LARGURA_MINIMA_CARIMBO);
+      expect(x[2] - x[0]).toBeLessThan(LARGURA_CARIMBO);
+    }
+    expect(Object.keys(r.a)).toEqual(["pagina", "rect", "por"]);
+  });
+
+  it("um bloco só: carimbo na largura cheia", () => {
+    const r = localizarAssinaturas([declaracao()], [FULANA]);
+    expect(r.c1.rect[2] - r.c1.rect[0]).toBe(LARGURA_CARIMBO);
+  });
+
   it("aceita cargo curto junto do nome na mesma linha", () => {
     const pagina = {
       numero: 1,
@@ -191,16 +226,38 @@ describe("linhasDaJanela e pedidoDeAssinatura", () => {
     expect(l.map((x) => x.marcadoInicial)).toEqual([true, false, false, false]);
   });
 
-  it("pedido só com os marcados que podem assinar; o não achado vai sem posição", () => {
+  it("marcadas só as que podem assinar; o não achado vai sem posição", () => {
     const l = linhasDaJanela(certs, achados);
-    expect(pedidoDeAssinatura("arq", l, new Set(["a", "b", "c", "d"]))).toEqual({
-      acao: "assinar",
-      arquivo_id: "arq",
-      assinaturas: [
-        { certificado_id: "a", pagina: 2, rect: [1, 2, 3, 4] },
-        { certificado_id: "b", pagina: null, rect: null },
+    expect(assinaturasMarcadas(l, new Set(["a", "b", "c", "d"]))).toEqual([
+      { certificado_id: "a", pagina: 2, rect: [1, 2, 3, 4] },
+      { certificado_id: "b", pagina: null, rect: null },
+    ]);
+  });
+
+  it("pedido de UMA assinatura com o hash do PDF lido", () => {
+    expect(pedidoDeAssinatura("arq", "ab", { certificado_id: "a", pagina: 2, rect: null })).toEqual(
+      {
+        acao: "assinar",
+        arquivo_id: "arq",
+        sha256: "ab",
+        assinaturas: [{ certificado_id: "a", pagina: 2, rect: null }],
+      }
+    );
+  });
+
+  it("dois certificados no mesmo bloco: só o primeiro vem marcado", () => {
+    const mesmo = { pagina: 1, rect: [10, 10, 200, 54], por: "nome" };
+    const l = linhasDaJanela(
+      [
+        { id: "cpf", posso_usar: true, situacao: "valido" },
+        { id: "cnpj", posso_usar: true, situacao: "valido" },
       ],
-    });
+      { cpf: mesmo, cnpj: { ...mesmo } }
+    );
+    expect(l.map((x) => [x.estado, x.marcadoInicial])).toEqual([
+      ["achado", true],
+      ["achado", false],
+    ]);
   });
 });
 

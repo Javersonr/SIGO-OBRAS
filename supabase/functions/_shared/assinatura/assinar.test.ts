@@ -1,9 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ajustarRetangulo, assinarPdf, retanguloPadrao, type Assinante } from "./assinar.ts";
+import {
+  ajustarRetangulo,
+  assinarPdf,
+  posicaoLivre,
+  retanguloPadrao,
+  type Assinante,
+} from "./assinar.ts";
 import { abrirPfx } from "./certificado.ts";
 import {
   ErroPdf,
+  lerPdf,
+  lerTrailer,
   prepararAssinatura,
   secaoDeReferencias,
   ultimoStartxref,
@@ -233,4 +241,133 @@ test("ajustarRetangulo mantém o carimbo dentro da página", () => {
 
 test("retanguloPadrao respeita a origem da página (MediaBox deslocada)", () => {
   assert.deepEqual(retanguloPadrao({ x: 10, y: 20, width: 595, height: 842 }), [379, 62, 569, 106]);
+});
+
+const cruzam = (a: number[], b: number[]) =>
+  a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+test("dois sem lugar achado: o segundo fica ao lado do primeiro, sem cobrir", async () => {
+  const b = { ...segundoAssinante(), pagina: null, rect: null };
+  const { bytes } = await assinarPdf(
+    await pdfDeTeste(),
+    [assinante({ pagina: null, rect: null }), b],
+    libs,
+    AGORA
+  );
+  const ra = (await conferirAssinatura(bytes, "SIGO_cert-a", false)).rect;
+  const rb = (await conferirAssinatura(bytes, "SIGO_cert-b")).rect;
+  assert.equal(cruzam(ra, rb), false);
+  assert.equal(Math.round(rb[1]), Math.round(ra[1]), "na mesma altura");
+  assert.ok(rb[2] <= ra[0], "à esquerda do primeiro");
+});
+
+test("mesmo bloco para dois certificados: o segundo vai para o lado", async () => {
+  const b = {
+    ...segundoAssinante(),
+    rect: [200, 300, 390, 340] as [number, number, number, number],
+  };
+  const { bytes } = await assinarPdf(await pdfDeTeste(), [assinante(), b], libs, AGORA);
+  const ra = (await conferirAssinatura(bytes, "SIGO_cert-a", false)).rect;
+  const rb = (await conferirAssinatura(bytes, "SIGO_cert-b")).rect;
+  assert.deepEqual(ra, [200, 300, 390, 340]);
+  assert.equal(cruzam(ra, rb), false);
+  assert.deepEqual(rb, [394, 300, 584, 340]);
+});
+
+test("assinatura em outro pedido também desvia da que o PDF já tem", async () => {
+  const um = (
+    await assinarPdf(await pdfDeTeste(), [assinante({ pagina: null, rect: null })], libs, AGORA)
+  ).bytes;
+  const b = { ...segundoAssinante(), pagina: null, rect: null };
+  const dois = (await assinarPdf(um, [b], libs, AGORA)).bytes;
+  const ra = (await conferirAssinatura(dois, "SIGO_cert-a", false)).rect;
+  const rb = (await conferirAssinatura(dois, "SIGO_cert-b")).rect;
+  assert.equal(cruzam(ra, rb), false);
+});
+
+test("posicaoLivre: sem lugar dos lados, sobe; sem lugar nenhum, fica", () => {
+  const caixa = { x: 0, y: 0, width: 200, height: 200 };
+  assert.deepEqual(posicaoLivre([10, 10, 190, 50], [[10, 10, 190, 50]], caixa), [10, 54, 190, 94]);
+  assert.deepEqual(posicaoLivre([10, 10, 190, 50], [[0, 0, 200, 200]], caixa), [10, 10, 190, 50]);
+  assert.deepEqual(posicaoLivre([10, 10, 50, 50], [], caixa), [10, 10, 50, 50]);
+});
+
+test("página com CropBox: o carimbo fica dentro da área visível", async () => {
+  const doc = await pdfLib.PDFDocument.create();
+  const p = doc.addPage([595.28, 841.89]);
+  p.setCropBox(50, 100, 400, 500);
+  const { bytes } = await assinarPdf(
+    await doc.save({ useObjectStreams: false }),
+    [assinante({ pagina: 1, rect: null })],
+    libs,
+    AGORA
+  );
+  const r = (await conferirAssinatura(bytes, "SIGO_cert-a")).rect;
+  assert.ok(r[0] >= 50 && r[2] <= 450 && r[1] >= 100 && r[3] <= 600, `fora do CropBox: ${r}`);
+});
+
+test("lerTrailer segue o /Prev: acha o /Info e o /ID de seções anteriores", async () => {
+  const um = (await assinarPdf(await pdfDeTeste({ comId: true }), [assinante()], libs, AGORA))
+    .bytes;
+  // tira o /Info e o /ID só do trailer novo
+  const texto = latin1.decode(um);
+  const ini = texto.lastIndexOf("trailer");
+  const cauda = texto
+    .slice(ini)
+    .replace(/ \/Info \d+ \d+ R/, "")
+    .replace(/ \/ID \[[^\]]*\]/, "");
+  const semInfo = new Uint8Array([...(texto.slice(0, ini) + cauda)].map((c) => c.charCodeAt(0)));
+  const r = lerTrailer(semInfo, ultimoStartxref(semInfo));
+  assert.match(r.info ?? "", /^\d+ 0 R$/);
+  assert.match(r.id ?? "", /^\[ ?<[0-9A-Fa-f]+> ?<[0-9A-Fa-f]+> ?\]$/);
+  assert.equal(r.cifrado, false);
+});
+
+test("XRef em fluxo: /Info e /ID vêm do dicionário do fluxo, mesmo se o pdf-lib não tiver", async () => {
+  const original = await pdfDeTeste({ fluxo: true, comId: true });
+  const lido = lerTrailer(original, ultimoStartxref(original));
+  assert.ok(lido.info && lido.id, "o pdf-lib grava /Info e /ID no fluxo");
+  const doc = await lerPdf(original, pdfLib);
+  delete doc.context.trailerInfo.Info;
+  delete doc.context.trailerInfo.ID;
+  const p = await prepararAssinatura(
+    original,
+    {
+      pagina: 1,
+      rect: [100, 100, 290, 144],
+      nomeCampo: "SIGO_x",
+      nomeAssinante: "X",
+      dataPdf: "D:20261215143012-03'00'",
+      aparencia: { largura: 190, altura: 44, conteudo: "q Q" },
+    },
+    pdfLib,
+    doc
+  );
+  const novo = latin1.decode(p.bytes.subarray(original.length));
+  assert.ok(novo.includes(`/Info ${lido.info}`), "mantém o /Info");
+  assert.ok(novo.includes(`/ID ${lido.id}`), "mantém o /ID");
+});
+
+test("/Encrypt numa seção anterior: PDF_CIFRADO mesmo que o pdf-lib não perceba", async () => {
+  const original = await pdfDeTeste();
+  const texto = latin1.decode(original).replace("trailer\n<<", "trailer\n<<\n/Encrypt 1 0 R");
+  const cifrado = new Uint8Array([...texto].map((c) => c.charCodeAt(0)));
+  assert.equal(lerTrailer(cifrado, ultimoStartxref(cifrado)).cifrado, true);
+  const doc = await pdfLib.PDFDocument.load(original, { updateMetadata: false });
+  await assert.rejects(
+    prepararAssinatura(
+      cifrado,
+      {
+        pagina: 1,
+        rect: [100, 100, 290, 144],
+        nomeCampo: "SIGO_x",
+        nomeAssinante: "X",
+        dataPdf: "D:20261215143012-03'00'",
+        aparencia: { largura: 190, altura: 44, conteudo: "q Q" },
+      },
+      pdfLib,
+      doc
+    ),
+    (e: unknown) => e instanceof ErroPdf && e.codigo === "PDF_CIFRADO"
+  );
 });

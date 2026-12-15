@@ -215,13 +215,30 @@ function mesmaChave(cert: any, chave: any): boolean {
  * certificado correspondente).
  */
 export function abrirPfx(bytes: Uint8Array, senha: string, forge: Forge): CertificadoAberto {
+  const der = paraBinario(bytes);
   // deno-lint-ignore no-explicit-any
-  let p12: any;
+  let p12: any = null;
+  let erro: unknown = null;
   try {
-    const asn1 = forge.asn1.fromDer(paraBinario(bytes));
-    p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, senha);
+    p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), false, senha);
   } catch (e) {
-    const msg = String((e as Error)?.message ?? e);
+    erro = e;
+  }
+  // Senha com acento: o MAC (senha em UCS-2) conferiu, mas a chave ou os certificados não abriram.
+  // O OpenSSL 3 e o Windows (AES-256) cifram com a senha em UTF-8; o forge usa um byte por
+  // caractere. Tenta de novo com a senha em UTF-8, sem o MAC (que já conferiu com a senha certa).
+  const msgErro = String((erro as Error)?.message ?? erro ?? "");
+  if (!p12 && /[^\x00-\x7f]/.test(senha) && !/MAC/.test(msgErro)) {
+    try {
+      const asn1 = forge.asn1.fromDer(der);
+      if (Array.isArray(asn1.value) && asn1.value.length > 2) asn1.value = asn1.value.slice(0, 2);
+      p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, forge.util.encodeUtf8(senha));
+    } catch {
+      // fica o erro da primeira tentativa
+    }
+  }
+  if (!p12) {
+    const msg = msgErro;
     if (/password|MAC could not be verified/i.test(msg)) {
       throw new ErroCertificado("SENHA_ERRADA", "Senha do certificado errada");
     }

@@ -90,7 +90,13 @@ export async function lerPdf(bytes: Uint8Array, pdfLib: PdfLib): Promise<any> {
       `Não consegui ler o PDF (${String((e as Error)?.message ?? e).slice(0, 120)})`
     );
   }
-  if (doc.isEncrypted) {
+  let cifradoNoTrailer = false;
+  try {
+    cifradoNoTrailer = lerTrailer(bytes, ultimoStartxref(bytes)).cifrado;
+  } catch {
+    // sem startxref: prepararAssinatura recusa depois
+  }
+  if (doc.isEncrypted || cifradoNoTrailer) {
     throw new ErroPdf("PDF_CIFRADO", "O PDF está protegido por senha e não pode ser assinado");
   }
   return doc;
@@ -115,6 +121,93 @@ export function secaoDeReferencias(
   const depois = classica ? texto.slice(Math.max(0, texto.indexOf("trailer"))) : texto;
   const m = depois.match(/\/Size\s+(\d+)/);
   return { classica, size: m ? Number(m[1]) : null };
+}
+
+/**
+ * Dicionário "<< … >>" que começa em `inicio` (ou no primeiro "<<" depois dele), com os
+ * dicionários de dentro; strings "(…)" e "<hex>" não contam. null se não fechar.
+ */
+export function dicionarioEm(texto: string, inicio: number): string | null {
+  const ini = texto.indexOf("<<", inicio);
+  if (ini < 0) return null;
+  let nivel = 0;
+  for (let i = ini; i < texto.length; i++) {
+    const c = texto[i];
+    if (c === "(") {
+      // string literal: parênteses equilibrados e escapes com "\"
+      let prof = 1;
+      for (i++; i < texto.length && prof > 0; i++) {
+        if (texto[i] === "\\") i++;
+        else if (texto[i] === "(") prof++;
+        else if (texto[i] === ")") prof--;
+      }
+      i--;
+    } else if (c === "<" && texto[i + 1] === "<") {
+      nivel++;
+      i++;
+    } else if (c === ">" && texto[i + 1] === ">") {
+      nivel--;
+      i++;
+      if (nivel === 0) return texto.slice(ini, i + 1);
+    } else if (c === "<") {
+      const fim = texto.indexOf(">", i);
+      if (fim < 0) return null;
+      i = fim;
+    }
+  }
+  return null;
+}
+
+/** Dicionário do trailer (tabela clássica) ou do fluxo XRef da seção em `offset`. */
+function dicionarioDaSecao(bytes: Uint8Array, offset: number): string | null {
+  if (!(offset >= 0 && offset < bytes.length)) return null;
+  // seções de atualização são pequenas; a tabela clássica do arquivo original pode ser grande
+  let texto = latin1.decode(bytes.subarray(offset, Math.min(bytes.length, offset + 65536)));
+  const classica = /^\s*xref/.test(texto);
+  let onde = classica ? texto.indexOf("trailer") : 0;
+  if (classica && onde < 0) {
+    texto = latin1.decode(bytes.subarray(offset));
+    onde = texto.indexOf("trailer");
+    if (onde < 0) return null;
+  }
+  let dic = dicionarioEm(texto, onde);
+  if (!dic && texto.length < bytes.length - offset) {
+    dic = dicionarioEm(latin1.decode(bytes.subarray(offset)), onde);
+  }
+  return dic;
+}
+
+export interface TrailerLido {
+  /** "n g R" do /Info e o "[<…> <…>]" do /ID, na primeira seção da cadeia que tiver. */
+  info: string | null;
+  id: string | null;
+  /** Alguma seção da cadeia tem /Encrypt: PDF cifrado. */
+  cifrado: boolean;
+}
+
+/**
+ * Lê /Info, /ID e /Encrypt direto dos trailers, da seção em `offset` para trás (/Prev). O pdf-lib
+ * 1.17 guarda o trailer do ÚLTIMO fluxo XRef na ordem do arquivo, que num PDF linearizado não é o
+ * que vale: confiar nele perde o /Info e o /ID e pode não ver o /Encrypt.
+ */
+export function lerTrailer(bytes: Uint8Array, offset: number): TrailerLido {
+  const r: TrailerLido = { info: null, id: null, cifrado: false };
+  const vistos = new Set<number>();
+  let atual: number | null = offset;
+  for (let passo = 0; atual !== null && passo < 32 && !vistos.has(atual); passo++) {
+    vistos.add(atual);
+    const dic = dicionarioDaSecao(bytes, atual);
+    if (!dic) break;
+    if (/\/Encrypt[\s/<\d]/.test(dic)) r.cifrado = true;
+    r.info ??= dic.match(/\/Info\s+(\d+\s+\d+\s+R)/)?.[1] ?? null;
+    r.id ??=
+      dic
+        .match(/\/ID\s*(\[\s*<[0-9A-Fa-f\s]*>\s*<[0-9A-Fa-f\s]*>\s*\])/)?.[1]
+        ?.replace(/\s+/g, " ") ?? null;
+    const prev = dic.match(/\/Prev\s+(\d+)/);
+    atual = prev ? Number(prev[1]) : null;
+  }
+  return r;
 }
 
 function textoDoNome(pdfLib: PdfLib, v: unknown): string {
@@ -213,6 +306,10 @@ export async function prepararAssinatura(
 
   const prev = ultimoStartxref(original);
   const secao = secaoDeReferencias(original, prev);
+  const trailer = lerTrailer(original, prev);
+  if (trailer.cifrado) {
+    throw new ErroPdf("PDF_CIFRADO", "O PDF está protegido por senha e não pode ser assinado");
+  }
   let proximo = Math.max(secao.size ?? 0, ctx.largestObjectNumber + 1);
   const novo = () => proximo++;
 
@@ -306,8 +403,11 @@ export async function prepararAssinatura(
     texto += `${o.n} ${o.g} obj\n${o.corpo}\nendobj\n`;
   }
 
-  const info = ctx.trailerInfo.Info ? ` /Info ${ctx.trailerInfo.Info.toString()}` : "";
-  const id = ctx.trailerInfo.ID ? ` /ID ${ctx.trailerInfo.ID.toString()}` : "";
+  // /Info e /ID lidos do próprio trailer (o do pdf-lib pode ser o de outra seção); o dele fica de reserva
+  const infoTexto = trailer.info ?? ctx.trailerInfo.Info?.toString() ?? null;
+  const idTexto = trailer.id ?? ctx.trailerInfo.ID?.toString() ?? null;
+  const info = infoTexto ? ` /Info ${infoTexto}` : "";
+  const id = idTexto ? ` /ID ${idTexto}` : "";
   const raiz = ` /Root ${refRaiz.toString()}`;
 
   if (secao.classica) {

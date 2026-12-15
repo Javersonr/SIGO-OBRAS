@@ -13,7 +13,11 @@ export const PAPEIS: Record<string, string> = {
 
 export const LIMITE_PFX = 100 * 1024;
 export const LIMITE_PDF = 20 * 1024 * 1024;
-export const MAX_ASSINATURAS = 4;
+/**
+ * Uma assinatura por pedido: o servidor tem cerca de 2 s de CPU por pedido e só abrir um PDF de
+ * 20 MB leva 0,4 a 0,7 s. A tela assina um certificado de cada vez, em sequência.
+ */
+export const MAX_ASSINATURAS = 1;
 export const BUCKET_CERTIFICADOS = "certificados-assinatura";
 export const BUCKET_ARQUIVOS = "anexos-oportunidade";
 /** A partir de quantos dias para vencer o cartão avisa. */
@@ -98,6 +102,8 @@ export function bytesDoBase64(b64: unknown): Uint8Array | null {
 
 export interface PedidoAssinatura {
   arquivo_id: string;
+  /** SHA-256 (hex) do PDF que a pessoa abriu na janela: o servidor só assina esse mesmo arquivo. */
+  sha256: string;
   assinaturas: { certificado_id: string; pagina: number | null; rect: Retangulo | null }[];
 }
 
@@ -109,10 +115,17 @@ export function validarPedidoAssinatura(
 ): { pedido: PedidoAssinatura } | { erro: string } {
   const arquivo = String(body.arquivo_id ?? "");
   if (!UUID.test(arquivo)) return { erro: "Arquivo inválido" };
+  const sha = String(body.sha256 ?? "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha)) return { erro: "Abra o documento de novo para assinar" };
   const lista = body.assinaturas;
   if (!Array.isArray(lista) || lista.length === 0) return { erro: "Escolha quem assina" };
   if (lista.length > MAX_ASSINATURAS) {
-    return { erro: `No máximo ${MAX_ASSINATURAS} assinaturas por vez` };
+    return {
+      erro:
+        MAX_ASSINATURAS === 1
+          ? "Uma assinatura por vez"
+          : `No máximo ${MAX_ASSINATURAS} assinaturas por vez`,
+    };
   }
   const vistos = new Set<string>();
   const assinaturas: PedidoAssinatura["assinaturas"] = [];
@@ -142,7 +155,7 @@ export function validarPedidoAssinatura(
     }
     assinaturas.push({ certificado_id: id, pagina, rect });
   }
-  return { pedido: { arquivo_id: arquivo, assinaturas } };
+  return { pedido: { arquivo_id: arquivo, sha256: sha, assinaturas } };
 }
 
 /** O arquivo é PDF pelos primeiros bytes ("%PDF-" no primeiro 1 KB, como os leitores aceitam). */

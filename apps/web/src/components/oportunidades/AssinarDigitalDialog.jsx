@@ -1,9 +1,11 @@
 /**
  * "Assinar digitalmente" (aba Arquivos da oportunidade): lê o PDF no navegador, acha o bloco de
  * assinatura de cada titular (nome ou CPF embaixo do traço) e pede ao servidor a assinatura A1
- * (função assinar-pdf). O certificado e a senha nunca chegam ao navegador.
+ * (função assinar-pdf), um certificado por pedido. Cada pedido leva o SHA-256 do PDF que a janela
+ * leu (ou o que o pedido anterior devolveu): o servidor só assina esse mesmo arquivo. O
+ * certificado e a senha nunca chegam ao navegador.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FileSignature, Loader2, ShieldCheck } from "lucide-react";
 import { sigo, resolveStorageUrl } from "@/api/sigoClient";
@@ -17,8 +19,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { linhasDaJanela, pedidoDeAssinatura } from "@/lib/assinatura-digital";
-import { localizarNoPdf } from "@/lib/assinatura-digital-pdf";
+import { assinaturasMarcadas, linhasDaJanela, pedidoDeAssinatura } from "@/lib/assinatura-digital";
+import { localizarNoPdf, sha256Hex } from "@/lib/assinatura-digital-pdf";
 
 const TEXTO_ESTADO = {
   achado: (l) =>
@@ -43,6 +45,8 @@ export default function AssinarDigitalDialog({ arquivo, open, onOpenChange, onAs
   const [linhas, setLinhas] = useState([]);
   const [marcados, setMarcados] = useState(() => new Set());
   const [assinando, setAssinando] = useState(false);
+  // SHA-256 do PDF que a janela leu
+  const hashRef = useRef("");
 
   useEffect(() => {
     if (!open || !arquivo) return;
@@ -52,6 +56,7 @@ export default function AssinarDigitalDialog({ arquivo, open, onOpenChange, onAs
     setAviso("");
     setLinhas([]);
     setMarcados(new Set());
+    hashRef.current = "";
     (async () => {
       try {
         const { data } = await sigo.functions.invoke("assinarPdf", { acao: "listar" });
@@ -64,9 +69,17 @@ export default function AssinarDigitalDialog({ arquivo, open, onOpenChange, onAs
           );
           return;
         }
+        let bytes;
+        try {
+          bytes = await bytesDoArquivo(arquivo.url);
+        } catch (e) {
+          if (vivo) setErro("Não consegui abrir o documento: " + (e?.message || "erro"));
+          return;
+        }
+        hashRef.current = await sha256Hex(bytes);
         let achados = {};
         try {
-          achados = (await localizarNoPdf(await bytesDoArquivo(arquivo.url), certificados)).achados;
+          achados = (await localizarNoPdf(bytes, certificados)).achados;
         } catch (e) {
           console.warn("[Assinatura] leitura do PDF:", e?.message || e);
           if (vivo) {
@@ -90,11 +103,8 @@ export default function AssinarDigitalDialog({ arquivo, open, onOpenChange, onAs
     };
   }, [open, arquivo]);
 
-  const pedido = useMemo(
-    () => (arquivo ? pedidoDeAssinatura(arquivo.id, linhas, marcados) : null),
-    [arquivo, linhas, marcados]
-  );
-  const quantos = pedido?.assinaturas.length || 0;
+  const escolhidas = useMemo(() => assinaturasMarcadas(linhas, marcados), [linhas, marcados]);
+  const quantos = escolhidas.length;
 
   const alternar = (id, marcar) =>
     setMarcados((s) => {
@@ -104,28 +114,44 @@ export default function AssinarDigitalDialog({ arquivo, open, onOpenChange, onAs
       return n;
     });
 
+  const nomeDe = (id) => linhas.find((l) => l.certificado.id === id)?.certificado.titular_nome;
+
+  // um certificado por pedido, em sequência; para no primeiro erro (o que já assinou fica)
   const assinar = async () => {
-    if (!quantos || assinando) return;
+    if (!quantos || assinando || !arquivo || !hashRef.current) return;
     setAssinando(true);
+    let feitas = 0;
+    let falha = "";
     try {
-      const { data } = await sigo.functions.invoke("assinarPdf", pedido);
-      if (data?.success === false) throw new Error(data.error);
-      if (!data?.assinados) {
-        toast.info(data?.mensagem || "Este arquivo já tinha essas assinaturas");
-      } else {
-        toast.success(
-          data.assinados === 1 ? "Documento assinado" : `${data.assinados} assinaturas feitas`
-        );
+      for (const a of escolhidas) {
+        try {
+          const { data } = await sigo.functions.invoke(
+            "assinarPdf",
+            pedidoDeAssinatura(arquivo.id, hashRef.current, a)
+          );
+          if (data?.success === false) throw new Error(data.error);
+          if (data?.sha256) hashRef.current = data.sha256;
+          feitas += data?.assinados || 0;
+        } catch (e) {
+          falha = `${nomeDe(a.certificado_id) || "certificado"}: ${e?.message || "erro"}`;
+          break;
+        }
       }
+      if (feitas) {
+        toast.success(feitas === 1 ? "Documento assinado" : `${feitas} assinaturas feitas`);
+      } else if (!falha) {
+        toast.info("Este arquivo já tinha essas assinaturas");
+      }
+      if (falha) toast.error("Não foi possível assinar — " + falha);
       onOpenChange?.(false);
-      try {
-        await onAssinado?.();
-      } catch (err) {
-        console.error("Erro ao recarregar os arquivos depois da assinatura:", err);
-        toast.error("Documento assinado, mas a lista não atualizou. Atualize a página.");
+      if (feitas) {
+        try {
+          await onAssinado?.();
+        } catch (err) {
+          console.error("Erro ao recarregar os arquivos depois da assinatura:", err);
+          toast.error("Documento assinado, mas a lista não atualizou. Atualize a página.");
+        }
       }
-    } catch (e) {
-      toast.error("Não foi possível assinar: " + (e?.message || "erro"));
     } finally {
       setAssinando(false);
     }

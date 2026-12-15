@@ -107,6 +107,49 @@ export function pfxDeTeste(
   return { bytes, senha, cert, ac: raiz };
 }
 
+/**
+ * .pfx como o OpenSSL 3 e o Windows gravam com senha acentuada: chave em AES-256 com a senha em
+ * UTF-8 e MAC com a senha em UCS-2 (o que o PKCS#12 manda). `comMac: false` grava sem MAC.
+ */
+export function pfxSenhaUtf8(senha: string, comMac = true) {
+  const { cert, chave, ac: raiz } = certificadoDeTeste({ cn: "SENHA ACENTUADA TESTE:12345678909" });
+  const semMac = forge.pkcs12.toPkcs12Asn1(chave, [cert, raiz], forge.util.encodeUtf8(senha), {
+    algorithm: "aes256",
+    useMac: false,
+  });
+  // relê do DER: o forge deixa um item vazio no lugar do MAC
+  const pfx = asn1.fromDer(asn1.toDer(semMac).getBytes());
+  if (comMac) {
+    const safeDer = pfx.value[1].value[1].value[0].value as string;
+    const sal = forge.random.getBytesSync(8);
+    const voltas = 2048;
+    const sha1 = forge.md.sha1.create();
+    const chaveMac = forge.pkcs12.generateKey(senha, new forge.util.ByteBuffer(sal), 3, voltas, 20);
+    const hmac = forge.hmac.create();
+    hmac.start(sha1, chaveMac);
+    hmac.update(safeDer);
+    const U = asn1.Class.UNIVERSAL;
+    const T = asn1.Type;
+    pfx.value.push(
+      asn1.create(U, T.SEQUENCE, true, [
+        asn1.create(U, T.SEQUENCE, true, [
+          asn1.create(U, T.SEQUENCE, true, [
+            asn1.create(U, T.OID, false, asn1.oidToDer(forge.pki.oids.sha1).getBytes()),
+            asn1.create(U, T.NULL, false, ""),
+          ]),
+          asn1.create(U, T.OCTETSTRING, false, hmac.digest().getBytes()),
+        ]),
+        asn1.create(U, T.OCTETSTRING, false, sal),
+        asn1.create(U, T.INTEGER, false, asn1.integerToDer(voltas).getBytes()),
+      ])
+    );
+  }
+  const bin = asn1.toDer(pfx).getBytes();
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes, senha };
+}
+
 /** e-CPF de teste: CPF fictício válido em formato (não é de ninguém). */
 export const CPF_TESTE = "12345678909";
 export const NOME_TESTE = "FULANA DE TAL TESTE";

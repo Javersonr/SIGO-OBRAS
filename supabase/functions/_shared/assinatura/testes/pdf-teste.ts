@@ -12,7 +12,13 @@ const latin1 = new TextDecoder("latin1");
 
 /** PDF A4 com `paginas` páginas; `fluxo` = tabela de referências em fluxo XRef (objetos comprimidos). */
 export async function pdfDeTeste(
-  o: { paginas?: number; fluxo?: boolean; comCampo?: boolean; textos?: string[] } = {}
+  o: {
+    paginas?: number;
+    fluxo?: boolean;
+    comCampo?: boolean;
+    textos?: string[];
+    comId?: boolean;
+  } = {}
 ): Promise<Uint8Array> {
   const doc = await pdfLib.PDFDocument.create();
   const n = o.paginas ?? 2;
@@ -23,6 +29,11 @@ export async function pdfDeTeste(
   if (o.comCampo) {
     const campo = doc.getForm().createTextField("observacao");
     campo.addToPage(doc.getPage(0), { x: 50, y: 600, width: 200, height: 20 });
+  }
+  if (o.comId) {
+    // o pdf-lib não grava /ID sozinho; PDFs de outros programas quase sempre têm
+    const id = pdfLib.PDFHexString.of("0A1B2C3D4E5F60718293A4B5C6D7E8F9");
+    doc.context.trailerInfo.ID = doc.context.obj([id, id]);
   }
   return await doc.save({ useObjectStreams: o.fluxo === true });
 }

@@ -5,6 +5,12 @@
 import { carregarPdfjs } from "@/lib/pdfjs";
 import { localizarAssinaturas } from "@/lib/assinatura-digital";
 
+/** SHA-256 (hex) dos bytes: o servidor só assina o mesmo arquivo que a janela leu. */
+export async function sha256Hex(bytes) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Documentos de habilitação têm poucas páginas; o bloco fica no fim. Lê no máximo as últimas 40. */
 export const MAX_PAGINAS_LIDAS = 40;
 
@@ -14,6 +20,13 @@ export function itensDaPagina(conteudo) {
   for (const it of conteudo?.items || []) {
     if (typeof it?.str !== "string" || !it.str.trim()) continue;
     const t = it.transform || [1, 0, 0, 1, 0, 0];
+    // só texto na horizontal: o bloco de assinatura é assim; texto girado não forma linha
+    if (
+      Math.abs(t[1] || 0) > 0.01 * Math.abs(t[0] || 1) ||
+      Math.abs(t[2] || 0) > 0.01 * Math.abs(t[3] || 1)
+    ) {
+      continue;
+    }
     const altura = Math.abs(it.height || Math.hypot(t[2] || 0, t[3] || 0)) || 10;
     out.push({
       texto: it.str,
@@ -32,7 +45,8 @@ export function itensDaPagina(conteudo) {
  */
 export async function localizarNoPdf(bytes, certificados, opcoes = {}) {
   const pdfjs = opcoes.pdfjs || (await carregarPdfjs());
-  const doc = await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise;
+  // cópia: o pdf.js entrega o buffer ao worker e o original fica vazio
+  const doc = await pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
   try {
     const paginas = [];
     const primeira = Math.max(1, doc.numPages - MAX_PAGINAS_LIDAS + 1);

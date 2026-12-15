@@ -13,7 +13,9 @@
  *   - sem o nome, vale o trecho curto (até 30 caracteres) com os 11 dígitos do CPF, e o carimbo sobe
  *     duas linhas (o CPF fica duas linhas abaixo do nome);
  *   - o carimbo (190 × 44 pt) fica centralizado no trecho, com a base 1,6× a altura da letra acima
- *     da linha do nome (logo acima do traço), sempre dentro da página.
+ *     da linha do nome (logo acima do traço), sempre dentro da página;
+ *   - blocos lado a lado (três assinantes numa linha): os carimbos estreitam até 140 pt para não
+ *     se cobrirem; o que ainda cruzar, o servidor afasta.
  * Coordenadas em pontos no espaço da página do PDF (origem embaixo à esquerda), como o pdf.js dá.
  */
 
@@ -22,6 +24,8 @@ export const ALTURA_CARIMBO = 44;
 const FOLGA_NOME = 12;
 const MAX_TRECHO_CPF = 30;
 const MARGEM = 4;
+/** Largura mínima do carimbo: a linha fixa mais larga ("Documento assinado digitalmente") cabe. */
+export const LARGURA_MINIMA_CARIMBO = 140;
 
 /** Sem acento, maiúsculas, só letras/números separados por um espaço. */
 export function normalizarTexto(s) {
@@ -81,10 +85,10 @@ export function trechosDaPagina(itens) {
 }
 
 /** Retângulo [x1, y1, x2, y2] do carimbo dentro da caixa da página. */
-export function retanguloDoCarimbo(centroX, base, pagina) {
+export function retanguloDoCarimbo(centroX, base, pagina, larguraPedida = LARGURA_CARIMBO) {
   const x0 = pagina.x0 ?? 0;
   const y0 = pagina.y0 ?? 0;
-  const largura = Math.min(LARGURA_CARIMBO, pagina.largura - 2 * MARGEM);
+  const largura = Math.min(larguraPedida, pagina.largura - 2 * MARGEM);
   const altura = Math.min(ALTURA_CARIMBO, pagina.altura - 2 * MARGEM);
   let x1 = centroX - largura / 2;
   let y1 = base;
@@ -132,6 +136,9 @@ export function localizarAssinaturas(paginas, certificados) {
           pagina: t.pagina.numero,
           rect: retanguloDoCarimbo((t.x0 + t.x1) / 2, t.y + 1.6 * t.altura, t.pagina),
           por: "nome",
+          centro: (t.x0 + t.x1) / 2,
+          base: t.y + 1.6 * t.altura,
+          paginaLida: t.pagina,
         };
       }
     }
@@ -145,12 +152,45 @@ export function localizarAssinaturas(paginas, certificados) {
           pagina: t.pagina.numero,
           rect: retanguloDoCarimbo((t.x0 + t.x1) / 2, t.y + 4.6 * t.altura, t.pagina),
           por: "cpf",
+          centro: (t.x0 + t.x1) / 2,
+          base: t.y + 4.6 * t.altura,
+          paginaLida: t.pagina,
         };
       }
     }
     resultado[c.id] = achado;
   }
+  estreitarVizinhos(Object.values(resultado).filter(Boolean));
+  // só o que a janela e o servidor usam
+  for (const id of Object.keys(resultado)) {
+    const a = resultado[id];
+    if (a) resultado[id] = { pagina: a.pagina, rect: a.rect, por: a.por };
+  }
   return resultado;
+}
+
+const cruza = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Carimbos de blocos diferentes que se cobrem na mesma página (blocos lado a lado): cada um
+ * estreita até a distância ao centro do vizinho, com folga, sem passar de 140 pt.
+ */
+function estreitarVizinhos(achados) {
+  const larguras = achados.map((a) => {
+    let largura = LARGURA_CARIMBO;
+    for (const b of achados) {
+      if (b === a || b.pagina !== a.pagina || !cruza(a.rect, b.rect)) continue;
+      const distancia = Math.abs(a.centro - b.centro);
+      if (distancia < 1) continue; // o mesmo bloco: a janela não marca os dois; o servidor afasta
+      largura = Math.min(largura, Math.max(LARGURA_MINIMA_CARIMBO, distancia - 6));
+    }
+    return largura;
+  });
+  achados.forEach((a, i) => {
+    if (larguras[i] < LARGURA_CARIMBO) {
+      a.rect = retanguloDoCarimbo(a.centro, a.base, a.paginaLida, larguras[i]);
+    }
+  });
 }
 
 /** A linha da aba Arquivos é um PDF que dá para assinar (guardado no SIGO, não link)? */
@@ -165,35 +205,47 @@ export function podeAssinarDigital(arq) {
 /**
  * Linhas da janela "Assinar digitalmente": cada certificado com o que dá para fazer.
  * estado: "achado" (marcado), "nao_achado" (desmarcado; assina no fim da última página),
- * "sem_autorizacao", "vencido".
+ * "sem_autorizacao", "vencido". Dois certificados no MESMO bloco (o e-CPF e o e-CNPJ da mesma
+ * pessoa): só o primeiro vem marcado.
  */
 export function linhasDaJanela(certificados, achados) {
+  const blocosMarcados = new Set();
   return (certificados ?? []).map((c) => {
     const achado = achados?.[c.id] ?? null;
     let estado;
     if (c.situacao === "vencido" || c.situacao === "ainda_nao_valido") estado = "vencido";
     else if (!c.posso_usar) estado = "sem_autorizacao";
     else estado = achado ? "achado" : "nao_achado";
-    return { certificado: c, achado, estado, marcadoInicial: estado === "achado" };
+    let marcadoInicial = estado === "achado";
+    if (marcadoInicial) {
+      const bloco = `${achado.pagina}:${achado.rect.join(",")}`;
+      if (blocosMarcados.has(bloco)) marcadoInicial = false;
+      else blocosMarcados.add(bloco);
+    }
+    return { certificado: c, achado, estado, marcadoInicial };
   });
 }
 
-/** Pedido da ação "assinar" a partir dos ids marcados. */
-export function pedidoDeAssinatura(arquivoId, linhas, marcados) {
-  return {
-    acao: "assinar",
-    arquivo_id: arquivoId,
-    assinaturas: (linhas ?? [])
-      .filter(
-        (l) =>
-          marcados?.has?.(l.certificado.id) && (l.estado === "achado" || l.estado === "nao_achado")
-      )
-      .map((l) => ({
-        certificado_id: l.certificado.id,
-        pagina: l.achado ? l.achado.pagina : null,
-        rect: l.achado ? l.achado.rect : null,
-      })),
-  };
+/** As assinaturas marcadas, na ordem da janela: [{ certificado_id, pagina, rect }]. */
+export function assinaturasMarcadas(linhas, marcados) {
+  return (linhas ?? [])
+    .filter(
+      (l) =>
+        marcados?.has?.(l.certificado.id) && (l.estado === "achado" || l.estado === "nao_achado")
+    )
+    .map((l) => ({
+      certificado_id: l.certificado.id,
+      pagina: l.achado ? l.achado.pagina : null,
+      rect: l.achado ? l.achado.rect : null,
+    }));
+}
+
+/**
+ * Pedido da ação "assinar" para UMA assinatura (o servidor assina uma por pedido); `sha256` é o do
+ * PDF que a janela leu (ou o que o pedido anterior devolveu).
+ */
+export function pedidoDeAssinatura(arquivoId, sha256, assinatura) {
+  return { acao: "assinar", arquivo_id: arquivoId, sha256, assinaturas: [assinatura] };
 }
 
 /** Selo da validade no cartão de certificados: { texto, cor }. */

@@ -8,8 +8,10 @@
  *   cadastrar    Admin/dono: { papel, pfx_base64, senha, autorizados[], titular_email? }
  *   autorizados  Admin/dono: { certificado_id, autorizados[], titular_email? }
  *   remover      Admin/dono: { certificado_id }
- *   assinar      quem pode anexar arquivos em Oportunidades e é autorizado em cada certificado:
- *                { arquivo_id, assinaturas: [{ certificado_id, pagina?, rect? }] }
+ *   assinar      quem pode anexar arquivos em Oportunidades e é autorizado no certificado:
+ *                { arquivo_id, sha256, assinaturas: [{ certificado_id, pagina?, rect? }] } — um
+ *                certificado por pedido; `sha256` é o do PDF que a pessoa abriu (o servidor só
+ *                assina esse mesmo arquivo) e a resposta traz o do assinado, para o próximo pedido
  *
  * O .pfx fica no bucket privado certificados-assinatura e a senha no Vault (migração 0188);
  * nenhuma resposta devolve arquivo ou senha.
@@ -311,10 +313,7 @@ Deno.serve(
         return ok({ atualizado: true });
       }
 
-      const { error: senhaErr } = await admin.rpc("certificado_assinatura_apagar_senha", {
-        p_id: id,
-      });
-      if (senhaErr) return fail("Erro ao apagar a senha do certificado: " + senhaErr.message, 500);
+      // primeiro sai da lista (não pode mais ser usado); depois apaga a senha e o arquivo
       const { error } = await admin
         .from("certificado_assinatura")
         .update({
@@ -324,6 +323,10 @@ Deno.serve(
         })
         .eq("id", id);
       if (error) return fail("Erro ao remover o certificado: " + error.message, 500);
+      const { error: senhaErr } = await admin.rpc("certificado_assinatura_apagar_senha", {
+        p_id: id,
+      });
+      if (senhaErr) console.error("[assinar-pdf] apagar a senha do Vault:", senhaErr.message);
       const caminho = caminhoDoRef(String(cert.arquivo_ref ?? ""), BUCKET_CERTIFICADOS);
       if (caminho) {
         const { error: rmErr } = await admin.storage.from(BUCKET_CERTIFICADOS).remove([caminho]);
@@ -395,6 +398,13 @@ Deno.serve(
       if (pdf.length > LIMITE_PDF)
         return fail("O PDF passa de 20 MB e não pode ser assinado aqui", 400);
       if (!pareceePdf(pdf)) return fail("O arquivo não é um PDF", 400);
+      const hashOriginal = hex(await sha256(pdf));
+      if (hashOriginal !== pedido.sha256) {
+        return fail(
+          "O arquivo mudou depois que você abriu a janela. Feche e abra de novo para assinar.",
+          409
+        );
+      }
 
       const libs = await carregarLibs();
       const assinantes: Assinante[] = [];
@@ -435,6 +445,7 @@ Deno.serve(
           assinados: 0,
           pulados: resultado.pulados.length,
           mensagem: "Este arquivo já tinha essas assinaturas",
+          sha256: hashOriginal,
         });
       }
 
@@ -448,6 +459,7 @@ Deno.serve(
         .from("arquivo_oportunidade")
         .update({ url: novoRef, tamanho: resultado.bytes.length, assinatura: "assinado" })
         .eq("id", arq.id)
+        .eq("empresa_id", empresaId)
         .eq("url", arq.url)
         .select("id");
       if (updErr || !trocou?.length) {
@@ -489,7 +501,11 @@ Deno.serve(
           if (nErr) console.error("[assinar-pdf] notificação:", nErr.message);
         }
       }
-      return ok({ assinados: resultado.assinados.length, pulados: resultado.pulados.length });
+      return ok({
+        assinados: resultado.assinados.length,
+        pulados: resultado.pulados.length,
+        sha256: hash,
+      });
     }
 
     return fail("Ação desconhecida: " + acao, 400);

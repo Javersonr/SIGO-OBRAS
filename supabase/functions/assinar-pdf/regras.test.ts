@@ -89,44 +89,62 @@ test("bytesDoBase64: aceita data URL, recusa lixo", () => {
   assert.equal(bytesDoBase64(123), null);
 });
 
-test("validarPedidoAssinatura: pedido bom", () => {
-  const r = validarPedidoAssinatura({
-    arquivo_id: ID1,
-    assinaturas: [{ certificado_id: ID2, pagina: 2, rect: [1, 2, 3, 4] }, { certificado_id: ID1 }],
-  });
-  assert.deepEqual(r, {
-    pedido: {
+const SHA = "ab".repeat(32);
+
+test("validarPedidoAssinatura: pedido bom (um certificado, com o hash do PDF aberto)", () => {
+  assert.equal(MAX_ASSINATURAS, 1);
+  assert.deepEqual(
+    validarPedidoAssinatura({
       arquivo_id: ID1,
-      assinaturas: [
-        { certificado_id: ID2, pagina: 2, rect: [1, 2, 3, 4] },
-        { certificado_id: ID1, pagina: null, rect: null },
-      ],
-    },
-  });
+      sha256: SHA.toUpperCase(),
+      assinaturas: [{ certificado_id: ID2, pagina: 2, rect: [1, 2, 3, 4] }],
+    }),
+    {
+      pedido: {
+        arquivo_id: ID1,
+        sha256: SHA,
+        assinaturas: [{ certificado_id: ID2, pagina: 2, rect: [1, 2, 3, 4] }],
+      },
+    }
+  );
+  assert.deepEqual(
+    validarPedidoAssinatura({
+      arquivo_id: ID1,
+      sha256: SHA,
+      assinaturas: [{ certificado_id: ID1 }],
+    }),
+    {
+      pedido: {
+        arquivo_id: ID1,
+        sha256: SHA,
+        assinaturas: [{ certificado_id: ID1, pagina: null, rect: null }],
+      },
+    }
+  );
 });
 
 test("validarPedidoAssinatura: recusas", () => {
-  const erro = (b: Record<string, unknown>) => "erro" in validarPedidoAssinatura(b);
+  const erro = (b: Record<string, unknown>) =>
+    "erro" in validarPedidoAssinatura({ sha256: SHA, ...b });
+  const um = (extra: Record<string, unknown>) => ({
+    arquivo_id: ID1,
+    assinaturas: [{ certificado_id: ID1, ...extra }],
+  });
   assert.ok(erro({ arquivo_id: "x", assinaturas: [{ certificado_id: ID1 }] }));
   assert.ok(erro({ arquivo_id: ID1, assinaturas: [] }));
   assert.ok(erro({ arquivo_id: ID1 }));
-  assert.ok(erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: "x" }] }));
+  assert.ok(erro(um({ certificado_id: "x" })));
+  assert.ok(erro({ ...um({}), sha256: "" }), "sem o hash do PDF aberto");
+  assert.ok(erro({ ...um({}), sha256: "xyz" }));
+  assert.ok(erro(um({ pagina: 0 })));
+  assert.ok(erro(um({ pagina: 1.5 })));
+  assert.ok(erro(um({ rect: [1, 2, 3] })));
+  assert.ok(erro(um({ rect: [1, 2, 3, "4"] })));
+  assert.ok(erro(um({ rect: [1, 2, 3, NaN] })));
   assert.ok(
-    erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1 }, { certificado_id: ID1 }] })
+    erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1 }, { certificado_id: ID2 }] }),
+    "uma assinatura por pedido"
   );
-  assert.ok(erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1, pagina: 0 }] }));
-  assert.ok(erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1, pagina: 1.5 }] }));
-  assert.ok(erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1, rect: [1, 2, 3] }] }));
-  assert.ok(
-    erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1, rect: [1, 2, 3, "4"] }] })
-  );
-  assert.ok(
-    erro({ arquivo_id: ID1, assinaturas: [{ certificado_id: ID1, rect: [1, 2, 3, NaN] }] })
-  );
-  const muitos = Array.from({ length: MAX_ASSINATURAS + 1 }, (_, i) => ({
-    certificado_id: `${String(i).padStart(8, "0")}-1111-4111-8111-111111111111`,
-  }));
-  assert.ok(erro({ arquivo_id: ID1, assinaturas: muitos }));
 });
 
 test("pareceePdf", () => {

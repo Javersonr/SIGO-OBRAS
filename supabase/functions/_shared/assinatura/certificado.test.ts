@@ -17,6 +17,7 @@ import {
   pfxDeTeste,
   pfxECnpj,
   pfxECpf,
+  pfxSenhaUtf8,
   RESPONSAVEL_TESTE,
 } from "./testes/certificados-teste.ts";
 
@@ -129,4 +130,23 @@ test("situacaoDaValidade", () => {
   assert.equal(situacaoDaValidade(t, new Date("2026-06-01")), "valido");
   assert.equal(situacaoDaValidade(t, new Date("2027-02-01")), "vencido");
   assert.equal(situacaoDaValidade(t, new Date("2025-12-01")), "ainda_nao_valido");
+});
+
+test("senha com acento (chave em UTF-8, como o OpenSSL 3 e o Windows gravam) abre", () => {
+  for (const comMac of [true, false]) {
+    const { bytes, senha } = pfxSenhaUtf8("Sinergia@ção1", comMac);
+    const c = abrirPfx(bytes, senha, forge);
+    assert.equal(c.titular.nome, "SENHA ACENTUADA TESTE", `comMac=${comMac}`);
+  }
+});
+
+test("senha com acento errada continua SENHA_ERRADA", () => {
+  for (const comMac of [true, false]) {
+    const { bytes } = pfxSenhaUtf8("Sinergia@ção1", comMac);
+    assert.throws(
+      () => abrirPfx(bytes, "Sinergia@çao1", forge),
+      (e: unknown) => e instanceof ErroCertificado && e.codigo === "SENHA_ERRADA",
+      `comMac=${comMac}`
+    );
+  }
 });
