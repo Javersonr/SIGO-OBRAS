@@ -89,6 +89,8 @@ import LerEditalSheet from "@/components/oportunidades/edital/LerEditalSheet";
 import EditalResumoCard from "./EditalResumoCard";
 import ArquivosPastas from "./ArquivosPastas";
 import PrepararParaClaudeButton from "./PrepararParaClaudeButton";
+import AssinarDigitalDialog from "./AssinarDigitalDialog";
+import { podeAssinarDigital } from "@/lib/assinatura-digital";
 import {
   PASTA_OUTROS,
   lerPastasExtras,
@@ -287,6 +289,8 @@ export default function OportunidadeDetalhe({
   const arquivoParaAssinarRef = useRef(null);
   // "Enviar assinado" troca o arquivo da linha: mesma permissão de quem anexa arquivos
   const podeAnexar = podePrepararParaClaude;
+  // "Assinar digitalmente" (certificado A1 da empresa): a linha aberta na janela
+  const [arquivoAssinarDigital, setArquivoAssinarDigital] = useState(null);
 
   const handleBaixarArquivo = async (arq) => {
     try {
@@ -1890,6 +1894,19 @@ export default function OportunidadeDetalhe({
                                   Enviar assinado
                                 </Button>
                               )}
+                              {podeAnexar && podeAssinarDigital(arq) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="gap-1 border-blue-300 text-blue-800"
+                                  disabled={!podeIniciarEnvio(assinandoId)}
+                                  title="Assinar com o certificado digital A1 cadastrado em Configurações → Empresa"
+                                  onClick={() => setArquivoAssinarDigital(arq)}
+                                >
+                                  <FileSignature className="w-3 h-3" />
+                                  Assinar digitalmente
+                                </Button>
+                              )}
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button
@@ -2025,6 +2042,13 @@ export default function OportunidadeDetalhe({
           </div>
         </DialogContent>
       </Dialog>
+
+      <AssinarDigitalDialog
+        arquivo={arquivoAssinarDigital}
+        open={!!arquivoAssinarDigital}
+        onOpenChange={(v) => !v && setArquivoAssinarDigital(null)}
+        onAssinado={onReloadArquivos}
+      />
 
       {/* Arquivo gravado como ref "bucket/caminho": os dois resolvem a URL assinada na hora */}
       {showPreviewArquivo && ehPdfArquivo(arquivoPreview) ? (

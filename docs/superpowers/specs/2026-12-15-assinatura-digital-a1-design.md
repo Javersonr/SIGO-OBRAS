@@ -64,9 +64,9 @@ Regra:
 - **trecho com o nome**: contém o nome do titular e não é muito maior que ele (até 12 caracteres a
   mais) — o nome dentro do parágrafo ("por intermédio de seu representante legal, SAMIRA…") não
   conta; vale o **último** do documento (o bloco fica no fim);
-- sem o nome, vale o trecho curto (até 30 caracteres) com os 11 dígitos do CPF, e o carimbo sobe uma
-  linha;
-- carimbo: 190 × 40 pt, centralizado no trecho, com a base 1,6× a altura da letra acima da linha do
+- sem o nome, vale o trecho curto (até 30 caracteres) com os 11 dígitos do CPF, e o carimbo sobe duas
+  linhas (no bloco do SIGO o CPF fica duas linhas abaixo do nome);
+- carimbo: 190 × 44 pt, centralizado no trecho, com a base 1,6× a altura da letra acima da linha do
   nome (logo acima do traço), sempre dentro da página;
 - não achou: o usuário pode marcar "fim da última página" (canto inferior direito, acima do rodapé).
 
@@ -101,7 +101,7 @@ fica no Storage.
   `messageDigest` e `signingCertificateV2` (ordem DER), cadeia de certificados que veio no .pfx.
 - Carimbo (texto, sem imagem): "Documento assinado digitalmente / NOME DO TITULAR / Data: dd/mm/aaaa
   hh:mm:ss-0300 / Verifique em https://validar.iti.gov.br".
-- Bibliotecas no servidor: `node-forge@1.3.1` (PKCS#12, X.509, ASN.1, RSA) e `pdf-lib@1.17.1` (só
+- Bibliotecas no servidor: `node-forge@1.4.4` (a 1.3.1 tem alertas de segurança; PKCS#12, X.509, ASN.1, RSA) e `pdf-lib@1.17.1` (só
   para LER a estrutura do PDF). Nos testes do Node vêm do `node_modules` (devDependencies da raiz).
 
 ## 6. Banco — migração 0188 (0181 e 0184–0187 já usados ou reservados em outras branches)

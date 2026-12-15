@@ -160,6 +160,8 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   mcpOauth: "mcp-oauth",
   // RH: envio do cadastro de funcionários ao Registre Ponto ("Sincronizar agora")
   registrepontoSync: "registreponto-sync",
+  // Assinatura digital A1 dos PDFs (Configurações → Empresa e aba Arquivos da oportunidade)
+  assinarPdf: "assinar-pdf",
 };
 
 async function invokeFn(nome, payload = {}) {

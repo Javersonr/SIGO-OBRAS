@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Save, Search } from "lucide-react";
 import TemaCustomizacao from "@/components/configuracoes/TemaCustomizacao";
+import CertificadosAssinaturaCard from "@/components/configuracoes/CertificadosAssinaturaCard";
 import ImgStorage from "@/components/ImgStorage";
 import { formatarCpf } from "@/lib/cpf";
 
@@ -363,6 +364,9 @@ export default function EmpresaTab({
           </div>
         </CardContent>
       </Card>
+
+      {/* Certificados A1 para a assinatura digital dos PDFs (função assinar-pdf) */}
+      <CertificadosAssinaturaCard />
 
       {/* Tema */}
       <TemaCustomizacao
