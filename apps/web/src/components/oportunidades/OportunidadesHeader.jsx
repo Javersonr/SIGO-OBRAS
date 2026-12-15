@@ -53,7 +53,7 @@ export default function OportunidadesHeader({
                 className="gap-2"
               >
                 <Award className="w-4 h-4 text-amber-600" />
-                Acervo técnico
+                Documentação de Habilitação
               </DropdownMenuItem>
             </PermissionGate>
           </DropdownMenuContent>

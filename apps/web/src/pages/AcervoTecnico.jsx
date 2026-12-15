@@ -104,7 +104,7 @@ export default function AcervoTecnico() {
       if (meu !== pedido.current) return;
       console.error("[AcervoTecnico] carregar:", e);
       setErro(e?.message || "Erro ao carregar");
-      toast.error("Erro ao carregar o acervo técnico");
+      toast.error("Erro ao carregar a documentação de habilitação");
     } finally {
       if (meu === pedido.current) setCarregando(false);
     }
@@ -143,8 +143,8 @@ export default function AcervoTecnico() {
           <AlertCircle className="mx-auto mb-4 h-12 w-12 text-red-500" />
           <h3 className="mb-2 text-lg font-medium text-slate-800">Acesso Negado</h3>
           <p className="text-slate-500">
-            O acervo técnico exige permissão no módulo Oportunidades. Peça acesso ao administrador
-            da empresa.
+            A Documentação de Habilitação exige permissão no módulo Oportunidades. Peça acesso ao
+            administrador da empresa.
           </p>
         </div>
       </div>
@@ -163,7 +163,7 @@ export default function AcervoTecnico() {
           </Link>
           <h1 className="mt-1 flex items-center gap-2 text-2xl font-bold text-slate-800">
             <Award className="h-6 w-6 flex-shrink-0 text-amber-500" />
-            <span className="min-w-0 break-words">Acervo técnico — {nomeEmpresa}</span>
+            <span className="min-w-0 break-words">Documentação de Habilitação — {nomeEmpresa}</span>
           </h1>
         </div>
         <Button variant="outline" disabled={carregando} onClick={carregar}>
