@@ -1,4 +1,4 @@
--- Conferência da 0188 (rodar DEPOIS de aplicar: npx supabase db query --linked -f este arquivo).
+-- Conferência da 0189 (rodar DEPOIS de aplicar: npx supabase db query --linked -f este arquivo).
 -- Só leitura. Cada linha deve sair com ok = true.
 select 'tabelas com RLS ligada' as item,
        bool_and(c.relrowsecurity) and count(*) = 2 as ok

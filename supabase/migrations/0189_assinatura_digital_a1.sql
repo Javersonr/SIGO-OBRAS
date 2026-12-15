@@ -1,4 +1,4 @@
--- 0188 — Assinatura digital A1 dos PDFs (spec docs/superpowers/specs/2026-12-15-assinatura-digital-a1-design.md)
+-- 0189 — Assinatura digital A1 dos PDFs (spec docs/superpowers/specs/2026-12-15-assinatura-digital-a1-design.md)
 --
 -- Pedido do Javerson (15/12/2026): assinar procurações, declarações e o PDF das planilhas com o
 -- certificado A1 do representante legal, do sócio e do engenheiro (responsável técnico),
@@ -53,7 +53,7 @@ create table if not exists public.certificado_assinatura (
 );
 
 comment on table public.certificado_assinatura is
-  'Certificados A1 para assinar PDFs (0188). Só o servidor lê e grava (RLS sem política).';
+  'Certificados A1 para assinar PDFs (0189). Só o servidor lê e grava (RLS sem política).';
 comment on column public.certificado_assinatura.autorizados is
   'E-mails (minúsculas) dos usuários da empresa que podem assinar com este certificado.';
 comment on column public.certificado_assinatura.senha_secret_id is
@@ -90,7 +90,7 @@ create table if not exists public.assinatura_digital_registro (
 );
 
 comment on table public.assinatura_digital_registro is
-  'Registro da assinatura digital (0188): cadastro, autorizados, remoção e cada assinatura. Só servidor.';
+  'Registro da assinatura digital (0189): cadastro, autorizados, remoção e cada assinatura. Só servidor.';
 
 create index if not exists assinatura_digital_registro_empresa
   on public.assinatura_digital_registro (empresa_id, created_at desc);
