@@ -29,6 +29,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
 import SheetModalComponent from "@/components/ui/sheet-modal";
 import {
   DropdownMenu,
@@ -1268,39 +1275,39 @@ export default function Ferramental() {
               />
             </div>
             <div className="flex gap-2 flex-wrap">
-              <Select value={filterTipo} onValueChange={setFilterTipo}>
-                <SelectTrigger className="w-[150px] text-sm">
-                  <SelectValue placeholder="Todos os tipos" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os tipos</SelectItem>
-                  <SelectItem value="Ferramenta">Ferramenta</SelectItem>
-                  <SelectItem value="EPI">EPI</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className="w-[200px] text-sm">
-                  <SelectValue placeholder="Todos os locais" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os locais</SelectItem>
+              <SelectBusca value={filterTipo} onValueChange={setFilterTipo}>
+                <SelectBuscaTrigger className="w-[150px] text-sm">
+                  <SelectBuscaValue placeholder="Todos os tipos" />
+                </SelectBuscaTrigger>
+                <SelectBuscaContent>
+                  <SelectBuscaItem value="all">Todos os tipos</SelectBuscaItem>
+                  <SelectBuscaItem value="Ferramenta">Ferramenta</SelectBuscaItem>
+                  <SelectBuscaItem value="EPI">EPI</SelectBuscaItem>
+                </SelectBuscaContent>
+              </SelectBusca>
+              <SelectBusca value={filterStatus} onValueChange={setFilterStatus}>
+                <SelectBuscaTrigger className="w-[200px] text-sm">
+                  <SelectBuscaValue placeholder="Todos os locais" />
+                </SelectBuscaTrigger>
+                <SelectBuscaContent>
+                  <SelectBuscaItem value="all">Todos os locais</SelectBuscaItem>
                   {localizacoes.map((loc) => (
-                    <SelectItem key={loc} value={loc}>
+                    <SelectBuscaItem key={loc} value={loc}>
                       {loc}
-                    </SelectItem>
+                    </SelectBuscaItem>
                   ))}
-                </SelectContent>
-              </Select>
-              <Select value={filterLaudo} onValueChange={setFilterLaudo}>
-                <SelectTrigger className="w-[170px] text-sm">
-                  <SelectValue placeholder="Laudo" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos (laudo)</SelectItem>
-                  <SelectItem value="com_laudo">📄 Com laudo obrigatório</SelectItem>
-                  <SelectItem value="sem_laudo">Sem laudo obrigatório</SelectItem>
-                </SelectContent>
-              </Select>
+                </SelectBuscaContent>
+              </SelectBusca>
+              <SelectBusca value={filterLaudo} onValueChange={setFilterLaudo}>
+                <SelectBuscaTrigger className="w-[170px] text-sm">
+                  <SelectBuscaValue placeholder="Laudo" />
+                </SelectBuscaTrigger>
+                <SelectBuscaContent>
+                  <SelectBuscaItem value="all">Todos (laudo)</SelectBuscaItem>
+                  <SelectBuscaItem value="com_laudo">📄 Com laudo obrigatório</SelectBuscaItem>
+                  <SelectBuscaItem value="sem_laudo">Sem laudo obrigatório</SelectBuscaItem>
+                </SelectBuscaContent>
+              </SelectBusca>
             </div>
           </div>
 

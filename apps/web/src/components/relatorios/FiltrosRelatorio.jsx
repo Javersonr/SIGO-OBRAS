@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 
 export default function FiltrosRelatorio({ filtros, onFiltrosChange }) {
   return (

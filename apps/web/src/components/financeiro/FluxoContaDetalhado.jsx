@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { Button } from "@/components/ui/button";
 import { sigo } from "@/api/sigoClient";
 import { isStatusPago } from "@/lib/financeiro-utils";

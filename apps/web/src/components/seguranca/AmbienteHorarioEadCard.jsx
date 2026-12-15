@@ -5,6 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select-busca";
 import { ClipboardCheck, Download, Loader2, Pencil, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import DeclaracaoTextoDialog from "@/components/seguranca/DeclaracaoTextoDialog";
@@ -374,22 +381,25 @@ export default function AmbienteHorarioEadCard({
                 <Label htmlFor="atividade-periodo" className="text-xs">
                   Período
                 </Label>
-                <select
-                  id="atividade-periodo"
-                  className="mt-0.5 block h-9 rounded-md border border-slate-200 bg-white px-2 text-sm"
-                  value={dias}
-                  onChange={(e) => {
-                    const novo = Number(e.target.value);
+                <Select
+                  value={String(dias)}
+                  onValueChange={(v) => {
+                    const novo = Number(v);
                     setDias(novo);
                     if (eventos) carregarRelatorio(novo);
                   }}
                 >
-                  {PERIODOS.map((d) => (
-                    <option key={d} value={d}>
-                      Últimos {d} dias
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="atividade-periodo" className="mt-0.5 w-[160px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PERIODOS.map((d) => (
+                      <SelectItem key={d} value={String(d)}>
+                        Últimos {d} dias
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <Button
                 size="sm"

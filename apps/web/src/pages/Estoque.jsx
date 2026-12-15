@@ -34,6 +34,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   DropdownMenu,
@@ -651,19 +658,19 @@ export default function Estoque() {
             />
           </div>
           {(activeTab === "saldos" || activeTab === "movimentos") && (
-            <Select value={filterAlmoxarifado} onValueChange={setFilterAlmoxarifado}>
-              <SelectTrigger className="w-[200px]">
-                <SelectValue placeholder="Almoxarifado" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos</SelectItem>
+            <SelectBusca value={filterAlmoxarifado} onValueChange={setFilterAlmoxarifado}>
+              <SelectBuscaTrigger className="w-[200px]">
+                <SelectBuscaValue placeholder="Almoxarifado" />
+              </SelectBuscaTrigger>
+              <SelectBuscaContent>
+                <SelectBuscaItem value="all">Todos</SelectBuscaItem>
                 {almoxarifados.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
+                  <SelectBuscaItem key={a.id} value={a.id}>
                     {a.nome}
-                  </SelectItem>
+                  </SelectBuscaItem>
                 ))}
-              </SelectContent>
-            </Select>
+              </SelectBuscaContent>
+            </SelectBusca>
           )}
         </div>
 

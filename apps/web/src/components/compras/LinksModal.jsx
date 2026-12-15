@@ -41,7 +41,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 
 export default function LinksModal({ open, onOpenChange, cotacao, empresaAtiva, onDelete }) {
   const { temPermissao, vinculo, isSuperAdmin } = useEmpresa();

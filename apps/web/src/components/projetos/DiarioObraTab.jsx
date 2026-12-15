@@ -39,6 +39,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -584,19 +591,19 @@ export default function DiarioObraTab({
             </TabsList>
 
             <div className="flex items-center gap-2">
-              <Select value={filterResponsavel} onValueChange={setFilterResponsavel}>
-                <SelectTrigger className="w-[180px]">
-                  <SelectValue placeholder="Todos os responsáveis" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Todos os responsáveis</SelectItem>
+              <SelectBusca value={filterResponsavel} onValueChange={setFilterResponsavel}>
+                <SelectBuscaTrigger className="w-[180px]">
+                  <SelectBuscaValue placeholder="Todos os responsáveis" />
+                </SelectBuscaTrigger>
+                <SelectBuscaContent>
+                  <SelectBuscaItem value="all">Todos os responsáveis</SelectBuscaItem>
                   {usuariosEmpresa.map((u) => (
-                    <SelectItem key={u.id} value={u.usuario_id || u.id}>
+                    <SelectBuscaItem key={u.id} value={u.usuario_id || u.id}>
                       {u.usuario_email}
-                    </SelectItem>
+                    </SelectBuscaItem>
                   ))}
-                </SelectContent>
-              </Select>
+                </SelectBuscaContent>
+              </SelectBusca>
 
               <Button variant="outline" size="icon" onClick={() => setShowConfigColunas(true)}>
                 <Settings className="w-4 h-4" />

@@ -68,6 +68,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
 import ResponsaveisSelect from "../shared/ResponsaveisSelect";
 import PermissionGate, { usePermission } from "../PermissionGate";
 import ChatContextual from "../chat/ChatContextual";
@@ -1018,20 +1025,24 @@ export default function OportunidadeDetalhe({
                                 </Button>
                               )}
                               {!orcamentoNumerado && (
-                                <Select
+                                <SelectBusca
                                   value={filtroTipoOrcamento}
                                   onValueChange={setFiltroTipoOrcamento}
                                 >
-                                  <SelectTrigger className="w-[150px]">
-                                    <SelectValue placeholder="Tipo" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="all">Todos</SelectItem>
-                                    <SelectItem value="Material">Material</SelectItem>
-                                    <SelectItem value={"Mão de Obra"}>Mão de Obra</SelectItem>
-                                    <SelectItem value="Ferramental">Ferramental</SelectItem>
-                                  </SelectContent>
-                                </Select>
+                                  <SelectBuscaTrigger className="w-[150px]">
+                                    <SelectBuscaValue placeholder="Tipo" />
+                                  </SelectBuscaTrigger>
+                                  <SelectBuscaContent>
+                                    <SelectBuscaItem value="all">Todos</SelectBuscaItem>
+                                    <SelectBuscaItem value="Material">Material</SelectBuscaItem>
+                                    <SelectBuscaItem value={"Mão de Obra"}>
+                                      Mão de Obra
+                                    </SelectBuscaItem>
+                                    <SelectBuscaItem value="Ferramental">
+                                      Ferramental
+                                    </SelectBuscaItem>
+                                  </SelectBuscaContent>
+                                </SelectBusca>
                               )}
                             </div>
                             <div className="flex items-center gap-2">

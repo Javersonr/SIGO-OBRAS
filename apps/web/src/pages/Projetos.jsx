@@ -29,7 +29,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { Sheet, SheetContent, SheetHeader } from "@/components/ui/sheet";
 import {
   DropdownMenu,

@@ -16,6 +16,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
+import {
   Table,
   TableBody,
   TableCell,
@@ -347,57 +354,57 @@ export default function Contabilidade() {
               </div>
               <div>
                 <Label className="text-xs">Tipo</Label>
-                <Select
+                <SelectBusca
                   value={filtros.tipo}
                   onValueChange={(v) => setFiltros((f) => ({ ...f, tipo: v }))}
                 >
-                  <SelectTrigger className="w-[160px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="todos">Todos</SelectItem>
+                  <SelectBuscaTrigger className="w-[160px]">
+                    <SelectBuscaValue />
+                  </SelectBuscaTrigger>
+                  <SelectBuscaContent>
+                    <SelectBuscaItem value="todos">Todos</SelectBuscaItem>
                     {Object.entries(TIPOS_NFE).map(([k, v]) => (
-                      <SelectItem key={k} value={k}>
+                      <SelectBuscaItem key={k} value={k}>
                         {v.label}
-                      </SelectItem>
+                      </SelectBuscaItem>
                     ))}
-                  </SelectContent>
-                </Select>
+                  </SelectBuscaContent>
+                </SelectBusca>
               </div>
               <div>
                 <Label className="text-xs">Status</Label>
-                <Select
+                <SelectBusca
                   value={filtros.status}
                   onValueChange={(v) => setFiltros((f) => ({ ...f, status: v }))}
                 >
-                  <SelectTrigger className="w-[160px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="todos">Todos</SelectItem>
+                  <SelectBuscaTrigger className="w-[160px]">
+                    <SelectBuscaValue />
+                  </SelectBuscaTrigger>
+                  <SelectBuscaContent>
+                    <SelectBuscaItem value="todos">Todos</SelectBuscaItem>
                     {Object.entries(STATUS_NFE).map(([k, v]) => (
-                      <SelectItem key={k} value={k}>
+                      <SelectBuscaItem key={k} value={k}>
                         {v.label}
-                      </SelectItem>
+                      </SelectBuscaItem>
                     ))}
-                  </SelectContent>
-                </Select>
+                  </SelectBuscaContent>
+                </SelectBusca>
               </div>
               <div>
                 <Label className="text-xs">Período</Label>
-                <Select
+                <SelectBusca
                   value={filtros.mes}
                   onValueChange={(v) => setFiltros((f) => ({ ...f, mes: v }))}
                 >
-                  <SelectTrigger className="w-[140px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="atual">Mês atual</SelectItem>
-                    <SelectItem value="ultimos3">Últimos 3 meses</SelectItem>
-                    <SelectItem value="todos">Todos</SelectItem>
-                  </SelectContent>
-                </Select>
+                  <SelectBuscaTrigger className="w-[140px]">
+                    <SelectBuscaValue />
+                  </SelectBuscaTrigger>
+                  <SelectBuscaContent>
+                    <SelectBuscaItem value="atual">Mês atual</SelectBuscaItem>
+                    <SelectBuscaItem value="ultimos3">Últimos 3 meses</SelectBuscaItem>
+                    <SelectBuscaItem value="todos">Todos</SelectBuscaItem>
+                  </SelectBuscaContent>
+                </SelectBusca>
               </div>
               <Button variant="outline" size="sm" onClick={exportarCSV}>
                 <Download className="w-4 h-4 mr-1" /> CSV

@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { TrendingUp, TrendingDown } from "lucide-react";
 
 export default function EvolucaoDespesas({ transacoes, categorias, versao = "real" }) {

@@ -5,6 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select-busca";
+import {
   Award,
   ArrowDown,
   ArrowUp,
@@ -45,6 +52,9 @@ import { dicaDoAvisoDaLinha } from "@/lib/ead-aviso-matricula";
  */
 
 const LINHAS_POR_VEZ = 50;
+// Os filtros guardam "" para "Todos"; no seletor com busca, "" mostraria o placeholder.
+const TODOS = "todos";
+const doSeletor = (valor) => (valor === TODOS ? "" : valor);
 
 const CLASSE_DO_STATUS = {
   pendente: "bg-slate-100 text-slate-600",
@@ -328,54 +338,63 @@ export default function MatriculasEadCard({
               <Label htmlFor="mat-filtro-curso" className="text-xs">
                 Curso
               </Label>
-              <select
-                id="mat-filtro-curso"
-                className="mt-0.5 block h-9 max-w-[220px] rounded-md border border-slate-200 bg-white px-2 text-sm"
-                value={filtros.cursoId}
-                onChange={(e) => mudarFiltro("cursoId", e.target.value)}
+              <Select
+                value={filtros.cursoId || TODOS}
+                onValueChange={(v) => mudarFiltro("cursoId", doSeletor(v))}
               >
-                <option value="">Todos</option>
-                {cursosParaFiltro.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nome}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="mat-filtro-curso" className="mt-0.5 w-[220px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TODOS}>Todos</SelectItem>
+                  {cursosParaFiltro.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <Label htmlFor="mat-filtro-status" className="text-xs">
                 Status
               </Label>
-              <select
-                id="mat-filtro-status"
-                className="mt-0.5 block h-9 rounded-md border border-slate-200 bg-white px-2 text-sm"
-                value={filtros.status}
-                onChange={(e) => mudarFiltro("status", e.target.value)}
+              <Select
+                value={filtros.status || TODOS}
+                onValueChange={(v) => mudarFiltro("status", doSeletor(v))}
               >
-                <option value="">Todos</option>
-                <option value="pendente">Pendente</option>
-                <option value="em_andamento">Em andamento</option>
-                <option value="concluido">Concluído</option>
-                <option value="atrasada">Atrasada</option>
-              </select>
+                <SelectTrigger id="mat-filtro-status" className="mt-0.5 w-[160px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TODOS}>Todos</SelectItem>
+                  <SelectItem value="pendente">Pendente</SelectItem>
+                  <SelectItem value="em_andamento">Em andamento</SelectItem>
+                  <SelectItem value="concluido">Concluído</SelectItem>
+                  <SelectItem value="atrasada">Atrasada</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <Label htmlFor="mat-filtro-venc" className="text-xs">
                 Vencimento
               </Label>
-              <select
-                id="mat-filtro-venc"
-                className="mt-0.5 block h-9 rounded-md border border-slate-200 bg-white px-2 text-sm"
-                value={filtros.vencimento}
-                onChange={(e) => mudarFiltro("vencimento", e.target.value)}
+              <Select
+                value={filtros.vencimento || TODOS}
+                onValueChange={(v) => mudarFiltro("vencimento", doSeletor(v))}
               >
-                <option value="">Todos</option>
-                <option value="vencido">Vencidos</option>
-                <option value="ate30">Em até 30 dias</option>
-                <option value="ate60">31 a 60 dias</option>
-                <option value="ate90">61 a 90 dias</option>
-                <option value="sem_renovacao">Sem nova matrícula</option>
-              </select>
+                <SelectTrigger id="mat-filtro-venc" className="mt-0.5 w-[180px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TODOS}>Todos</SelectItem>
+                  <SelectItem value="vencido">Vencidos</SelectItem>
+                  <SelectItem value="ate30">Em até 30 dias</SelectItem>
+                  <SelectItem value="ate60">31 a 60 dias</SelectItem>
+                  <SelectItem value="ate90">61 a 90 dias</SelectItem>
+                  <SelectItem value="sem_renovacao">Sem nova matrícula</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             {filtrando && (
               <Button size="sm" variant="ghost" onClick={() => setFiltros(FILTROS_VAZIOS)}>

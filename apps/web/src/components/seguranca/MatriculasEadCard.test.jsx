@@ -24,6 +24,18 @@ vi.mock("@/api/sigoClient", () => ({
   resolveStorageUrl: vi.fn(),
 }));
 
+// O seletor com busca só desenha a lista aberta (num portal), e o renderToStaticMarkup não abre
+// nada: aqui ele vira caixas simples, para o teste conferir o valor e as opções oferecidas.
+vi.mock("@/components/ui/select-busca", () => ({
+  Select: ({ children, value }) => <div data-valor={value}>{children}</div>,
+  SelectTrigger: ({ children, id }) => <div id={id}>{children}</div>,
+  SelectValue: () => null,
+  SelectContent: ({ children }) => <div>{children}</div>,
+  SelectItem: ({ children, value }) => (
+    <span data-opcao={value}>{[].concat(children).join("")}</span>
+  ),
+}));
+
 import MatriculasEadCard from "./MatriculasEadCard";
 
 /**
@@ -125,6 +137,8 @@ describe("MatriculasEadCard", () => {
     }
     expect(html).toContain("Vencidos");
     expect(html).toContain("Atrasada");
+    // sem filtro, curso, status e vencimento mostram "Todos" (valor próprio, não o "" do estado)
+    expect(html.match(/data-valor="todos"/g)).toHaveLength(3);
   });
 
   it("os cabeçalhos dizem a ordem atual: a matrícula mais recente primeiro", () => {

@@ -34,7 +34,9 @@
  *     SelectItem precisam estar escritos na árvore do Select (direto, `.map`, Fragment, grupo ou
  *     elemento HTML);
  *   - `required` não bloqueia o envio de <form> (o Radix usa um <select> nativo escondido);
- *   - misturar imports (Select daqui com SelectItem de "@/components/ui/select") não funciona.
+ *   - misturar imports (Select daqui com SelectItem de "@/components/ui/select") não funciona;
+ *   - a largura da lista fica fixa ao abrir (não pula enquanto se digita) e tem teto de 32rem ou
+ *     do espaço até a borda da tela: rótulo maior que isso quebra linha (o Radix esticava a lista).
  */
 import * as React from "react";
 import { Command as CommandPrimitive } from "cmdk";
@@ -231,7 +233,8 @@ SelectValue.displayName = "SelectValue";
 const chaveDoItem = (item) => `opcao-${item.indice}`;
 
 // Só monta com a lista aberta (filho do PopoverContent): a busca nasce limpa a cada abertura.
-function ListaComBusca({ itens, inputRef, placeholderBusca, textoVazio }) {
+// `posicionada` vem do onPlaced do Radix (ver SelectContent).
+function ListaComBusca({ itens, inputRef, placeholderBusca, textoVazio, posicionada }) {
   const contexto = useSelectBusca("SelectContent");
   const [busca, setBusca] = React.useState(contexto.buscaInicial);
   const visiveis = React.useMemo(() => filtrarItens(itens, busca), [itens, busca]);
@@ -249,16 +252,32 @@ function ListaComBusca({ itens, inputRef, placeholderBusca, textoVazio }) {
   const selecionadoRef = React.useRef(null);
 
   React.useLayoutEffect(() => {
-    // A largura da abertura vira o mínimo: a caixa não encolhe nem pula enquanto se digita.
+    // Só mede DEPOIS de o Radix posicionar a lista: antes disso as variáveis
+    // --radix-popover-trigger-width e --radix-popover-content-available-width ainda não existem
+    // (o floating-ui calcula de forma assíncrona), o teto max-w do SelectContent não vale e a
+    // medida seria a largura natural do rótulo mais longo; travada como mínimo, ela passava do
+    // teto e o overflow-hidden cortava o fim do texto e o ✓ de todos os itens.
+    if (!posicionada) return;
     const raiz = raizRef.current;
-    if (raiz) raiz.style.minWidth = `${raiz.offsetWidth}px`;
+    if (raiz && !raiz.style.minWidth) {
+      // A largura da abertura vira o mínimo: a caixa não encolhe nem pula enquanto se digita.
+      // getComputedStyle dá a largura com fração (offsetWidth arredonda e pode passar 0,5 px) e
+      // ignora o zoom da animação de entrada. O min() com o espaço disponível mantém a trava
+      // dentro da tela se ela encolher com a lista aberta (celular girando, janela redimensionada).
+      const largura = parseFloat(window.getComputedStyle(raiz).width) || raiz.offsetWidth;
+      // a raiz fica dentro da borda do PopoverContent: o espaço dela é o disponível menos a borda
+      const borda = Math.max(0, (raiz.parentElement?.offsetWidth ?? 0) - raiz.offsetWidth);
+      const disponivel = `var(--radix-popover-content-available-width, ${largura + borda}px)`;
+      raiz.style.minWidth = `min(${largura}px, calc(${disponivel} - ${borda}px))`;
+    }
     // Abre com o item escolhido à vista, rolando só a lista (scrollIntoView poderia rolar a página).
+    // Também depois de posicionar: com a largura final, um rótulo longo pode quebrar em 2 linhas.
     const lista = listaRef.current;
     const alvo = selecionadoRef.current;
     if (!lista || !alvo) return;
     const deslocamento = alvo.getBoundingClientRect().top - lista.getBoundingClientRect().top;
     lista.scrollTop += deslocamento - (lista.clientHeight - alvo.offsetHeight) / 2;
-  }, []);
+  }, [posicionada]);
 
   const escolher = (item) => {
     contexto.setValue(item.value);
@@ -313,13 +332,23 @@ const SelectContent = React.forwardRef(
       align = "start",
       sideOffset = 4,
       onOpenAutoFocus,
+      onPlaced,
       ...props
     },
     ref
   ) => {
+    const contexto = useSelectBusca("SelectContent");
     // Lê os itens dos próprios filhos: vale também quando o SelectContent vem de outro componente.
     const itens = coletarItens(children, TIPOS);
     const inputRef = React.useRef(null);
+    // O Radix avisa (onPlaced) quando a lista já tem posição e largura máxima calculadas; é só
+    // então que a ListaComBusca mede a largura. Fechou: a próxima abertura espera de novo.
+    const [posicionada, setPosicionada] = React.useState(false);
+    if (!contexto.open && posicionada) setPosicionada(false);
+    const aoPosicionar = () => {
+      onPlaced?.();
+      setPosicionada(true);
+    };
 
     const focarBusca = (event) => {
       onOpenAutoFocus?.(event);
@@ -338,6 +367,7 @@ const SelectContent = React.forwardRef(
         align={align}
         sideOffset={sideOffset}
         onOpenAutoFocus={focarBusca}
+        onPlaced={aoPosicionar}
         className={cn(
           "z-[9999] w-auto min-w-[max(8rem,var(--radix-popover-trigger-width))] max-w-[min(32rem,var(--radix-popover-content-available-width))] overflow-hidden p-0",
           className
@@ -349,6 +379,7 @@ const SelectContent = React.forwardRef(
           inputRef={inputRef}
           placeholderBusca={placeholderBusca}
           textoVazio={textoVazio}
+          posicionada={posicionada}
         />
       </PopoverContent>
     );

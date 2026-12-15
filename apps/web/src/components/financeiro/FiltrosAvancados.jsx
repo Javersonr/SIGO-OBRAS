@@ -10,7 +10,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { Card, CardContent } from "@/components/ui/card";
 import { Filter, X, Save } from "lucide-react";
 import {

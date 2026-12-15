@@ -19,6 +19,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Label } from "@/components/ui/label";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
@@ -1234,19 +1241,19 @@ export default function Oportunidades() {
             usuarios={usuariosEmpresa}
           />
         </div>
-        <Select value={filterStatus} onValueChange={setFilterStatus}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Todos os status</SelectItem>
+        <SelectBusca value={filterStatus} onValueChange={setFilterStatus}>
+          <SelectBuscaTrigger className="w-[180px]">
+            <SelectBuscaValue placeholder="Status" />
+          </SelectBuscaTrigger>
+          <SelectBuscaContent>
+            <SelectBuscaItem value="all">Todos os status</SelectBuscaItem>
             {statusList.map((s) => (
-              <SelectItem key={s.id} value={s.id}>
+              <SelectBuscaItem key={s.id} value={s.id}>
                 {s.nome}
-              </SelectItem>
+              </SelectBuscaItem>
             ))}
-          </SelectContent>
-        </Select>
+          </SelectBuscaContent>
+        </SelectBusca>
         <Button
           variant={filtroMeus && perfil !== "Admin" ? "default" : "outline"}
           size="sm"

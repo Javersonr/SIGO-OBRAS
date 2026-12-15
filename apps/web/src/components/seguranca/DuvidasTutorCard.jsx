@@ -5,6 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select-busca";
 import { MessageCircleQuestion, Loader2, Send, Pencil, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { dispararModelo } from "@/lib/whatsapp";
@@ -23,6 +30,8 @@ const fmtDataHora = (iso) =>
   iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
 
 const SEM_FILTRO = { cursoId: "", funcionarioId: "" };
+// O filtro guarda "" para "Todos"; no seletor com busca, "" mostraria o placeholder.
+const TODOS = "todos";
 
 /**
  * Uma dúvida: quem perguntou, o quê, e a resposta (com "Editar resposta") ou o campo para responder. Só
@@ -333,39 +342,47 @@ export default function DuvidasTutorCard({
               <Label htmlFor="duvida-filtro-curso" className="text-xs">
                 Curso
               </Label>
-              <select
-                id="duvida-filtro-curso"
-                className="mt-0.5 block h-9 max-w-[240px] rounded-md border border-slate-200 bg-white px-2 text-sm"
-                value={filtros.cursoId}
-                onChange={(e) => setFiltros({ ...filtros, cursoId: e.target.value })}
+              <Select
+                value={filtros.cursoId || TODOS}
+                onValueChange={(v) => setFiltros({ ...filtros, cursoId: v === TODOS ? "" : v })}
               >
-                <option value="">Todos</option>
-                {opcoes.cursos.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nome}
-                    {c.pendentes > 0 ? ` (${c.pendentes} sem resposta)` : ""}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="duvida-filtro-curso" className="mt-0.5 w-[240px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TODOS}>Todos</SelectItem>
+                  {opcoes.cursos.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.nome}
+                      {c.pendentes > 0 ? ` (${c.pendentes} sem resposta)` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <Label htmlFor="duvida-filtro-aluno" className="text-xs">
                 Aluno
               </Label>
-              <select
-                id="duvida-filtro-aluno"
-                className="mt-0.5 block h-9 max-w-[240px] rounded-md border border-slate-200 bg-white px-2 text-sm"
-                value={filtros.funcionarioId}
-                onChange={(e) => setFiltros({ ...filtros, funcionarioId: e.target.value })}
+              <Select
+                value={filtros.funcionarioId || TODOS}
+                onValueChange={(v) =>
+                  setFiltros({ ...filtros, funcionarioId: v === TODOS ? "" : v })
+                }
               >
-                <option value="">Todos</option>
-                {opcoes.alunos.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.nome}
-                    {a.pendentes > 0 ? ` (${a.pendentes} sem resposta)` : ""}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="duvida-filtro-aluno" className="mt-0.5 w-[240px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TODOS}>Todos</SelectItem>
+                  {opcoes.alunos.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.nome}
+                      {a.pendentes > 0 ? ` (${a.pendentes} sem resposta)` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             {filtrando && (
               <Button size="sm" variant="ghost" onClick={() => setFiltros(SEM_FILTRO)}>

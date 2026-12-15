@@ -10,7 +10,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { ChevronLeft, ChevronRight, Loader2, Building2, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { createPageUrl } from "@/utils";

@@ -42,6 +42,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -371,18 +378,18 @@ export default function DocumentacaoEmpresaTab({ empresaAtiva, temPermissao, per
                   className="pl-9"
                 />
               </div>
-              <Select value={tipoFiltro} onValueChange={setTipoFiltro}>
-                <SelectTrigger className="w-44">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todos">Todos os tipos</SelectItem>
-                  <SelectItem value="PCMSO">PCMSO</SelectItem>
-                  <SelectItem value="PGR">PGR</SelectItem>
-                  <SelectItem value="Lista de Presença">Lista de Presença</SelectItem>
-                  <SelectItem value="Outro">Outro</SelectItem>
-                </SelectContent>
-              </Select>
+              <SelectBusca value={tipoFiltro} onValueChange={setTipoFiltro}>
+                <SelectBuscaTrigger className="w-44">
+                  <SelectBuscaValue />
+                </SelectBuscaTrigger>
+                <SelectBuscaContent>
+                  <SelectBuscaItem value="todos">Todos os tipos</SelectBuscaItem>
+                  <SelectBuscaItem value="PCMSO">PCMSO</SelectBuscaItem>
+                  <SelectBuscaItem value="PGR">PGR</SelectBuscaItem>
+                  <SelectBuscaItem value="Lista de Presença">Lista de Presença</SelectBuscaItem>
+                  <SelectBuscaItem value="Outro">Outro</SelectBuscaItem>
+                </SelectBuscaContent>
+              </SelectBusca>
             </div>
             {podeCriar && (
               <Button

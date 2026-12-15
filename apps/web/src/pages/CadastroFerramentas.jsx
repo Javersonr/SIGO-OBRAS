@@ -20,7 +20,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@/components/ui/select-busca";
 import { Wrench, Search, Plus, Edit, Trash2, Image as ImageIcon, Filter } from "lucide-react";
 import { toast } from "sonner";
 import FerramentaModal from "@/components/ferramental/FerramentaModal";

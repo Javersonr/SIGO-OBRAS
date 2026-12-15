@@ -25,6 +25,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  Select as SelectBusca,
+  SelectContent as SelectBuscaContent,
+  SelectItem as SelectBuscaItem,
+  SelectTrigger as SelectBuscaTrigger,
+  SelectValue as SelectBuscaValue,
+} from "@/components/ui/select-busca";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -651,22 +658,22 @@ export default function MateriaisTab({
               className="pl-10"
             />
           </div>
-          <Select
+          <SelectBusca
             value={filtroCategoriaMaterial || "__all__"}
             onValueChange={(v) => setFiltroCategoriaMaterial(v === "__all__" ? null : v)}
           >
-            <SelectTrigger className="w-64">
-              <SelectValue placeholder="Todas as categorias" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">Todas as categorias</SelectItem>
+            <SelectBuscaTrigger className="w-64">
+              <SelectBuscaValue placeholder="Todas as categorias" />
+            </SelectBuscaTrigger>
+            <SelectBuscaContent>
+              <SelectBuscaItem value="__all__">Todas as categorias</SelectBuscaItem>
               {categoriasMaterial.map((c) => (
-                <SelectItem key={c.id} value={c.nome}>
+                <SelectBuscaItem key={c.id} value={c.nome}>
                   {c.nome}
-                </SelectItem>
+                </SelectBuscaItem>
               ))}
-            </SelectContent>
-          </Select>
+            </SelectBuscaContent>
+          </SelectBusca>
         </div>
       </CardHeader>
       <CardContent>

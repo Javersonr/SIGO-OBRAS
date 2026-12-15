@@ -33,6 +33,18 @@ vi.mock("@/api/sigoClient", () => ({
   resolveStorageUrl: vi.fn(),
 }));
 
+// O seletor com busca só desenha a lista aberta (num portal), e o renderToStaticMarkup não abre
+// nada: aqui ele vira caixas simples, para o teste conferir o valor e as opções oferecidas.
+vi.mock("@/components/ui/select-busca", () => ({
+  Select: ({ children, value }) => <div data-valor={value}>{children}</div>,
+  SelectTrigger: ({ children, id }) => <div id={id}>{children}</div>,
+  SelectValue: () => null,
+  SelectContent: ({ children }) => <div>{children}</div>,
+  SelectItem: ({ children, value }) => (
+    <span data-opcao={value}>{[].concat(children).join("")}</span>
+  ),
+}));
+
 import DuvidasTutorCard, { CartaoDeDuvida } from "./DuvidasTutorCard";
 
 /**
@@ -101,6 +113,9 @@ describe("cartão de dúvidas do RH", () => {
     expect(html).toContain("Beto Teste (1 sem resposta)");
     expect(html).toContain('id="duvida-filtro-curso"');
     expect(html).toContain('id="duvida-filtro-aluno"');
+    // sem filtro, os dois seletores mostram "Todos" (valor próprio, não o "" do estado)
+    expect(html.match(/data-valor="todos"/g)).toHaveLength(2);
+    expect(html.match(/data-opcao="todos"/g)).toHaveLength(2);
   });
 
   it("curso e aluno sem dúvida não entram nos filtros", () => {
