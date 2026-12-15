@@ -251,6 +251,8 @@ export interface LancamentoHistorico {
   remetente_hash: string | null;
   /** lançado por um lote do mesmo grupo (a descrição pode ir no texto do grupo) */
   mesmo_grupo: boolean;
+  /** a data da despesa (no fundo fixo, a do gasto); ausente em históricos antigos */
+  data?: string | null;
 }
 
 export interface DespesaHistorico {
@@ -421,6 +423,8 @@ export interface CandidataNota {
   mesmo_documento: boolean | null;
   mesmo_valor: boolean | null;
   tem_nota: boolean;
+  /** a despesa tem CPF/CNPJ conhecido (do fornecedor ou do favorecido lançado); 0188. Ausente = não se sabe. */
+  tem_documento?: boolean | null;
 }
 
 export interface RespostaCandidatas {
@@ -456,7 +460,8 @@ const SUFIXOS_EMPRESA = new Set([
 
 /**
  * Dois nomes de empresa são da mesma: as palavras que contam do nome mais curto estão todas no mais longo ("PECAS EXEMPLO"
- * e "PECAS EXEMPLO & ACESSORIOS LTDA"), com pelo menos uma de 4 letras ou mais.
+ * e "PECAS EXEMPLO & ACESSORIOS LTDA"), com pelo menos uma de 4 letras ou mais. Nome curto de uma palavra só casa
+ * apenas com o mesmo nome ("Posto" não é "Auto Posto Primavera"; "Joao" não é "Supermercado Sao Joao").
  */
 export function nomesParecidos(
   a: string | null | undefined,
@@ -470,14 +475,16 @@ export function nomesParecidos(
   const y = ws(b);
   if (x.length === 0 || y.length === 0) return false;
   const [curto, longo] = x.length <= y.length ? [x, new Set(y)] : [y, new Set(x)];
+  if (curto.length === 1 && longo.size > 1) return false;
   return curto.some((w) => w.length >= 4) && curto.every((w) => longo.has(w));
 }
 
 /**
  * `candidatas` = resposta da RPC; sem emitente ou sem valor lido, passe `{exatas_total: 0, candidatas: []}`.
- * `emitenteNome`: o nome lido na nota. Nota fiscal sem despesa exata, mas com despesa de MESMO valor, sem nota e com
- * o nome do fornecedor parecido com o da nota (lançada antes só com o nome, sem CPF/CNPJ que case): é a mesma compra
+ * `emitenteNome`: o nome lido na nota. Nota fiscal sem despesa exata, mas com despesa de MESMO valor, sem nota, SEM
+ * CPF/CNPJ conhecido (lançada antes só com o nome) e com o nome do fornecedor parecido com o da nota: é a mesma compra
  * (09/12, a NF da peça virou uma segunda despesa). Uma só → anexa; duas ou mais → aguarda a escolha de uma pessoa.
+ * Despesa de fornecedor com outro CPF/CNPJ conhecido nunca é "a mesma compra".
  */
 export function decidirNotaSozinha(
   tipo: TipoDocumentoAgente,
@@ -496,6 +503,7 @@ export function decidirNotaSozinha(
         !!c.mesmo_valor &&
         !c.mesmo_documento &&
         !c.tem_nota &&
+        c.tem_documento === false &&
         nomesParecidos(c.fornecedor_nome, emitenteNome)
     );
     if (mesmaCompra.length === 1)

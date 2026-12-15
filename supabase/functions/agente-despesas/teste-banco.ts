@@ -247,6 +247,24 @@ export const ESQUEMAS: Record<string, readonly string[]> = {
     "updated_at",
     "url",
   ],
+  // 0188: sem coluna id (a chave é config_id + grupo_hash): ordenar por id falha como no PostgREST
+  agente_despesas_fundo_fixo: ["config_id", "empresa_id", "grupo_hash", "conta_id", "created_at"],
+  conta_financeira: [
+    "id",
+    "empresa_id",
+    "nome",
+    "tipo",
+    "ativo",
+    "banco",
+    "agencia",
+    "numero_conta",
+    "saldo_inicial",
+    "saldo_atual",
+    "chave_pix",
+    "created_at",
+    "updated_at",
+    "deleted_at",
+  ],
 };
 
 function colunaInexistente(nome: string, colunas: Iterable<string>): string | null {

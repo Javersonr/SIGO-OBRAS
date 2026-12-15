@@ -254,6 +254,8 @@ const NO_GRUPO = new Set([
   "fundo_fixo_so_pago",
   "fundo_fixo_gastos_demais",
   "fundo_fixo_sem_comprovante",
+  "fundo_fixo_repetido",
+  "fundo_fixo_valor_diferente",
 ]);
 
 const MODELOS: Record<string, (p: Record<string, string>) => string> = {
@@ -347,6 +349,10 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
     `Vieram ${p.n} gastos juntos: lancei os 5 primeiros. Mande o resto de novo, separado.`,
   fundo_fixo_sem_comprovante: () =>
     "Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo só lanço o que já foi pago. Mande o comprovante junto.",
+  fundo_fixo_repetido: (p) =>
+    `O gasto de R$ ${p.valor} parece o mesmo de um lançamento anterior: não lancei de novo. Se for outro gasto, lance no SIGO.`,
+  fundo_fixo_valor_diferente: (p) =>
+    `O comprovante (R$ ${p.pago}) e a nota (R$ ${p.nota}) têm valores diferentes: lancei o valor do comprovante.`,
 };
 
 /** Os campos entre chaves são saneados e cortados em 80 caracteres. */
@@ -627,24 +633,119 @@ function semDadosDaLinha(linha: string): string {
     .trim();
 }
 
-/** A linha diz alguma coisa além de rótulo, chave, valor e data? */
+// palavras de cortesia, prazo e dado bancário: não dizem o que está sendo pago (revisão de 15/12)
+const FRACAS_LEGENDA = new Set([
+  "hoje",
+  "amanha",
+  "favor",
+  "urgente",
+  "valor",
+  "reais",
+  "real",
+  "tudo",
+  "bem",
+  "bom",
+  "obrigado",
+  "obrigada",
+  "att",
+  "atenciosamente",
+  "ag",
+  "agencia",
+  "cc",
+  "op",
+  "banco",
+  "poupanca",
+  "corrente",
+  // a palavra do documento sozinha ("segue o boleto", "segue comprovante") não diz o que é
+  "boleto",
+  "boletos",
+  "fatura",
+  "faturas",
+  "comprovante",
+  "comprovantes",
+  "recibo",
+  "cupom",
+  "nf",
+  "nfe",
+  "pagar",
+  "pago",
+  "paguei",
+]);
+
+/** A linha diz alguma coisa além de rótulo, chave, valor, data e cortesia? */
 const linhaDescreve = (semDados: string) =>
-  palavras(semDados).some((w) => !NAO_DESCREVEM.has(w) && /[a-z]/.test(w) && w.length >= 2);
+  palavras(semDados).some(
+    (w) => !NAO_DESCREVEM.has(w) && !FRACAS_LEGENDA.has(w) && /[a-z]/.test(w) && w.length >= 2
+  );
 
 // rótulos e ligações que saem das pontas da legenda ("PIX ... chave", "pagar ... dia"); "obra" e "projeto" ficam
 const PONTA_FRACA = new Set(
-  [...NAO_DESCREVEM, "dia", "em", "no", "na", "de", "do", "da", "e", "o", "a"].filter(
-    (w) => !["obra", "projeto", "razao", "social"].includes(w)
-  )
+  [
+    ...NAO_DESCREVEM,
+    ...FRACAS_LEGENDA,
+    "dia",
+    "em",
+    "no",
+    "na",
+    "de",
+    "do",
+    "da",
+    "e",
+    "o",
+    "a",
+  ].filter((w) => !["obra", "projeto", "razao", "social"].includes(w))
 );
+
+const RE_SAUDACAO_INICIO =
+  /^(?:(?:bom dia|boa tarde|boa noite|oi|ola|opa|prezad[oa]s?|ok|blz|beleza)\b[\s,!.;:-]*)+/;
+const RE_COMO_VAI = /^(?:tudo bem|tudo bom|td bem|como vai|como vao)\b[\s?,!.;:-]*/;
+// "Ag 1234 cc 98765-4", "Banco 001 agência 1234 conta 5678-9": dado bancário, nunca descrição
+const RE_DADO_BANCARIO = /\b(?:ag|agencia|cc|c\/c|conta|banco|op)\b[^\n]*\d{3,}/;
+
+/** Tira do começo da linha a saudação, o vocativo que vem depois dela e o "tudo bem?". */
+function semSaudacao(l: string): string {
+  let r = l;
+  for (let i = 0; i < 3; i++) {
+    const norm = semAcento(r).toLowerCase();
+    const m = RE_SAUDACAO_INICIO.exec(norm);
+    if (m) {
+      r = r.slice(m[0].length);
+      // o vocativo: até 2 palavras com maiúscula seguidas de vírgula, ponto ou exclamação ("Fulana, ...")
+      r = r.replace(/^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?\s*[,!.;:]+\s*/u, "");
+      continue;
+    }
+    const c = RE_COMO_VAI.exec(norm);
+    if (c) {
+      r = r.slice(c[0].length);
+      continue;
+    }
+    break;
+  }
+  return r.trim();
+}
 
 export function legendaDoTexto(texto: string | null | undefined): string | null {
   const linhas: string[] = [];
-  for (const bruta of String(texto ?? "").split(/\r?\n/)) {
-    const l = bruta.replace(/[*_~]/g, " ").replace(/\s+/g, " ").trim();
+  const brutas = String(texto ?? "")
+    .normalize("NFC")
+    .split(/\r?\n/)
+    .map((b) => b.replace(/[*_~]/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  for (const [k, l0] of brutas.entries()) {
+    const norm0 = semAcento(l0).toLowerCase();
+    if (RE_SAUDACAO.test(norm0) && l0.split(" ").length <= 4 && !RE_SAUDACAO_INICIO.test(norm0))
+      continue;
+    // "Fulana" sozinha na primeira linha, antes de "segue o boleto" ou de uma saudação: é o vocativo
+    const proxima = semAcento(brutas[k + 1] ?? "").toLowerCase();
+    if (
+      k === 0 &&
+      /^\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)?[,!.]?$/u.test(l0) &&
+      (RE_SAUDACAO_INICIO.test(proxima) || /^(?:segue|seguem)\b/.test(proxima))
+    )
+      continue;
+    const l = semSaudacao(l0);
     if (!l) continue;
-    const norm = semAcento(l).toLowerCase();
-    if (RE_SAUDACAO.test(norm) && l.split(" ").length <= 4) continue;
+    if (RE_DADO_BANCARIO.test(semAcento(l).toLowerCase())) continue;
     const semDados = semDadosDaLinha(l);
     if (!linhaDescreve(semDados)) continue;
     // tira do começo e do fim os rótulos (PIX, chave, CNPJ, boleto, segue...) e a pontuação solta
@@ -798,6 +899,11 @@ interface ParamsDespesa {
    * descrição do documento (09-14/12: "Garantia da proposta ..." perdia para "Seguro Empresarial ...").
    */
   usarLegenda?: boolean;
+  /**
+   * Fundo fixo: o valor que saiu do fundo, em centavos (o do comprovante; sem ele, o da nota). Passa na frente do valor
+   * do código (a linha digitável lida no comprovante é o valor nominal do boleto, sem juros nem desconto).
+   */
+  valorDoGasto?: number | null;
 }
 
 async function construirDespesa(e: EntradaMontagem, p: ParamsDespesa): Promise<DespesaPlano> {
@@ -953,7 +1059,9 @@ async function construirDespesa(e: EntradaMontagem, p: ParamsDespesa): Promise<D
   const parcelada = parc?.tipo === "montada" ? parc : null;
   const parcelasRecusadas = parc?.tipo === "recusa";
   let valorC: number | null = null;
-  if (valoresCodigo.length === 1) {
+  if (typeof p.valorDoGasto === "number" && p.valorDoGasto > 0) {
+    valorC = p.valorDoGasto;
+  } else if (valoresCodigo.length === 1) {
     valorC = valoresCodigo[0];
     const diferente = valoresTexto.find((v) => v !== valorC);
     if (diferente !== undefined) {
@@ -1894,6 +2002,8 @@ export function soChaveSemPedido(
   if (det.valoresTexto.length > 0 || det.copiaECola?.ok || det.linhaDigitavel?.ok) return false;
   if (final?.valor_pedido?.valor != null) return false;
   if (dinheiroEscrito(texto ?? "").length > 0) return false;
+  // sem as chaves e os CPF/CNPJ, sobra número ("Pix cpf ... 150"): pode ser o valor sem R$; segue como pedido
+  if (/\d{2,}/.test(tirarDadosDePagamento(texto ?? ""))) return false;
   const naoContam = new Set([...palavras(final?.documento.emitente.nome), ...palavras(det.nome)]);
   if (descricaoQueDescreve(final?.descricao_curta, { nomesArquivos: [], naoContam })) return false;
   return !String(texto ?? "")
@@ -1916,10 +2026,13 @@ function mesmoEmitente(a: ItemMontagem, b: ItemMontagem): boolean {
   return nomesParecidos(ea?.nome, eb?.nome);
 }
 
+const ehCobranca = (x: ItemMontagem) =>
+  !!codigoDePagamento(x) || x.leitura?.final?.documento.tipo === "boleto";
+
 /**
- * Documentos a pagar do lote com o mesmo valor e o mesmo emitente são UMA despesa (09/12: a apólice e o boleto dela
- * viraram duas). Fica principal o que tem código de pagamento (sem código, o boleto); o outro vai anexo. Dois boletos, ou dois códigos de
- * pagamento diferentes, continuam duas despesas.
+ * O documento e a cobrança dele (mesmo valor, mesmo emitente, só um dos dois é boleto ou tem código de pagamento) são
+ * UMA despesa (09/12: a apólice e o boleto dela viraram duas). Fica principal a cobrança; o outro vai anexo. Duas
+ * faturas, dois boletos ou dois códigos de pagamento continuam duas despesas.
  */
 export function juntarMesmoDocumento(A: ItemMontagem[]): {
   principais: ItemMontagem[];
@@ -1936,16 +2049,12 @@ export function juntarMesmoDocumento(A: ItemMontagem[]): {
     const par =
       v === null
         ? undefined
-        : principais.find((pr) => {
-            const ca = codigoDePagamento(pr);
-            const cb = codigoDePagamento(i);
-            const doisBoletos =
-              pr.leitura?.final?.documento.tipo === "boleto" &&
-              i.leitura?.final?.documento.tipo === "boleto";
-            return (
-              centavos(pr) === v && mesmoEmitente(pr, i) && !doisBoletos && !(ca && cb && ca !== cb)
-            );
-          });
+        : principais.find(
+            (pr) =>
+              // só o documento e a cobrança dele: exatamente um dos dois é boleto ou tem código de pagamento
+              // (duas faturas, dois boletos ou dois códigos são duas despesas)
+              centavos(pr) === v && mesmoEmitente(pr, i) && ehCobranca(pr) !== ehCobranca(i)
+          );
     if (!par) {
       principais.push(i);
       continue;
@@ -1995,11 +2104,36 @@ export function dataDoGasto(lida: string | null | undefined, dataMsg: string): s
   return t > msg || t < msg - 60 * DIA_MS ? dataMsg : lida;
 }
 
+/** Um gasto do fundo fixo: a nota (ou cupom, recibo), o comprovante e a cobrança (boleto) da mesma compra. */
+interface GastoFundo {
+  notas: ItemMontagem[];
+  comp: ItemMontagem | null;
+  cobrancas: ItemMontagem[];
+  /** o que saiu do fundo, em centavos: o do comprovante; sem ele, o da nota */
+  centavos: number;
+  /** comprovante e nota do mesmo emitente com valores diferentes (taxa de serviço, desconto, juros) */
+  valorNota: number | null;
+}
+
+const cnpjDoItem = (i: ItemMontagem) =>
+  soDigitos(i.leitura?.final?.documento.emitente?.documento ?? "") || null;
+
+/** O mesmo documento fiscal duas vezes (a foto e o PDF da mesma nota): mesma chave, ou mesmo emitente e número. */
+function mesmoDocumentoFiscal(a: ItemMontagem, b: ItemMontagem): boolean {
+  const da = a.leitura?.final?.documento;
+  const db = b.leitura?.final?.documento;
+  if (a.arquivo?.sha256 && a.arquivo.sha256 === b.arquivo?.sha256) return true;
+  if (da?.chave && da.chave === db?.chave) return true;
+  const ca = cnpjDoItem(a);
+  return !!ca && ca === cnpjDoItem(b) && !!da?.numero && da.numero === db?.numero;
+}
+
 /**
- * No grupo de fundo fixo o gasto já foi pago com o dinheiro do fundo: cada valor diferente entre cupons, notas,
- * recibos e comprovantes é um gasto, lançado PAGO na conta do fundo, com a data do comprovante (ou da nota). O cupom e o
- * comprovante do mesmo valor são o mesmo gasto. O valor é sempre o do documento; o texto dá a descrição e o projeto.
- * Documento a pagar sem comprovante (boleto) e pedido em texto não são gasto pago: avisam e não lançam.
+ * No grupo de fundo fixo o gasto já foi pago com o dinheiro do fundo: cada cupom, nota ou recibo é um gasto, lançado
+ * PAGO na conta do fundo, com a data do comprovante (ou da nota). O comprovante do mesmo valor (ou do mesmo CNPJ, com
+ * valor diferente) vai junto da nota; comprovante sem nota é um gasto. O valor é o que saiu do fundo; o texto dá a
+ * descrição e o projeto. Não lança pago: documento a pagar sem comprovante (boleto sozinho, ou nota com o boleto dela),
+ * pedido em texto, gasto sem valor e gasto que repete um lançamento anterior — avisa no grupo.
  */
 async function montarFundoFixo(
   e: EntradaMontagem,
@@ -2012,34 +2146,122 @@ async function montarFundoFixo(
     const v = i.leitura?.final?.documento.valor_total;
     return typeof v === "number" && v > 0 && v < 10_000_000 ? Math.round(v * 100) : null;
   };
-  const peso = (i: ItemMontagem) => (c.N.includes(i) ? 0 : c.C.includes(i) ? 1 : 2);
-  const porValor = new Map<number, ItemMontagem[]>();
+  const emOrdem = (xs: ItemMontagem[]) => [...xs].sort((a, b) => a.indice - b.indice);
+
+  // 1) notas: uma por gasto (a mesma nota duas vezes fica junta)
+  const gastos: GastoFundo[] = [];
   const semValor: ItemMontagem[] = [];
-  for (const i of [...c.N, ...c.A, ...c.C].sort((a, b) => a.indice - b.indice)) {
-    const v = centavos(i);
-    if (v === null) semValor.push(i);
-    else porValor.set(v, [...(porValor.get(v) ?? []), i]);
+  for (const n of emOrdem(c.N)) {
+    const v = centavos(n);
+    if (v === null) {
+      semValor.push(n);
+      continue;
+    }
+    const mesma = gastos.find((g) => g.notas.some((x) => mesmoDocumentoFiscal(x, n)));
+    if (mesma) mesma.notas.push(n);
+    else gastos.push({ notas: [n], comp: null, cobrancas: [], centavos: v, valorNota: null });
   }
-  let gastos = [...porValor.values()].map((g) =>
-    [...g].sort((a, b) => peso(a) - peso(b) || a.indice - b.indice)
-  );
-  // boleto ou fatura sozinho é conta a pagar, não gasto pago
-  const aPagar = gastos.filter((g) => g.every((i) => c.A.includes(i)));
-  if (aPagar.length > 0) avisosLote.push(criarAviso("fundo_fixo_sem_comprovante"));
-  gastos = gastos.filter((g) => !aPagar.includes(g));
-  if (gastos.length > MAX_GASTOS) {
-    avisosLote.push(criarAviso("fundo_fixo_gastos_demais", { n: String(gastos.length) }));
-    gastos = gastos.slice(0, MAX_GASTOS);
+  // 2) comprovantes: com a nota do mesmo valor (de preferência do mesmo emitente); sem ela, com a única nota do
+  //    mesmo CNPJ (valor diferente: vale o do comprovante); senão é um gasto sozinho
+  for (const k of emOrdem(c.C)) {
+    const v = centavos(k);
+    if (v === null) {
+      semValor.push(k);
+      continue;
+    }
+    const livres = gastos.filter((g) => !g.comp && g.notas.length > 0);
+    const doValor = livres.filter((g) => g.centavos === v);
+    const cnpj = cnpjDoItem(k);
+    let alvo =
+      doValor.find((g) => g.notas.some((n) => !!cnpj && cnpjDoItem(n) === cnpj)) ??
+      doValor.find((g) => g.notas.some((n) => mesmoEmitente(n, k))) ??
+      doValor[0];
+    if (!alvo && cnpj) {
+      const doEmitente = livres.filter((g) => g.notas.some((n) => cnpjDoItem(n) === cnpj));
+      if (doEmitente.length === 1) {
+        alvo = doEmitente[0];
+        alvo.valorNota = alvo.centavos;
+      }
+    }
+    if (alvo) {
+      alvo.comp = k;
+      alvo.centavos = v;
+    } else gastos.push({ notas: [], comp: k, cobrancas: [], centavos: v, valorNota: null });
   }
-  const um = gastos.length === 1;
+  // 3) cobranças (boleto, fatura): a do comprovante (mesma linha digitável, ou mesmo valor) foi paga; a da nota sem
+  //    comprovante é compra faturada, ainda a pagar; sozinha, é conta a pagar
+  const aPagar: ItemMontagem[] = [];
+  for (const a of emOrdem(c.A)) {
+    const v = centavos(a);
+    const cod = codigoDePagamento(a);
+    const paga =
+      gastos.find((g) => g.comp && !!cod && codigoDePagamento(g.comp) === cod) ??
+      (v !== null
+        ? gastos.find((g) => g.comp && g.cobrancas.length === 0 && g.centavos === v)
+        : gastos.length === 1 && gastos[0].comp
+          ? gastos[0]
+          : undefined);
+    if (paga) {
+      paga.cobrancas.push(a);
+      continue;
+    }
+    const faturada =
+      v !== null
+        ? gastos.find((g) => !g.comp && g.notas.length > 0 && g.centavos === v)
+        : undefined;
+    if (faturada) faturada.cobrancas.push(a);
+    else aPagar.push(a);
+  }
+  const naoPagos = gastos.filter((g) => !g.comp && g.cobrancas.length > 0);
+  if (aPagar.length > 0 || naoPagos.length > 0)
+    avisosLote.push(criarAviso("fundo_fixo_sem_comprovante"));
+  let lancaveis = gastos.filter((g) => !naoPagos.includes(g));
+  // a legenda e os arquivos sem valor só vão para o gasto quando o lote inteiro é ele
+  const um = lancaveis.length === 1 && aPagar.length === 0 && naoPagos.length === 0;
   const sufixo = ` · ${limparCurto(ff.conta_nome, 80)}`;
   const despesas: DespesaPlano[] = [];
   const documentos: DocumentoPlano[] = [];
+  /** nota, cupom ou recibo que não virou gasto pago: fica aguardando uma pessoa (nunca some do Storage) */
+  const guardarNotas = (ns: ItemMontagem[]) => {
+    for (const n of ns)
+      if (!documentos.some((x) => x.indice === n.indice)) documentos.push(planoDeNota(n));
+  };
+  for (const g of naoPagos) guardarNotas(g.notas);
+  if (lancaveis.length > MAX_GASTOS) {
+    avisosLote.push(criarAviso("fundo_fixo_gastos_demais", { n: String(lancaveis.length) }));
+    for (const g of lancaveis.slice(MAX_GASTOS)) guardarNotas(g.notas);
+    lancaveis = lancaveis.slice(0, MAX_GASTOS);
+  }
   let semValorAvisado = false;
   const avisarSemValor = (i: ItemMontagem | null) => {
     if (semValorAvisado) return;
     semValorAvisado = true;
     avisosLote.push(criarAviso("fundo_fixo_sem_valor", { nome: i?.arquivo?.nome ?? "" }));
+  };
+  /**
+   * O gasto repete um lançamento anterior: o mesmo arquivo ou código de pagamento, ou a mesma pessoa, no mesmo grupo,
+   * com o mesmo valor e a mesma data de gasto (o comprovante reenviado). Dois almoços do mesmo preço em dias
+   * diferentes são dois gastos.
+   */
+  const repetido = (desp: DespesaPlano, data: string) => {
+    const cent = Math.round(desp.p_despesa.valor * 100);
+    const mesmoDoc = desp.resumo.avisos.some((a) => a.codigo === "possivel_duplicada_documento");
+    const mesmoGasto =
+      !!e.remetente.hash &&
+      e.historico.lancamentos.some(
+        (l) =>
+          l.lote_id !== e.loteId &&
+          l.mesmo_grupo &&
+          l.remetente_hash === e.remetente.hash &&
+          Math.round(l.valor * 100) === cent &&
+          !!l.data &&
+          l.data.slice(0, 10) === data
+      );
+    if (!mesmoDoc && !mesmoGasto) return false;
+    avisosLote.push(
+      criarAviso("fundo_fixo_repetido", { valor: formatarReais(desp.p_despesa.valor) })
+    );
+    return true;
   };
   const fechar = (desp: DespesaPlano, data: string, forma: string | null) => {
     const descricao = desp.p_despesa.descricao.slice(0, 600 - sufixo.length).trimEnd() + sufixo;
@@ -2066,21 +2288,19 @@ async function montarFundoFixo(
     };
   };
 
-  for (const g of gastos) {
-    const [principal, ...resto] = g;
-    const ehNota = c.N.includes(principal);
+  for (const g of lancaveis) {
+    const notasSemValor = um ? semValor.filter((x) => c.N.includes(x)) : [];
+    const principal = g.notas[0] ?? g.comp!;
+    const ehNota = g.notas.length > 0;
     const extras = [
-      ...resto.filter((x) => !c.N.includes(x)),
+      ...(ehNota && g.comp ? [g.comp] : []),
+      ...g.cobrancas,
       ...(um ? [...c.O, ...semValor.filter((x) => !c.N.includes(x))] : []),
-    ];
-    const notasDoGasto = [
-      ...(ehNota ? [principal] : []),
-      ...resto.filter((x) => c.N.includes(x)),
-      ...(um ? semValor.filter((x) => c.N.includes(x)) : []),
     ];
     const desp = await construirDespesa(e, {
       indice: despesas.length,
-      origem: ehNota ? "nota_fiscal" : "pedido",
+      // a nota daqui não passou por D6(b): o grupo não deve ler "criada a partir da nota fiscal"
+      origem: "pedido",
       fonte: principal,
       ehNota,
       textoModo: "so_projeto",
@@ -2092,33 +2312,49 @@ async function montarFundoFixo(
       textoDizPago: false,
       variosDocumentos: 0,
       usarLegenda: um,
+      valorDoGasto: g.centavos,
     });
     if (desp.resumo.a_completar) {
       avisarSemValor(principal);
+      guardarNotas([...g.notas, ...notasSemValor]);
       continue;
     }
-    const comprovante = g.find((x) => c.C.includes(x)) ?? null;
     const data = dataDoGasto(
-      comprovante?.leitura?.final?.documento.data_emissao ??
+      g.comp?.leitura?.final?.documento.data_emissao ??
         principal.leitura?.final?.documento.data_emissao,
       dataMsg
     );
+    if (repetido(desp, data)) {
+      guardarNotas([...g.notas, ...notasSemValor]);
+      continue;
+    }
+    if (g.valorNota !== null) {
+      const av = criarAviso("fundo_fixo_valor_diferente", {
+        pago: formatarReais(g.centavos / 100),
+        nota: formatarReais(g.valorNota / 100),
+      });
+      desp.resumo.avisos.push(av);
+    }
     const forma =
-      comprovante?.leitura?.final?.documento.tipo === "comprovante_pix"
+      g.comp?.leitura?.final?.documento.tipo === "comprovante_pix"
         ? "pix"
         : desp.p_despesa.forma_pagamento;
     fechar(desp, data, forma);
     despesas.push(desp);
-    for (const n of notasDoGasto) {
+    for (const n of [...g.notas, ...notasSemValor]) {
       const nota = planoDeNota(n);
       nota.despesa_indice = desp.indice;
       documentos.push(nota);
     }
   }
-  if (gastos.length === 0 && semValor.length > 0) avisarSemValor(semValor[0]);
+  // arquivo sem valor que não foi junto do gasto único: avisa; a nota sem valor fica aguardando
+  if (semValor.length > 0 && !(um && despesas.length === 1)) {
+    avisarSemValor(semValor[0]);
+    guardarNotas(semValor.filter((x) => c.N.includes(x)));
+  }
 
   // texto que diz que já pagou ("paguei R$ 45,90 no almoço"), sem documento: o gasto sai do texto
-  const soTexto = porValor.size === 0 && semValor.length === 0;
+  const soTexto = c.N.length + c.A.length + c.C.length === 0;
   if (soTexto && c.Tc) {
     const desp = await construirDespesa(e, {
       indice: 0,
@@ -2128,15 +2364,16 @@ async function montarFundoFixo(
       textoModo: "completo",
       det: c.det0,
       textoFinal: c.textoFinal,
-      iaNaoLeu: false,
-      anexosExtra: c.O.filter((x) => !c.Onl.includes(x)),
+      // a foto que a IA não leu é, quase sempre, o cupom do próprio gasto: vai anexa, com o aviso
+      iaNaoLeu: c.Onl.length > 0,
+      anexosExtra: c.O,
       notas: [],
       textoDizPago: false,
       variosDocumentos: 0,
       usarLegenda: true,
     });
     if (desp.resumo.a_completar) avisarSemValor(null);
-    else {
+    else if (!repetido(desp, dataMsg)) {
       fechar(desp, dataMsg, desp.p_despesa.forma_pagamento);
       despesas.push(desp);
     }
@@ -2174,8 +2411,7 @@ async function montarFundoFixo(
     base = { resultado: "nao_lido", motivo_ignorada: null };
   else {
     let motivo: Motivo = "conversa";
-    if (porValor.size > 0 || semValor.length > 0 || (soTexto && (c.P || c.Tc)))
-      motivo = "sem_pedido";
+    if (!soTexto || c.P || c.Tc) motivo = "sem_pedido";
     else if (c.audios.length > 0) motivo = "audio";
     else if (c.recusados > 0) motivo = "formato";
     base = { resultado: "ignorada", motivo_ignorada: motivo };

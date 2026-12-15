@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  legendaDoTexto,
   montarDespesaDeNota,
   montarLote,
   resultadoDoLote,
@@ -2695,4 +2696,233 @@ test("fora do fundo fixo nada muda: o cupom sozinho segue para D6(b), sem pagame
   assert.equal(p.despesas.length, 0);
   assert.equal(p.documentos.length, 1);
   assert.equal(p.documentos[0].sozinho, true);
+});
+
+// ---------- revisão do fundo fixo antes de publicar (15/12) ----------
+const comprovanteFF = (indice: number, valor: number, data = "2026-11-30", extra = {}) =>
+  itemArq(
+    indice,
+    "comprovante_pagamento",
+    {
+      tipo: "comprovante_pix",
+      valor_total: valor,
+      data_emissao: data,
+      emitente: {
+        nome: "Restaurante Exemplo Ltda",
+        documento: CNPJ_LOJA_FF,
+        ie: null,
+        endereco: null,
+      },
+    },
+    extra
+  );
+
+test("fundo fixo: dois cupons do MESMO valor são dois gastos; a mesma nota duas vezes é um só", async () => {
+  const p = await montarLote(entrada([cupom(1, 25), cupom(2, 25)], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 2, "cupons 101 e 102: dois almoços");
+  // a foto e o PDF do mesmo cupom (mesmo CNPJ e número, arquivos diferentes)
+  const foto = cupom(3, 25);
+  const pdf = cupom(4, 25);
+  pdf.leitura!.final!.documento.numero = foto.leitura!.final!.documento.numero;
+  const q = await montarLote(entrada([foto, pdf], { fundoFixo: FF }));
+  assert.equal(q.despesas.length, 1);
+  assert.deepEqual(
+    q.documentos.map((n) => [n.indice, n.despesa_indice]),
+    [
+      [3, 0],
+      [4, 0],
+    ]
+  );
+  // dois comprovantes do mesmo valor para um cupom: o segundo é outro gasto
+  const r = await montarLote(
+    entrada([cupom(1, 25), comprovanteFF(2, 25), comprovanteFF(3, 25)], { fundoFixo: FF })
+  );
+  assert.equal(r.despesas.length, 2);
+});
+
+test("fundo fixo: nota e o boleto dela sem comprovante NÃO são gasto pago; a nota fica aguardando", async () => {
+  const nf = itemArq(1, "nota_ou_recibo", {
+    tipo: "nfe",
+    numero: "555",
+    valor_total: 300,
+    data_emissao: "2026-11-30",
+    emitente: { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF, ie: null, endereco: null },
+  });
+  const boleto = itemArq(
+    2,
+    "documento_a_pagar",
+    {
+      tipo: "boleto",
+      valor_total: 300,
+      emitente: { nome: "Loja Exemplo", documento: null, ie: null, endereco: null },
+    },
+    { pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null } }
+  );
+  const p = await montarLote(entrada([nf, boleto], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 0);
+  assert.ok(p.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_comprovante" && a.no_grupo));
+  assert.deepEqual(
+    p.documentos.map((n) => [n.indice, n.despesa_indice, n.sozinho]),
+    [[1, null, false]],
+    "a nota aguarda uma pessoa"
+  );
+  assert.ok(!p.apagar_itens.includes(1));
+  // com o comprovante: um gasto pago, boleto e comprovante anexos
+  const q = await montarLote(entrada([nf, boleto, comprovanteFF(3, 300)], { fundoFixo: FF }));
+  assert.equal(q.despesas.length, 1);
+  assert.equal(q.despesas[0].p_despesa.valor, 300);
+  assert.deepEqual(q.despesas[0].p_anexos.map((a) => a.item).sort(), [2, 3]);
+  assert.ok(!q.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_comprovante"));
+});
+
+test("fundo fixo: cupom e comprovante do mesmo CNPJ com valores diferentes são um gasto, pelo valor pago", async () => {
+  const p = await montarLote(entrada([cupom(1, 100), comprovanteFF(2, 110)], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 1);
+  assert.equal(p.despesas[0].p_despesa.valor, 110);
+  assert.ok(p.despesas[0].resumo.avisos.some((a) => a.codigo === "fundo_fixo_valor_diferente"));
+  // dois cupons do mesmo CNPJ e um comprovante de outro valor: não adivinha, o comprovante é um gasto sozinho
+  const q = await montarLote(
+    entrada([cupom(1, 100), cupom(2, 40), comprovanteFF(3, 110)], { fundoFixo: FF })
+  );
+  assert.equal(q.despesas.length, 3);
+});
+
+test("fundo fixo: comprovante com a linha digitável vale pelo que foi pago, não pelo valor do boleto", async () => {
+  // a linha diz R$ 1.250,00; pago com juros: R$ 1.262,50
+  const comp = comprovanteFF(1, 1262.5, "2026-11-30", {
+    pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null },
+  });
+  const p = await montarLote(entrada([comp], { fundoFixo: FF }));
+  assert.equal(p.despesas.length, 1);
+  assert.equal(p.despesas[0].p_despesa.valor, 1262.5);
+});
+
+test("fundo fixo: o mesmo gasto mandado de novo não é lançado pago duas vezes; outro dia, mesmo valor, é outro gasto", async () => {
+  const anterior = (data: string) => ({
+    historico: {
+      lancamentos: [
+        {
+          transacao_id: "tx-antes",
+          lote_id: "lote-antes",
+          criado_em: "2026-11-30T15:00:00Z",
+          valor: 45.9,
+          descricao: "Refeição · Fundo Fixo Exemplo",
+          arquivos_sha256: [],
+          linha_digitavel: null,
+          copia_e_cola_sha256: null,
+          chaves_pix: [],
+          remetente_hash: "rem1",
+          mesmo_grupo: true,
+          data,
+        },
+      ],
+      despesas: [],
+    },
+  });
+  const p = await montarLote(
+    entrada([cupom(1, 45.9, "2026-11-30")], { fundoFixo: FF, ...anterior("2026-11-30") })
+  );
+  assert.equal(p.despesas.length, 0);
+  assert.ok(p.avisos_lote.some((a) => a.codigo === "fundo_fixo_repetido" && a.no_grupo));
+  assert.deepEqual(
+    p.documentos.map((n) => [n.indice, n.despesa_indice]),
+    [[1, null]],
+    "o cupom fica aguardando"
+  );
+  const q = await montarLote(
+    entrada([cupom(1, 45.9, "2026-11-30")], { fundoFixo: FF, ...anterior("2026-11-29") })
+  );
+  assert.equal(q.despesas.length, 1, "almoço do mesmo preço em outro dia");
+  // o mesmo arquivo já lançado: repetido, qualquer que seja a data
+  const c = cupom(1, 45.9, "2026-11-30");
+  const h = anterior("2026-11-20");
+  h.historico.lancamentos[0].arquivos_sha256 = [c.arquivo!.sha256] as never[];
+  h.historico.lancamentos[0].remetente_hash = "outra";
+  const r = await montarLote(entrada([c], { fundoFixo: FF, ...h }));
+  assert.equal(r.despesas.length, 0);
+});
+
+test("fundo fixo: nota sem valor com outros gastos avisa e fica aguardando; legenda só com um gasto", async () => {
+  const p = await montarLote(
+    entrada([cupom(1, 25), cupom(2, 40), cupom(3, null)], { fundoFixo: FF })
+  );
+  assert.equal(p.despesas.length, 2);
+  assert.ok(p.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_valor"));
+  assert.ok(p.documentos.some((n) => n.indice === 3 && n.despesa_indice === null));
+  assert.ok(!p.apagar_itens.includes(3));
+  const t = "Almoço da equipe obra exemplo";
+  const q = await montarLote(
+    comTexto(t, [itemTexto(t, "conversa"), cupom(1, 25), cupom(2, 40)], { fundoFixo: FF })
+  );
+  assert.equal(q.despesas.length, 2);
+  for (const d of q.despesas)
+    assert.ok(!d.p_despesa.descricao.startsWith("Almoço da equipe"), d.p_despesa.descricao);
+});
+
+test("fundo fixo: 'paguei' com a foto que a IA não leu leva a foto anexa; a origem é pedido", async () => {
+  const t = "Paguei R$ 30,00 de estacionamento na obra";
+  const foto = outro({
+    indice: 1,
+    tipo: "arquivo",
+    estado: "nao_lido",
+    motivo: "ia_falhou",
+    arquivo: {
+      nome: "foto.jpg",
+      mime: "image/jpeg",
+      sha256: "f".repeat(64),
+      ref: "comprovantes/empresa/agente-despesas/real/2026/12/123e4567-e89b-12d3-a456-426614174099.jpg",
+    },
+  });
+  const p = await montarLote(
+    comTexto(t, [itemTexto(t, "comprovante_pagamento"), foto], { fundoFixo: FF })
+  );
+  assert.equal(p.despesas.length, 1);
+  assert.deepEqual(
+    p.despesas[0].p_anexos.map((a) => a.item),
+    [1]
+  );
+  assert.equal(p.despesas[0].origem, "pedido");
+  const q = await montarLote(entrada([cupom(1, 25)], { fundoFixo: FF }));
+  assert.equal(q.despesas[0].origem, "pedido");
+});
+
+test("revisão 15/12: duas faturas do mesmo valor e emitente são duas despesas; documento + boleto, uma", async () => {
+  const emit = {
+    nome: "Seguradora Exemplo S.A.",
+    documento: CNPJ_SEGURADORA,
+    ie: null,
+    endereco: null,
+  };
+  const fatura = (i: number, numero: string) =>
+    itemArq(i, "documento_a_pagar", { tipo: "outro", numero, valor_total: 160, emitente: emit });
+  const texto = "Oportunidade Vila Exemplo";
+  const p = await montarLote(
+    comTexto(texto, [itemTexto(texto, "conversa"), fatura(1, "11"), fatura(2, "12")])
+  );
+  assert.equal(p.despesas.length, 2);
+});
+
+test("revisão 15/12: a legenda tira saudação, vocativo, cortesia e dado bancário", () => {
+  const casos: Array<[string, string | null]> = [
+    ["Bom dia Fulana, tudo bem?\nSegue boleto", null],
+    ["Bom dia, segue boleto da areia", "Areia"],
+    ["Fulana\nsegue o boleto", null],
+    ["Pagar hoje por favor", null],
+    ["Valor 1500 reais", null],
+    ["Segue boleto\nAg 1234 cc 98765-4", null],
+    ["Olá, boa tarde! Segue nota da manutenção do caminhão", "Manutenção do caminhão"],
+    ["Areia\nPIX pix@exemplo.com.br", "Areia"],
+    [
+      "Fulana bom dia\n\nGarantia da proposta Vila Exemplo -  SP",
+      "Garantia da proposta Vila Exemplo - SP",
+    ],
+    ["ART fora de época - Cidade Exemplo MG", "ART fora de época - Cidade Exemplo MG"],
+  ];
+  for (const [t, esperado] of casos) assert.equal(legendaDoTexto(t), esperado, t);
+});
+
+test("revisão 15/12: chave com um número solto (o valor sem R$) ainda é pedido", async () => {
+  const t = "pix@exemplo.com.br 350";
+  const p = await montarLote(comTexto(t, [itemTexto(t)]));
+  assert.equal(p.despesas.length, 1);
 });

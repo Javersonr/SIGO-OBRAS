@@ -196,12 +196,20 @@ const marcas = (o = {}) => ({
   vencimento_padrao: null,
   ...o,
 });
-async function lancarPaga(e, l, i, pagamento, d = despesa(), m = marcas()) {
+async function lancarPaga(e, l, i, pagamento, d = despesa(), m = marcas(), anexos = []) {
   return (
     await um(
       db,
-      "select agente_despesas_lancar_paga($1,$2,$3,$4::jsonb,'[]'::jsonb,$5::jsonb,$6::jsonb) as r",
-      [e, l, i, JSON.stringify(d), JSON.stringify(m), JSON.stringify(pagamento)]
+      "select agente_despesas_lancar_paga($1,$2,$3,$4::jsonb,$7::jsonb,$5::jsonb,$6::jsonb) as r",
+      [
+        e,
+        l,
+        i,
+        JSON.stringify(d),
+        JSON.stringify(m),
+        JSON.stringify(pagamento),
+        JSON.stringify(anexos),
+      ]
     )
   ).r;
 }
@@ -268,7 +276,87 @@ console.log("grupo de fundo fixo só com canal e conta da mesma empresa: OK");
     1
   );
   assert.equal(dataTexto((await tx(r.transacao_id)).data_pagamento), "2026-12-13");
-  console.log("lança paga na conta do fundo, com a data do comprovante, e retoma igual: OK");
+  assert.equal(
+    (
+      await um(db, "select paga_no_fundo from agente_despesas_lancamento where transacao_id=$1", [
+        r.transacao_id,
+      ])
+    ).paga_no_fundo,
+    true
+  );
+  // a conta do fundo foi inativada depois do lançamento (fechamento): a retomada devolve o que já existe
+  await db.query("update conta_financeira set ativo = false where id = $1", [contaFF]);
+  const r3 = await lancarPaga(E1, l, 0, { data_pagamento: null });
+  assert.equal(r3.criada, false);
+  assert.equal(r3.transacao_id, r.transacao_id);
+  assert.deepEqual(r3.paga, { conta_nome: "Fundo Fixo Exemplo", data_pagamento: "2026-12-13" });
+  await db.query("update conta_financeira set ativo = true where id = $1", [contaFF]);
+  console.log(
+    "lança paga na conta do fundo, com a data do comprovante, e retoma igual (mesmo com a conta inativada): OK"
+  );
+}
+
+// ---------- o gasto pago pelo fundo, com o cupom ou comprovante anexado, não é "paga sem comprovante" ----------
+{
+  const l = await lote(E1, cfg1, GRUPO_FF);
+  const ref = `comprovantes/${E1}/agente-despesas/real/2026/12/${crypto.randomUUID()}.jpg`;
+  const r = await lancarPaga(E1, l, 0, { data_pagamento: "2026-12-13" }, despesa(), marcas(), [
+    { ref, nome: "cupom.jpg", tipo: "documento" },
+  ]);
+  const tem = async (id) =>
+    (
+      await um(
+        db,
+        "select agente_despesas_tem_comprovante(t) as ok from transacao_financeira t where id=$1",
+        [id]
+      )
+    ).ok;
+  assert.equal(await tem(r.transacao_id), true, "cupom do fundo conta como prova");
+  // sem anexo nenhum: segue sem comprovante
+  const l2 = await lote(E1, cfg1, GRUPO_FF);
+  const r2 = await lancarPaga(E1, l2, 0, { data_pagamento: "2026-12-13" });
+  assert.equal(await tem(r2.transacao_id), false);
+  // despesa do agente em aberto (grupo de pedidos), paga depois à mão com o anexo do agente: regra da 0185 (não conta)
+  const lp = await lote(E1, cfg1, GRUPO_PEDIDOS);
+  const rp = (
+    await um(db, "select agente_despesas_lancar($1,$2,0,$3::jsonb,$4::jsonb,$5::jsonb) as r", [
+      E1,
+      lp,
+      JSON.stringify(despesa()),
+      JSON.stringify([
+        {
+          ref: `comprovantes/${E1}/agente-despesas/real/2026/12/${crypto.randomUUID()}.pdf`,
+          nome: "b.pdf",
+          tipo: "documento",
+        },
+      ]),
+      JSON.stringify(marcas()),
+    ])
+  ).r;
+  await db.query(
+    "update transacao_financeira set status='pago', data_pagamento='2026-12-14' where id=$1",
+    [rp.transacao_id]
+  );
+  assert.equal(
+    await tem(rp.transacao_id),
+    false,
+    "pedido comum pago à mão: anexo do agente não é comprovante"
+  );
+  // a varredura semanal não lista o gasto do fundo com cupom
+  const pend = (
+    await um(db, "select agente_despesas_pendencias($1,$2,50,$3) as r", [
+      E1,
+      "2026-12-20",
+      "2026-01-01",
+    ])
+  ).r;
+  const sem = new Set(pend.pagas_sem_comprovante.itens.map((i) => i.transacao_id));
+  assert.equal(sem.has(r.transacao_id), false);
+  assert.equal(sem.has(r2.transacao_id), true);
+  assert.equal(sem.has(rp.transacao_id), true);
+  console.log(
+    "gasto do fundo com cupom anexado tem comprovante; os outros casos seguem a 0185: OK"
+  );
 }
 
 // ---------- data fora da janela (futuro, mais de 60 dias antes, inválida ou ausente) = dia da mensagem ----------
@@ -354,6 +442,62 @@ console.log("data fora da janela vira o dia da mensagem; forma fora da lista fic
   assert.equal(ext[0].conta_id, contaFF);
   assert.equal(Number(ext[0].valor), -45.9);
   console.log("extrato da conta do fundo: OK");
+}
+
+// ---------- candidatas da nota sozinha: tem_documento (despesa com CPF/CNPJ conhecido) ----------
+{
+  const forn = (
+    await um(
+      db,
+      "insert into fornecedor(empresa_id,nome_razao,cnpj) values ($1,'Pecas Exemplo','12.345.678/0001-90') returning id",
+      [E1]
+    )
+  ).id;
+  const fornSemCnpj = (
+    await um(
+      db,
+      "insert into fornecedor(empresa_id,nome_razao) values ($1,'Pecas Exemplo') returning id",
+      [E1]
+    )
+  ).id;
+  const nova = async (fornecedor_id) =>
+    (
+      await um(
+        db,
+        `insert into transacao_financeira(empresa_id,tipo,status,valor,data,descricao,fornecedor_id,fornecedor_nome)
+         values ($1,'despesa','em_aberto',777.70,'2026-12-10','peça',$2,'Pecas Exemplo') returning id`,
+        [E1, fornecedor_id]
+      )
+    ).id;
+  const comCnpj = await nova(forn);
+  const semCnpj = await nova(fornSemCnpj);
+  const semFornecedor = await nova(null);
+  const r = (
+    await um(db, "select agente_despesas_candidatas_nota($1,null,777.70,'2026-12-15',null) as r", [
+      E1,
+    ])
+  ).r;
+  const porId = new Map(r.candidatas.map((c) => [c.transacao_id, c]));
+  assert.equal(porId.get(comCnpj).tem_documento, true);
+  assert.equal(porId.get(semCnpj).tem_documento, false);
+  assert.equal(porId.get(semFornecedor).tem_documento, false);
+  // a do fundo fixo lançada pelo agente com o CNPJ do favorecido também tem documento
+  const l = await lote(E1, cfg1, GRUPO_FF);
+  const rp = await lancarPaga(
+    E1,
+    l,
+    0,
+    { data_pagamento: "2026-12-10" },
+    despesa({ valor: 777.7 }),
+    marcas({ documento_favorecido: "12345678000190", valor_lido: 777.7 })
+  );
+  const r2 = (
+    await um(db, "select agente_despesas_candidatas_nota($1,null,777.70,'2026-12-15',null) as r", [
+      E1,
+    ])
+  ).r;
+  assert.equal(r2.candidatas.find((c) => c.transacao_id === rp.transacao_id).tem_documento, true);
+  console.log("candidatas da nota: tem_documento pelo fornecedor ou pelo favorecido lançado: OK");
 }
 
 console.log("t0188: TUDO OK");

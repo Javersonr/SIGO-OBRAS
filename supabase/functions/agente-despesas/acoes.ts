@@ -559,7 +559,9 @@ async function carregarHistorico(
   const txs = await emLotes(
     outros.map((x) => x.transacao_id),
     (f) =>
-      camada.lerLinhas<Linha>("transacao_financeira", "id,valor,descricao", (q) => q.in("id", f))
+      camada.lerLinhas<Linha>("transacao_financeira", "id,valor,descricao,data", (q) =>
+        q.in("id", f)
+      )
   );
   const txPorId = new Map(txs.map((x) => [x.id, x]));
   const doMesmoGrupo = new Set(
@@ -581,6 +583,7 @@ async function carregarHistorico(
       chaves_pix: x.chaves_pix ?? [],
       remetente_hash: lotePorId.get(x.lote_id)?.remetente_hash ?? null,
       mesmo_grupo: doMesmoGrupo.has(x.transacao_id),
+      data: txPorId.get(x.transacao_id)!.data ? String(txPorId.get(x.transacao_id)!.data) : null,
     }));
 
   const colunas = "id,tipo,valor,data,descricao,chave_nfe,observacoes,fornecedor_id";
@@ -679,11 +682,12 @@ async function fundoFixoDoLote(
   lote: Linha
 ): Promise<{ conta_nome: string } | null> {
   if (!d.config.grupos_hash.includes(lote.grupo_hash)) return null;
-  const vinculos = await d.camada.lerLinhas<Linha>("agente_despesas_fundo_fixo", "conta_id", (q) =>
+  // a tabela não tem coluna id (a chave é canal + grupo): lerUma, que não ordena; no máximo uma linha
+  const vinculo = await d.camada.lerUma<Linha>("agente_despesas_fundo_fixo", "conta_id", (q) =>
     q.eq("config_id", d.config.id).eq("grupo_hash", lote.grupo_hash)
   );
-  if (vinculos.length === 0) return null;
-  const conta = await d.camada.porId<Linha>("conta_financeira", vinculos[0].conta_id, "id,nome");
+  if (!vinculo?.conta_id) return null;
+  const conta = await d.camada.porId<Linha>("conta_financeira", vinculo.conta_id, "id,nome");
   return { conta_nome: limparNomeConta(conta?.nome) };
 }
 

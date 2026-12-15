@@ -8,6 +8,7 @@ import {
   chaveDiferenteDoCadastro,
   dataBrasilia,
   decidirNotaSozinha,
+  nomesParecidos,
   escolherDespesaPorValor,
   escolherDocumento,
   formatarReais,
@@ -411,4 +412,54 @@ test("revisão 08/12 (5ª): projeto pelo núcleo só com as palavras juntas; uma
     casarProjeto(ps, "Vila Exemplo contrato 901/2099: diária R$ 150,00", []).projeto?.id,
     "q5"
   );
+});
+
+test("nota que chega depois: anexa pelo nome só à despesa do mesmo valor, sem nota e SEM CPF/CNPJ conhecido", () => {
+  const semDoc = cand("a", {
+    mesmo_documento: false,
+    fornecedor_nome: "Pecas Exemplo",
+    tem_documento: false,
+  });
+  assert.deepEqual(
+    decidirNotaSozinha(
+      "nota_fiscal",
+      { exatas_total: 0, candidatas: [semDoc] },
+      "PECAS EXEMPLO & ACESSORIOS LTDA"
+    ),
+    { acao: "anexar", transacao_id: "a" }
+  );
+  // a despesa é de um fornecedor com outro CNPJ: nunca é "a mesma compra"
+  assert.deepEqual(
+    decidirNotaSozinha(
+      "nota_fiscal",
+      { exatas_total: 0, candidatas: [{ ...semDoc, tem_documento: true }] },
+      "PECAS EXEMPLO & ACESSORIOS LTDA"
+    ),
+    { acao: "criar_despesa" }
+  );
+  // resposta antiga, sem a coluna: não anexa por nome
+  const { tem_documento: _x, ...semColuna } = semDoc;
+  assert.deepEqual(
+    decidirNotaSozinha(
+      "nota_fiscal",
+      { exatas_total: 0, candidatas: [semColuna] },
+      "PECAS EXEMPLO LTDA"
+    ),
+    { acao: "criar_despesa" }
+  );
+  // duas iguais: aguarda
+  const duas = decidirNotaSozinha(
+    "nota_fiscal",
+    { exatas_total: 0, candidatas: [semDoc, { ...semDoc, transacao_id: "b" }] },
+    "PECAS EXEMPLO LTDA"
+  );
+  assert.equal(duas.acao, "aguardando");
+});
+
+test("nomes parecidos: o nome curto de uma palavra só casa com o mesmo nome", () => {
+  assert.equal(nomesParecidos("Pecas Exemplo", "PECAS EXEMPLO & ACESSORIOS LTDA"), true);
+  assert.equal(nomesParecidos("Posto", "Auto Posto Primavera"), false);
+  assert.equal(nomesParecidos("Joao", "Supermercado Sao Joao Ltda"), false);
+  assert.equal(nomesParecidos("Exemplar", "EXEMPLAR LTDA"), true);
+  assert.equal(nomesParecidos("Exemplar", null), false);
 });
