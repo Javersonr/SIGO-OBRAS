@@ -38,7 +38,7 @@ describe("alvoDaSubstituicao", () => {
       alvoDaSubstituicao(l({ tipo: "cnd_municipal", municipio: "Vila Nova" }), [], docs).id
     ).toBe("mun-b");
     const outra = alvoDaSubstituicao(l({ tipo: "cnd_municipal", municipio: "Outra" }), [], docs);
-    expect(outra).toEqual({ id: null, candidatos: [] });
+    expect(outra).toMatchObject({ id: null, candidatos: [] });
   });
 
   it("CND Estadual pela UF (sigla ou nome do estado)", () => {
@@ -72,6 +72,50 @@ describe("alvoDaSubstituicao", () => {
     expect(alvoDaSubstituicao(b, [a, b], docs)).toMatchObject({ id: null, repetido: true });
     const aDesmarcada = { ...a, marcada: false };
     expect(alvoDaSubstituicao(b, [aDesmarcada, b], docs).id).toBe("fgts");
+  });
+});
+
+describe("mesmo órgão: só o nome inteiro conta", () => {
+  const est = (campos) => ({ tipo: "cnd_estadual", ...campos });
+  const mun = (municipio) => ({ tipo: "cnd_municipal", municipio });
+
+  it("UF: Mato Grosso não casa com Mato Grosso do Sul; documento com duas UFs não casa", () => {
+    const ms = {
+      orgao_emissor: "Secretaria de Fazenda de Mato Grosso do Sul",
+      nome: "CND Estadual",
+    };
+    expect(mesmoOrgao(est({ uf: "MT" }), ms)).toBe(false);
+    expect(mesmoOrgao(est({ uf: "MS" }), ms)).toBe(true);
+    expect(mesmoOrgao(est({ uf: "MT" }), { nome: "CND Estadual - Mato Grosso" })).toBe(true);
+    expect(mesmoOrgao(est({ uf: "MG" }), { nome: "CND MG e SP" })).toBe(false);
+  });
+
+  it("Pará só pela sigla: a palavra 'para' não é o estado", () => {
+    const crea = { tipo: "certidao_crea_pj", uf: "PA" };
+    expect(mesmoOrgao(crea, { nome: "Certidão CREA-MG para licitação" })).toBe(false);
+    expect(mesmoOrgao(crea, { nome: "Certidão CREA-PA" })).toBe(true);
+  });
+
+  it("município: Campos não casa com Campos Altos, Alegre não casa com Porto Alegre", () => {
+    expect(
+      mesmoOrgao(mun("Campos"), { orgao_emissor: "Prefeitura Municipal de Campos Altos" })
+    ).toBe(false);
+    expect(mesmoOrgao(mun("Alegre"), { orgao_emissor: "Prefeitura de Porto Alegre" })).toBe(false);
+    expect(mesmoOrgao(mun("Campos Altos"), { nome: "CND Municipal Campos Altos/MG" })).toBe(true);
+    expect(mesmoOrgao(mun("Campos"), { nome: "CND Prefeitura de Campos - RJ" })).toBe(true);
+    expect(mesmoOrgao(mun("Araxá"), { nome: "CND Municipal de Araxá 2026" })).toBe(true);
+  });
+
+  it("nenhum do mesmo órgão: os em vigor do tipo viram opções, nada escolhido", () => {
+    const r = alvoDaSubstituicao(l({ tipo: "cnd_municipal", municipio: "Outra" }), [], docs);
+    expect(r.id).toBeNull();
+    expect(r.opcoes.map((d) => d.id)).toEqual(["mun-a", "mun-b"]);
+  });
+
+  it("linha anterior que não vai substituir não segura a seguinte", () => {
+    const a = l({ chave: "a", tipo: "crf_fgts", novaVersao: false });
+    const b = l({ chave: "b", tipo: "crf_fgts" });
+    expect(alvoDaSubstituicao(b, [a, b], docs).id).toBe("fgts");
   });
 });
 

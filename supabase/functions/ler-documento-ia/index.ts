@@ -26,6 +26,7 @@ import { chamarIA } from "../_shared/ia.ts";
 import { novoMedidor, registrarUso, verificarCotaGeral } from "../_shared/ia-uso.ts";
 import type { Vinculo } from "../_shared/conector/acesso.ts";
 import {
+  ARQUIVO_GRANDE_DEMAIS,
   conferirPedido,
   LIMITE_BYTES_IA,
   lerComMolde,
@@ -126,7 +127,7 @@ Deno.serve(
       const r = await lerComMolde(chamarIA, pedido.molde, pedido.ref, medidor);
       if (!r.ok) {
         console.warn(`[ler-documento-ia] ${pedido.nomeMolde}: ${r.erro} — ${r.detalhe}`);
-        if (/acima de 15MB/.test(r.detalhe)) {
+        if (ARQUIVO_GRANDE_DEMAIS.test(r.detalhe)) {
           return fail(MSG.grande, 413, { codigo: "ARQUIVO_GRANDE" });
         }
         return r.erro === "IA_NAO_CONFIGURADA"

@@ -437,6 +437,12 @@ export default function EnvioAtestadosEmLoteSheet({
         profissionais={profissionais}
         atestados={atestados}
         empresaId={empresaId}
+        onRascunho={(rascunho) => {
+          // o que foi corrigido no formulário fica na linha para o "Gravar marcados"
+          if (linhaConferida) {
+            alterar(linhaConferida.chave, { inicial: rascunho, erro: null, status: "pronto" });
+          }
+        }}
         onSalvo={() => {
           if (linhaConferida) alterar(linhaConferida.chave, { status: "gravado", erro: null });
           onGravado?.();

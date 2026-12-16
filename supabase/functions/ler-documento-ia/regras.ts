@@ -156,6 +156,9 @@ function pontos(v: unknown): number {
  * leitura boa ou, entre fracas, a mais completa. Toda chamada (inclusive a reserva OpenAI) soma
  * no medidor. Fraca no fim → aviso para conferir.
  */
+/** o erro de download do _shared/ia.ts para arquivo acima do limite (baixarRef) */
+export const ARQUIVO_GRANDE_DEMAIS = /acima de 15\s*MB/i;
+
 export async function lerComMolde(
   chamar: ChamarIA,
   molde: Molde,
@@ -189,6 +192,8 @@ export async function lerComMolde(
         return { ok: false, erro: "IA_NAO_CONFIGURADA", detalhe: r.erro };
       }
       ultimoErro = r.erro;
+      // arquivo grande demais: o outro nível baixaria o mesmo arquivo de novo e falharia igual
+      if (ARQUIVO_GRANDE_DEMAIS.test(r.erro)) break;
       continue;
     }
     const { resultado, avisos } = molde.normalizar(r.resultado);

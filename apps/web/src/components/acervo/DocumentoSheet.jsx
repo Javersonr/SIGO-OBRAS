@@ -70,7 +70,9 @@ function CampoForm({ label, children, className }) {
  * os quantitativos (função ler-documento-ia); em qualquer documento com arquivo, "Ler com IA".
  * Nada é gravado sem a pessoa clicar em Salvar.
  *  - atestados: o acervo da empresa, para avisar "esta CAT já está no acervo";
- *  - inicial: { form, linhas, avisos } já lidos (o "Enviar vários" abre o formulário assim).
+ *  - inicial: { form, linhas, avisos } já lidos (o "Enviar vários" abre o formulário assim);
+ *  - onRascunho: recebe { form, linhas, avisos } ao fechar sem salvar (o "Enviar vários" guarda o
+ *    que foi corrigido para gravar depois).
  */
 export default function DocumentoSheet({
   open,
@@ -82,6 +84,7 @@ export default function DocumentoSheet({
   inicial = null,
   empresaId,
   onSalvo,
+  onRascunho,
 }) {
   const [form, setForm] = useState(() => inicial?.form || paraForm(documento));
   const [linhas, setLinhas] = useState(() => inicial?.linhas || quantitativos.map(quantParaForm));
@@ -157,6 +160,8 @@ export default function DocumentoSheet({
         return;
       }
       const agora = atual.current;
+      // trocaram o arquivo enquanto a IA lia: o resultado é de outro PDF
+      if (agora.form.arquivo_ref !== ref) return;
       const m = aplicarLeituraAtestado(agora.form, agora.linhas, r.resultado, profissionais, {
         novo: !documento?.id,
       });
@@ -197,11 +202,14 @@ export default function DocumentoSheet({
       return;
     }
     setEnviando(true);
+    const minhaSessao = sessao.current;
     let ref = null;
     try {
       // grava a referência "bucket/path" (a URL assinada expira em 1h)
       ref = refDoUpload(await sigo.integrations.Core.UploadFile({ file, bucket: BUCKET_ACERVO }));
       if (!ref) throw new Error("Upload sem referência");
+      // fecharam (ou abriram outro documento) durante o envio: o arquivo não é deste formulário
+      if (sessao.current !== minhaSessao) return;
       set("arquivo_ref", ref);
       toast.success("Arquivo anexado — salve para gravar");
     } catch (e) {
@@ -214,6 +222,13 @@ export default function DocumentoSheet({
     }
     // documento novo: a IA lê o arquivo na hora (no já cadastrado, só pelo botão "Ler com IA")
     if (ref && !documento?.id) await lerComIa(ref, file.size);
+  };
+
+  /** fechar sem salvar: o rascunho (o que foi corrigido) volta para quem abriu */
+  const fecharSemSalvar = () => {
+    if (salvando) return;
+    onRascunho?.({ form: atual.current.form, linhas: atual.current.linhas, avisos: avisosIA });
+    onOpenChange(false);
   };
 
   const salvar = async () => {
@@ -258,7 +273,7 @@ export default function DocumentoSheet({
   const nSinteses = linhas.filter((l) => l.sintese && !quantVazia(l)).length;
 
   return (
-    <Sheet open={open} onOpenChange={(v) => !salvando && onOpenChange(v)}>
+    <Sheet open={open} onOpenChange={(v) => (v ? onOpenChange(true) : fecharSemSalvar())}>
       <SheetContent className="flex flex-col gap-0 p-0">
         <SheetHeader className="flex-shrink-0 border-b px-6 py-4">
           <SheetTitle>
@@ -278,7 +293,7 @@ export default function DocumentoSheet({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={enviando}
+                disabled={enviando || lendoIA}
                 onClick={() => inputPdf.current?.click()}
               >
                 {enviando ? (
@@ -602,7 +617,7 @@ export default function DocumentoSheet({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={enviando}
+                disabled={enviando || lendoIA}
                 onClick={() => inputPdf.current?.click()}
               >
                 {enviando ? (
@@ -831,7 +846,7 @@ export default function DocumentoSheet({
         </div>
 
         <div className="flex flex-shrink-0 justify-end gap-3 border-t px-6 py-4">
-          <Button variant="outline" disabled={salvando} onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={salvando} onClick={fecharSemSalvar}>
             Cancelar
           </Button>
           <Button

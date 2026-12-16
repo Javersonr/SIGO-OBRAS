@@ -137,7 +137,8 @@ export default function DocumentoHabilitacaoSheet({
   const candidatos =
     novo && tipo ? documentos.filter((d) => d && d.tipo === form.tipo && d.ativo !== false) : [];
   // tipo que admite vários em vigor (ou único com mais de um ativo): não há sugestão sozinha, a pessoa escolhe
-  const escolhaLivre = candidatos.length > 0 && (!tipo.unico || candidatos.length > 1);
+  const escolhaLivre =
+    candidatos.length > 0 && (!tipo.unico || candidatos.length > 1 || !form.substitui_id);
   const anterior = form.substitui_id ? documentos.find((d) => d?.id === form.substitui_id) : null;
 
   const enviarArquivo = async (file) => {
@@ -191,30 +192,45 @@ export default function DocumentoHabilitacaoSheet({
         return;
       }
       const antes = atual.current;
+      // trocaram o arquivo enquanto a IA lia: o resultado é de outro documento
+      if (antes.arquivo_ref !== ref) return;
       const { form: f, preenchidos } = formComLeitura(antes, r.resultado, {
         novo,
         nomeDoArquivo,
       });
       // documento novo: a certidão do mesmo órgão em vigor é a que esta substitui
-      if (novo && !f.substitui_id && f.tipo) {
-        const sub = alvoDaSubstituicao(
-          {
-            chave: "formulario",
-            tipo: f.tipo,
-            municipio: r.resultado.municipio,
-            uf: r.resultado.uf,
-            orgao_emissor: f.orgao_emissor,
-          },
-          [],
-          documentos
-        );
-        if (sub.id) f.substitui_id = sub.id;
+      let vigenteMaisNova = null;
+      if (novo && f.tipo) {
+        if (!f.substitui_id) {
+          const sub = alvoDaSubstituicao(
+            {
+              chave: "formulario",
+              tipo: f.tipo,
+              municipio: r.resultado.municipio,
+              uf: r.resultado.uf,
+              orgao_emissor: f.orgao_emissor,
+            },
+            [],
+            documentos
+          );
+          if (sub.id) f.substitui_id = sub.id;
+        }
+        // a mais antiga que a em vigor não substitui sozinha (a pessoa escolhe em "Substitui")
+        const alvo = f.substitui_id ? documentos.find((d) => d?.id === f.substitui_id) : null;
+        if (alvo && maisAntigaQueAtual(f, alvo)) {
+          vigenteMaisNova = alvo;
+          f.substitui_id = "";
+        }
       }
       const avisos = [...r.avisos];
       // na edição, substitui_id aponta para a versão que já saiu de vigor: não compara
       const vigente =
         !editando && f.substitui_id ? documentos.find((d) => d?.id === f.substitui_id) : null;
-      if (vigente && maisAntigaQueAtual(f, vigente)) {
+      if (vigenteMaisNova) {
+        avisos.unshift(
+          `Esta é mais antiga que a que está em vigor (válida até ${fmtData(vigenteMaisNova.validade)}): não vai substituí-la. Se for só uma cópia antiga, cancele.`
+        );
+      } else if (vigente && maisAntigaQueAtual(f, vigente)) {
         avisos.unshift(
           `Esta é mais antiga que a que está em vigor (válida até ${fmtData(vigente.validade)}): confira antes de gravar.`
         );
@@ -285,7 +301,7 @@ export default function DocumentoHabilitacaoSheet({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={enviando}
+                  disabled={enviando || lendoIA}
                   onClick={() => inputArquivo.current?.click()}
                 >
                   {enviando ? (
@@ -440,7 +456,7 @@ export default function DocumentoHabilitacaoSheet({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={enviando}
+                  disabled={enviando || lendoIA}
                   onClick={() => inputArquivo.current?.click()}
                 >
                   {enviando ? (

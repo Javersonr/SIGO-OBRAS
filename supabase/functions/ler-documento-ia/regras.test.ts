@@ -2,7 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { novoMedidor } from "../_shared/ia-uso.ts";
 import type { OpcoesIA, RespostaIA } from "../_shared/ia-tipos.ts";
-import { conferirPedido, lerComMolde, MOLDES, podeLer, type RefValidada } from "./regras.ts";
+import {
+  ARQUIVO_GRANDE_DEMAIS,
+  conferirPedido,
+  lerComMolde,
+  MOLDES,
+  podeLer,
+  type RefValidada,
+} from "./regras.ts";
 
 const EMPRESA = "00000000-0000-4000-8000-000000000001";
 const OUTRA = "00000000-0000-4000-8000-000000000002";
@@ -123,4 +130,15 @@ test("lerComMolde: sem chave para na hora; erro nos dois níveis = falha", async
   const r2 = await lerComMolde(erros.chamar, MOLDES.atestado, "certificados/x/a.pdf");
   assert.deepEqual(r2, { ok: false, erro: "IA_FALHOU", detalhe: "http 500" });
   assert.equal(erros.pedidos[0].maxOutputTokens, 24_000);
+});
+
+test("lerComMolde: arquivo grande demais não é baixado de novo no nível forte", async () => {
+  const grande = falsoChamar([
+    { ok: false, erro: "arquivo certificados/x/a.pdf acima de 15MB" },
+    okIA(BOA),
+  ]);
+  const r = await lerComMolde(grande.chamar, MOLDES.certidao, "habilitacao/x/a.pdf");
+  assert.equal(r.ok, false);
+  assert.equal(grande.pedidos.length, 1);
+  assert.ok(!r.ok && ARQUIVO_GRANDE_DEMAIS.test(r.detalhe));
 });

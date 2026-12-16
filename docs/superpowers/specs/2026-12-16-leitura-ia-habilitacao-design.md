@@ -110,7 +110,9 @@ branch junto ou a derrubar as ações de atestado no timbrado.
   - "Conferir" abre o formulário completo já preenchido.
   - "Gravar marcados" grava atestado e quantitativos pela mesma rotina do formulário, que passa a ficar
     numa função de `lib` usada pelos dois.
-  - Arquivo com erro de leitura pode ser gravado mesmo assim, para preencher à mão depois.
+  - Arquivo com erro de leitura fica na lista, desmarcado e com o aviso: em "Conferir" a pessoa preenche
+    à mão e grava (o formulário pede ao menos nº, contratante ou objeto, como hoje).
+  - O que a pessoa corrigiu em "Conferir" e fechou sem gravar fica guardado na linha.
 
 ## 3. Telas — aba Documentos e certidões
 
@@ -137,10 +139,15 @@ há migração.**
   - "Mesmo órgão" = o mesmo município (CND Municipal) ou a mesma UF (CND Estadual), comparados sem acento
     e sem maiúsculas, a partir de `municipio`/`uf` lidos pela IA contra o `orgao_emissor` e o `nome` do
     documento antigo.
-  - Nenhum igual → entra como documento novo.
+  - Só o nome inteiro conta: "Campos" não casa com "Campos Altos", "Mato Grosso" não casa com "Mato
+    Grosso do Sul", e documento que cita duas UFs não casa. O Pará só conta pela sigla ("para" é palavra
+    comum).
+  - Nenhum igual → entra como documento novo; a linha mostra os outros em vigor do tipo para a pessoa
+    escolher, se quiser, qual esta substitui (nada escolhido de saída).
   - Mais de um igual → a linha pede para escolher qual substitui.
 - **Arquivo mais velho que o atual** (validade menor que a do documento em vigor): não substitui. A linha
-  sai desmarcada, com o aviso "mais antiga que a atual".
+  sai desmarcada, com o aviso "mais antiga que a atual"; no "Novo documento", o campo "Substitui" fica
+  em "Nenhum" e a pessoa escolhe, se quiser.
 - Antes de gravar, a linha mostra: "Vai substituir: CND Municipal de Araxá, válida até 10/01/2027 (fica
   no histórico)".
 - **Histórico ("Mostrar versões anteriores"):** cada versão antiga mostra "substituída em DD/MM/AAAA",

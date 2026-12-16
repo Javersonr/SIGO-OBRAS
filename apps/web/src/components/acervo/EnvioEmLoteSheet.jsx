@@ -315,7 +315,9 @@ export default function EnvioEmLoteSheet({
                 const sub = alvoDaSubstituicao(l, linhas, documentos);
                 const alvo = sub.id ? documentos.find((d) => d?.id === sub.id) : null;
                 const antiga = !!alvo && maisAntigaQueAtual(l, alvo);
-                const precisaEscolher = l.status !== "gravado" && sub.candidatos.length > 1;
+                // a pessoa escolhe: vários do mesmo órgão, ou nenhum do órgão mas outros do tipo em vigor
+                const precisaEscolher = l.status !== "gravado" && sub.opcoes.length > 0;
+                const variosDoOrgao = sub.candidatos.length > 1;
                 const avisos =
                   l.status === "gravado"
                     ? []
@@ -338,7 +340,7 @@ export default function EnvioEmLoteSheet({
                         ...(sub.repetido && !tipoDocumento(l.tipo)?.unico
                           ? ["Outro arquivo desta lista já substitui o mesmo documento"]
                           : []),
-                        ...(precisaEscolher && !sub.id && !sub.escolhido
+                        ...(precisaEscolher && variosDoOrgao && !sub.id && !sub.escolhido
                           ? [
                               "Há mais de um documento em vigor deste órgão: escolha qual esta substitui",
                             ]
@@ -403,7 +405,12 @@ export default function EnvioEmLoteSheet({
                         <select
                           value={l.tipo}
                           disabled={travada}
-                          onChange={(e) => alterar(l.chave, { tipo: e.target.value })}
+                          onChange={(e) =>
+                            alterar(l.chave, {
+                              tipo: e.target.value,
+                              substituiEscolhido: undefined,
+                            })
+                          }
                           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
                         >
                           {OPCOES_TIPO.map((g) => (
@@ -466,10 +473,16 @@ export default function EnvioEmLoteSheet({
 
                     {precisaEscolher && (
                       <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
-                        <span>Esta certidão substitui:</span>
+                        <span>
+                          {variosDoOrgao
+                            ? "Esta certidão substitui:"
+                            : "Não achei uma do mesmo órgão em vigor. Esta substitui:"}
+                        </span>
                         <select
                           value={
-                            sub.escolhido ? l.substituiEscolhido || "" : (sub.id ?? "__escolha")
+                            sub.escolhido
+                              ? l.substituiEscolhido || ""
+                              : (sub.id ?? (variosDoOrgao ? "__escolha" : ""))
                           }
                           disabled={travada}
                           onChange={(e) =>
@@ -480,8 +493,10 @@ export default function EnvioEmLoteSheet({
                           }
                           className="h-8 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
                         >
-                          {!sub.id && !sub.escolhido && <option value="__escolha">Escolha…</option>}
-                          {sub.candidatos.map((d) => (
+                          {variosDoOrgao && !sub.id && !sub.escolhido && (
+                            <option value="__escolha">Escolha…</option>
+                          )}
+                          {sub.opcoes.map((d) => (
                             <option key={d.id} value={d.id}>
                               {d.nome}
                               {d.validade ? ` (válida até ${fmtData(d.validade)})` : ""}

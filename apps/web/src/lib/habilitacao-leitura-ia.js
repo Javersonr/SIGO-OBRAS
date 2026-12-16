@@ -55,48 +55,137 @@ const normal = (s) =>
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 
-const contemPalavras = (texto, trecho) => !!trecho && ` ${texto} `.includes(` ${trecho} `);
+/** palavras sem acento; "-", "/", "," e parênteses viram o marcador "-" (fim de um nome) */
+const palavras = (s) =>
+  String(s ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[-/,()|:;–—]+/g, " - ")
+    .replace(/[^a-z0-9-]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+/** o órgão e o nome do documento, separados (o fim de um não emenda no começo do outro) */
+const palavrasDoDoc = (doc) => [...palavras(doc?.orgao_emissor), "-", ...palavras(doc?.nome)];
+
+const SIGLAS = Object.keys(UFS).map((u) => u.toLowerCase());
+// "para" (Pará) é palavra comum: o Pará só conta pela sigla
+const NOMES_UF = Object.entries(UFS)
+  .filter(([, nome]) => nome !== "para")
+  .sort((a, b) => b[1].length - a[1].length);
+
+/** as UFs citadas no documento ("mato grosso do sul" não conta também como "mato grosso") */
+function ufsDoDoc(doc) {
+  let texto = ` ${palavrasDoDoc(doc).join(" ")} `;
+  const achadas = new Set();
+  for (const [sigla, nome] of NOMES_UF) {
+    if (texto.includes(` ${nome} `)) {
+      achadas.add(sigla);
+      texto = texto.split(` ${nome} `).join(" - ");
+    }
+  }
+  for (const p of texto.split(" ")) if (SIGLAS.includes(p)) achadas.add(p.toUpperCase());
+  return achadas;
+}
+
+// palavras que podem vir logo antes do nome do município ("Prefeitura de X", "CND Municipal X")
+const ANTES_DO_MUNICIPIO = new Set([
+  "-",
+  "de",
+  "do",
+  "da",
+  "dos",
+  "das",
+  "pm",
+  "prefeitura",
+  "municipal",
+  "municipio",
+  "cnd",
+  "certidao",
+  "negativa",
+  "positiva",
+  "debitos",
+  "tributos",
+  "fazenda",
+]);
+
+/** o município aparece inteiro: "Campos" não casa com "Campos Altos", nem "Alegre" com "Porto Alegre" */
+function citaMunicipio(doc, municipio) {
+  const m = palavras(municipio).filter((p) => p !== "-");
+  const t = palavrasDoDoc(doc);
+  if (!m.length) return false;
+  for (let i = 0; i + m.length <= t.length; i++) {
+    if (!m.every((p, k) => t[i + k] === p)) continue;
+    const antes = t[i - 1];
+    const depois = t[i + m.length];
+    const inicioOk = antes === undefined || ANTES_DO_MUNICIPIO.has(antes);
+    const fimOk =
+      depois === undefined ||
+      depois === "-" ||
+      /^\d+$/.test(depois) ||
+      (SIGLAS.includes(depois) && [undefined, "-"].includes(t[i + m.length + 1]));
+    if (inicioOk && fimOk) return true;
+  }
+  return false;
+}
 
 /** a linha (o que a IA leu) e o documento em vigor são do mesmo órgão emissor? */
 export function mesmoOrgao(linha, doc) {
-  const textoDoc = normal(`${doc?.orgao_emissor ?? ""} ${doc?.nome ?? ""}`);
-  const municipio = normal(linha?.municipio);
   const uf = String(linha?.uf ?? "").toUpperCase();
-  if (linha?.tipo === "cnd_municipal" && municipio) return contemPalavras(textoDoc, municipio);
+  if (linha?.tipo === "cnd_municipal" && palavras(linha?.municipio).length) {
+    return citaMunicipio(doc, linha.municipio);
+  }
   if ((linha?.tipo === "cnd_estadual" || linha?.tipo === "certidao_crea_pj") && UFS[uf]) {
-    return contemPalavras(textoDoc, uf.toLowerCase()) || contemPalavras(textoDoc, UFS[uf]);
+    const ufs = ufsDoDoc(doc);
+    return ufs.size === 1 && ufs.has(uf);
   }
   const orgao = normal(linha?.orgao_emissor);
   return !!orgao && orgao === normal(doc?.orgao_emissor);
 }
 
-/** { id, candidatos } sem olhar as outras linhas do lote; escolha da pessoa vence */
+/**
+ * { id, candidatos, opcoes } sem olhar as outras linhas do lote; a escolha da pessoa vence.
+ * opcoes = o que mostrar para a pessoa escolher: os vários do mesmo órgão ou, quando nenhum é do
+ * mesmo órgão, todos os em vigor do tipo (de saída, nenhum escolhido).
+ */
 function alvoSemLote(linha, docs) {
   const tipo = tipoDocumento(linha?.tipo);
-  if (!tipo) return { id: null, candidatos: [] };
+  if (!tipo) return { id: null, candidatos: [], opcoes: [] };
   const ativos = (docs || []).filter((d) => d && d.ativo !== false && d.tipo === linha.tipo);
   let candidatos = [];
-  if (tipo.unico) candidatos = ativos;
-  else if (TIPOS_POR_ORGAO.includes(tipo.id))
+  let opcoes = [];
+  if (tipo.unico) {
+    candidatos = ativos;
+    if (candidatos.length > 1) opcoes = candidatos;
+  } else if (TIPOS_POR_ORGAO.includes(tipo.id)) {
     candidatos = ativos.filter((d) => mesmoOrgao(linha, d));
+    if (candidatos.length > 1) opcoes = candidatos;
+    else if (candidatos.length === 0) opcoes = ativos;
+  }
   if (linha?.substituiEscolhido !== undefined && linha?.substituiEscolhido !== null) {
     const escolhido = ativos.find((d) => d.id === linha.substituiEscolhido);
-    return { id: escolhido ? escolhido.id : null, candidatos, escolhido: true };
+    return { id: escolhido ? escolhido.id : null, candidatos, opcoes, escolhido: true };
   }
-  return { id: candidatos.length === 1 ? candidatos[0].id : null, candidatos };
+  return { id: candidatos.length === 1 ? candidatos[0].id : null, candidatos, opcoes };
 }
 
 /**
  * O documento em vigor que a linha substitui.
- * @returns {{ id: string | null, candidatos: object[], escolhido?: boolean, repetido?: boolean }}
- *   candidatos com 2+ e id null = a pessoa escolhe; repetido = outra linha antes já o substitui.
+ * @returns {{ id: string | null, candidatos: object[], opcoes: object[], escolhido?: boolean,
+ *   repetido?: boolean }} candidatos com 2+ e id null = a pessoa escolhe; repetido = uma linha
+ *   anterior (marcada e substituindo) já substitui o mesmo documento.
  */
 export function alvoDaSubstituicao(linha, linhas, docs) {
   const r = alvoSemLote(linha, docs);
   if (!r.id) return r;
   for (const outra of linhas || []) {
     if (outra?.chave === linha?.chave) break;
-    if (outra?.marcada !== false && alvoSemLote(outra, docs).id === r.id) {
+    if (
+      outra?.marcada !== false &&
+      outra?.novaVersao !== false &&
+      alvoSemLote(outra, docs).id === r.id
+    ) {
       return { ...r, id: null, repetido: true };
     }
   }
