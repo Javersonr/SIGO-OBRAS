@@ -27,14 +27,21 @@ test("ehAcaoEdital só para as 3 ações de edital", () => {
   assert.equal(ehAcaoEdital("llm"), false);
 });
 
-test("ehAcaoGeral só para as 4 ações da cota geral", () => {
+test("ehAcaoGeral só para as 6 ações da cota geral", () => {
   for (const acao of ["llm", "extrair_documentos", "validar_exames_pcmso"]) {
     assert.equal(ehAcaoGeral(acao), true);
   }
   assert.equal(ehAcaoGeral("financeiro_ler_documento"), true);
   assert.deepEqual(
     [...ACOES_GERAIS],
-    ["llm", "extrair_documentos", "validar_exames_pcmso", "financeiro_ler_documento"]
+    [
+      "llm",
+      "extrair_documentos",
+      "validar_exames_pcmso",
+      "financeiro_ler_documento",
+      "ler_documento_atestado",
+      "ler_documento_certidao",
+    ]
   );
   // edital tem cota própria: nunca entra na geral
   assert.equal(ehAcaoGeral("edital_consolidar"), false);

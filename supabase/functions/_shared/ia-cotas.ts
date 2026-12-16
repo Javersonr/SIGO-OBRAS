@@ -9,7 +9,8 @@
  * DUAS cotas por dia (fuso de Brasília), cada uma contando só as suas ações (uma requisição
  * conta numa cota só):
  *   · edital_*  → saas_config 'ia_cota_edital_dia', padrão COTA_EDITAL_PADRAO (400);
- *   · llm, extrair_documentos, validar_exames_pcmso e financeiro_ler_documento →
+ *   · llm, extrair_documentos, validar_exames_pcmso, financeiro_ler_documento e as leituras da
+ *     ler-documento-ia (ler_documento_atestado, ler_documento_certidao) →
  *     saas_config 'ia_cota_geral_dia', padrão COTA_GERAL_PADRAO (300).
  * O padrão do painel do SaaS Admin (apps/web/src/lib/integracoes-ia.js) repete estes valores.
  */
@@ -24,12 +25,17 @@ export const ehAcaoEdital = (acao: unknown): acao is AcaoEdital =>
 
 export const COTA_GERAL_PADRAO = 300;
 export const CHAVE_COTA_GERAL = "ia_cota_geral_dia";
-/** as demais ações de IA da ia-processar (o edital tem cota própria) */
+/**
+ * as demais ações de IA da ia-processar (o edital tem cota própria) e as leituras de documento
+ * da ler-documento-ia (uma ação por molde)
+ */
 export const ACOES_GERAIS = [
   "llm",
   "extrair_documentos",
   "validar_exames_pcmso",
   "financeiro_ler_documento",
+  "ler_documento_atestado",
+  "ler_documento_certidao",
 ] as const;
 
 export const ehAcaoGeral = (acao: unknown): boolean =>
