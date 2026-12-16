@@ -5,7 +5,10 @@ import {
   formComLeitura,
   linhaComLeitura,
   maisAntigaQueAtual,
+  jaNaBiblioteca,
   mesmoOrgao,
+  nomeGenerico,
+  nomeSemDatas,
 } from "./habilitacao-leitura-ia";
 
 const docs = [
@@ -209,5 +212,103 @@ describe("datasDeSubstituicao", () => {
     ];
     expect(datasDeSubstituicao(doc, versoes)).toEqual(["2026-12-15", "2026-06-01"]);
     expect(datasDeSubstituicao({}, [{ id: "x" }])).toEqual([null]);
+  });
+});
+
+describe("mesmo documento pelo nome sem as datas", () => {
+  const biblioteca = [
+    {
+      id: "mun-velha",
+      tipo: "cnd_municipal",
+      nome: "9- CND Municipal -28-09-2026",
+      validade: "2026-10-28",
+    },
+    {
+      id: "mun-outra",
+      tipo: "cnd_municipal",
+      nome: "9- CND Municipal - 01-01-2026",
+      orgao_emissor: "Prefeitura de Outra Cidade",
+    },
+    { id: "proc-ana", tipo: "procuracao", nome: "Procuração Ana - Validade 31.12.2024" },
+    { id: "proc-bruno", tipo: "procuracao", nome: "Procuração Bruno - Validade 31.12.2024" },
+    { id: "bal-2024", tipo: "balanco_dre", nome: "Balanço Patrimonial 2024" },
+  ];
+
+  it("tira as datas e as palavras de data, mas não os anos soltos", () => {
+    expect(nomeSemDatas("9- CND Municipal -28-09-2026")).toBe("9 cnd municipal");
+    expect(nomeSemDatas("9- CND Municipal - 04-12-2026")).toBe("9 cnd municipal");
+    expect(nomeSemDatas("7- CND Federal - 04-12-2026 VAL 17-05-2027")).toBe("7 cnd federal");
+    expect(nomeSemDatas("Balanço 2024")).not.toBe(nomeSemDatas("Balanço 2025"));
+  });
+
+  it("procuração renovada substitui a da mesma pessoa, não a de outra", () => {
+    const nova = l({ tipo: "procuracao", nome: "Procuração Ana - Validade 31-12-2025" });
+    expect(alvoDaSubstituicao(nova, [], biblioteca).id).toBe("proc-ana");
+  });
+
+  it("CND Municipal sem a cidade no nome: vale o nome do arquivo, só contra a que não diz o órgão", () => {
+    const nova = l({
+      tipo: "cnd_municipal",
+      municipio: "Cidade Alta",
+      nome: "Certidão Negativa de Débitos Municipais",
+      nomeArquivo: "9- CND Municipal - 04-12-2026.pdf",
+    });
+    expect(alvoDaSubstituicao(nova, [], biblioteca).id).toBe("mun-velha");
+  });
+
+  it("balanço de outro ano não substitui", () => {
+    const nova = l({ tipo: "balanco_dre", nome: "Balanço Patrimonial 2025" });
+    expect(alvoDaSubstituicao(nova, [], biblioteca).id).toBeNull();
+  });
+
+  it("nome de arquivo que já diz o que é fica; genérico é trocado pelo da IA", () => {
+    expect(nomeGenerico("scan001")).toBe(true);
+    expect(nomeGenerico("WhatsApp Image 2026-12-04 at 10.22.31")).toBe(true);
+    expect(nomeGenerico("9- CND Municipal - 04-12-2026")).toBe(false);
+    const lido = { tipo: "cnd_municipal", nome: "Certidão Negativa de Débitos Municipais" };
+    expect(linhaComLeitura({ nome: "9- CND Municipal - 04-12-2026" }, lido).nome).toBe(
+      "9- CND Municipal - 04-12-2026"
+    );
+    expect(linhaComLeitura({ nome: "scan001" }, lido).nome).toBe(
+      "Certidão Negativa de Débitos Municipais"
+    );
+  });
+});
+
+describe("jaNaBiblioteca", () => {
+  const docs = [
+    {
+      id: "a",
+      tipo: "alvara",
+      nome: "6- Alvará Municipal - Validade 23-04-2030",
+      validade: "2030-04-23",
+    },
+    { id: "c", tipo: "contrato_social", nome: "1- ALTERAÇÃO CONTRATUAL", validade: null },
+    { id: "h", tipo: "alvara", nome: "Alvará velho", validade: "2025-01-01", ativo: false },
+  ];
+
+  it("o mesmo arquivo enviado de novo (mesmo nome e validade) é achado", () => {
+    expect(
+      jaNaBiblioteca(
+        {
+          tipo: "alvara",
+          nome: "6- Alvara Municipal - Validade 23-04-2030",
+          validade: "2030-04-23",
+        },
+        docs
+      )?.id
+    ).toBe("a");
+    expect(
+      jaNaBiblioteca({ tipo: "contrato_social", nome: "1-  ALTERAÇÃO CONTRATUAL" }, docs)?.id
+    ).toBe("c");
+  });
+
+  it("outra validade, outro tipo ou documento do histórico não contam", () => {
+    const base = { tipo: "alvara", nome: "6- Alvará Municipal - Validade 23-04-2030" };
+    expect(jaNaBiblioteca({ ...base, validade: "2031-04-23" }, docs)).toBeNull();
+    expect(jaNaBiblioteca({ ...base, tipo: "outro", validade: "2030-04-23" }, docs)).toBeNull();
+    expect(
+      jaNaBiblioteca({ tipo: "alvara", nome: "Alvará velho", validade: "2025-01-01" }, docs)
+    ).toBeNull();
   });
 });

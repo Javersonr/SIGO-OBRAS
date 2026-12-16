@@ -145,6 +145,16 @@ há migração.**
   - Nenhum igual → entra como documento novo; a linha mostra os outros em vigor do tipo para a pessoa
     escolher, se quiser, qual esta substitui (nada escolhido de saída).
   - Mais de um igual → a linha pede para escolher qual substitui.
+  - Sem órgão para comparar (o documento antigo não diz o município/UF) e nos demais tipos (CNH,
+    procuração, contrato, "outro"…): vale o **mesmo nome sem as datas** — "9- CND Municipal -28-09-2026"
+    e "9- CND Municipal - 04-12-2026" são o mesmo documento; "Procuração Ana - Validade 2024" → "2025".
+    Anos soltos contam ("Balanço 2024" não substitui "Balanço 2025"). O nome do arquivo também vale.
+- **O nome do arquivo que já diz o que é fica** ("9- CND Municipal - 04-12-2026"): a IA só troca nome
+  vazio ou genérico ("scan001", "WhatsApp Image…", "documento (2)").
+- **O mesmo arquivo enviado de novo** (mesmo tipo, nome e validade de um em vigor): a linha sai
+  desmarcada com o aviso "Já está na biblioteca… fica desmarcada para não duplicar". A carga inicial
+  (`carga-inicial.ts`) também pula o que já está na biblioteca. (Em 16/12 o mesmo lote foi enviado duas
+  vezes e a biblioteca ficou com 28 cópias; a limpeza foi feita no banco com o OK do dono.)
 - **Arquivo mais velho que o atual** (validade menor que a do documento em vigor): não substitui. A linha
   sai desmarcada, com o aviso "mais antiga que a atual"; no "Novo documento", o campo "Substitui" fica
   em "Nenhum" e a pessoa escolhe, se quiser.

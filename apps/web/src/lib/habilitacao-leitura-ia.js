@@ -130,6 +130,58 @@ function citaMunicipio(doc, municipio) {
   return false;
 }
 
+// palavras de data que mudam de uma versão para outra ("Validade 31-12-2024", "VAL 17-05-2027")
+const PALAVRAS_DE_DATA = new Set([
+  "validade",
+  "valida",
+  "val",
+  "vencimento",
+  "venc",
+  "emissao",
+  "emitida",
+  "emitido",
+  "ate",
+]);
+
+/**
+ * O nome sem as datas: "9- CND Municipal -28-09-2026" e "9- CND Municipal - 04-12-2026" viram
+ * "9 cnd municipal" (o mesmo documento em outra data). Anos soltos ficam ("Balanço 2024" ≠ 2025).
+ */
+export function nomeSemDatas(nome) {
+  const semDatas = String(nome ?? "")
+    .replace(/\d{4}-\d{1,2}-\d{1,2}/g, " ")
+    .replace(/\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}/g, " ");
+  return normal(semDatas)
+    .split(" ")
+    .filter((p) => p && !PALAVRAS_DE_DATA.has(p))
+    .join(" ");
+}
+
+const semExtensao = (nome) => String(nome ?? "").replace(/\.[a-z0-9]{2,4}$/i, "");
+
+/** a linha e o documento são o mesmo documento em outra data (pelo nome ou pelo nome do arquivo) */
+function mesmoNome(linha, doc) {
+  const alvo = nomeSemDatas(doc?.nome);
+  if (!/[a-z]/.test(alvo)) return false;
+  return [linha?.nome, semExtensao(linha?.nomeArquivo)].some((n) => n && nomeSemDatas(n) === alvo);
+}
+
+const NOMES_GENERICOS = new Set(
+  "scan scanner img image imagem doc docs documento documentos arquivo digitalizado digitalizacao digitalizar whatsapp at foto page pagina cam camscanner file download pdf copia certidao".split(
+    " "
+  )
+);
+
+/** nome de arquivo que não diz o que é ("scan001", "WhatsApp Image 2026-12-04", "documento (2)") */
+export function nomeGenerico(nome) {
+  // "scan001", "IMG_20261204": as letras separadas dos números
+  const resto = nomeSemDatas(nome)
+    .replace(/\d+/g, " ")
+    .split(" ")
+    .filter((p) => p && !NOMES_GENERICOS.has(p));
+  return resto.length === 0;
+}
+
 /** a linha (o que a IA leu) e o documento em vigor são do mesmo órgão emissor? */
 export function mesmoOrgao(linha, doc) {
   const uf = String(linha?.uf ?? "").toUpperCase();
@@ -148,6 +200,8 @@ export function mesmoOrgao(linha, doc) {
  * { id, candidatos, opcoes } sem olhar as outras linhas do lote; a escolha da pessoa vence.
  * opcoes = o que mostrar para a pessoa escolher: os vários do mesmo órgão ou, quando nenhum é do
  * mesmo órgão, todos os em vigor do tipo (de saída, nenhum escolhido).
+ * Mesmo documento = mesmo órgão (certidões estaduais/municipais, CREA, SICAF) ou, sem órgão para
+ * comparar, o mesmo nome sem as datas ("Procuração Ana - Validade 2024" → "... 2025").
  */
 function alvoSemLote(linha, docs) {
   const tipo = tipoDocumento(linha?.tipo);
@@ -160,8 +214,18 @@ function alvoSemLote(linha, docs) {
     if (candidatos.length > 1) opcoes = candidatos;
   } else if (TIPOS_POR_ORGAO.includes(tipo.id)) {
     candidatos = ativos.filter((d) => mesmoOrgao(linha, d));
+    // sem o do mesmo órgão: o de mesmo nome (sem as datas) que não diz de que órgão é
+    if (candidatos.length === 0) {
+      candidatos = ativos.filter(
+        (d) => mesmoNome(linha, d) && !normal(d.orgao_emissor) && ufsDoDoc(d).size === 0
+      );
+    }
     if (candidatos.length > 1) opcoes = candidatos;
     else if (candidatos.length === 0) opcoes = ativos;
+  } else {
+    // CNH, procuração, contrato, balanço…: o de mesmo nome sem as datas
+    candidatos = ativos.filter((d) => mesmoNome(linha, d));
+    if (candidatos.length > 1) opcoes = candidatos;
   }
   if (linha?.substituiEscolhido !== undefined && linha?.substituiEscolhido !== null) {
     const escolhido = ativos.find((d) => d.id === linha.substituiEscolhido);
@@ -193,6 +257,26 @@ export function alvoDaSubstituicao(linha, linhas, docs) {
 }
 
 /** a certidão lida vale menos tempo que a que está em vigor (é mais antiga): não deve substituir */
+/**
+ * O documento em vigor igual à linha (mesmo tipo, mesmo nome e mesma validade): o mesmo arquivo
+ * enviado de novo. A linha começa desmarcada para não duplicar a biblioteca.
+ */
+export function jaNaBiblioteca(linha, docs) {
+  const nome = normal(linha?.nome);
+  if (!nome || !linha?.tipo) return null;
+  const validade = String(linha.validade || "");
+  return (
+    (docs || []).find(
+      (d) =>
+        d &&
+        d.ativo !== false &&
+        d.tipo === linha.tipo &&
+        normal(d.nome) === nome &&
+        String(d.validade || "") === validade
+    ) || null
+  );
+}
+
 export function maisAntigaQueAtual(linha, alvo) {
   return !!(linha?.validade && alvo?.validade && String(linha.validade) < String(alvo.validade));
 }
@@ -208,7 +292,10 @@ export function linhaComLeitura(linha, lido) {
     l.tipo = r.tipo;
     l.tipoDe = "ia";
   }
-  if (r.nome && r.nome !== "Documento") l.nome = String(r.nome).slice(0, 200);
+  // o nome do arquivo que já diz o que é fica ("9- CND Municipal - 04-12-2026"); genérico, troca
+  if (r.nome && r.nome !== "Documento" && (!String(l.nome ?? "").trim() || nomeGenerico(l.nome))) {
+    l.nome = String(r.nome).slice(0, 200);
+  }
   for (const campo of ["numero", "orgao_emissor", "emissao", "validade", "uf", "municipio"]) {
     if (r[campo]) l[campo] = r[campo];
   }
@@ -218,7 +305,7 @@ export function linhaComLeitura(linha, lido) {
 
 /**
  * O formulário de um documento (Novo documento / Nova versão) depois da leitura: só os campos
- * vazios; o nome tirado do nome do arquivo conta como vazio; o tipo só no documento novo.
+ * vazios; o nome tirado de um arquivo genérico ("scan001") conta como vazio; o tipo só no novo.
  * @returns {{ form: object, preenchidos: string[] }}
  */
 export function formComLeitura(form, lido, { novo = false, nomeDoArquivo = "" } = {}) {
@@ -230,7 +317,11 @@ export function formComLeitura(form, lido, { novo = false, nomeDoArquivo = "" } 
     f.tipo = r.tipo;
     preenchidos.push("tipo");
   }
-  if (r.nome && r.nome !== "Documento" && (vazio(f.nome) || f.nome === nomeDoArquivo)) {
+  if (
+    r.nome &&
+    r.nome !== "Documento" &&
+    (vazio(f.nome) || (f.nome === nomeDoArquivo && nomeGenerico(f.nome)))
+  ) {
     f.nome = String(r.nome).slice(0, 200);
     preenchidos.push("nome");
   }

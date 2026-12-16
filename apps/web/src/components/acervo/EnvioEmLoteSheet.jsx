@@ -20,6 +20,7 @@ import { textoDoPdf } from "@/lib/habilitacao-lote-pdf";
 import {
   alvoDaSubstituicao,
   linhaComLeitura,
+  jaNaBiblioteca,
   maisAntigaQueAtual,
 } from "@/lib/habilitacao-leitura-ia";
 import { lerComIA } from "@/lib/leitura-ia";
@@ -186,7 +187,8 @@ export default function EnvioEmLoteSheet({
             avisosIA.push(r.mensagem);
           }
         }
-        // 3. certidão mais antiga que a em vigor sai desmarcada (não substitui a atual)
+        // 3. sai desmarcada: a certidão mais antiga que a em vigor (não substitui a atual) e o
+        //    arquivo que já está na biblioteca (mesmo nome e validade: enviado de novo)
         setLinhas((ls) => {
           const todas = ls.map((x) =>
             x.chave === l.chave
@@ -196,7 +198,9 @@ export default function EnvioEmLoteSheet({
           const nova = todas.find((x) => x.chave === l.chave);
           const alvoId = nova ? alvoDaSubstituicao(nova, todas, documentos).id : null;
           const alvo = alvoId ? documentos.find((d) => d?.id === alvoId) : null;
-          return alvo && maisAntigaQueAtual(nova, alvo)
+          const desmarcar =
+            (alvo && maisAntigaQueAtual(nova, alvo)) || jaNaBiblioteca(nova, documentos);
+          return desmarcar
             ? todas.map((x) => (x.chave === l.chave ? { ...x, marcada: false } : x))
             : todas;
         });
@@ -315,6 +319,7 @@ export default function EnvioEmLoteSheet({
                 const sub = alvoDaSubstituicao(l, linhas, documentos);
                 const alvo = sub.id ? documentos.find((d) => d?.id === sub.id) : null;
                 const antiga = !!alvo && maisAntigaQueAtual(l, alvo);
+                const repetida = l.status !== "gravado" && !!jaNaBiblioteca(l, documentos);
                 // a pessoa escolhe: vários do mesmo órgão, ou nenhum do órgão mas outros do tipo em vigor
                 const precisaEscolher = l.status !== "gravado" && sub.opcoes.length > 0;
                 const variosDoOrgao = sub.candidatos.length > 1;
@@ -331,6 +336,11 @@ export default function EnvioEmLoteSheet({
                             : documentos,
                           hoje
                         ),
+                        ...(repetida
+                          ? [
+                              "Já está na biblioteca com o mesmo nome e validade: fica desmarcada para não duplicar",
+                            ]
+                          : []),
                         ...(antiga
                           ? [
                               `Mais antiga que a que está em vigor (válida até ${fmtData(alvo.validade)}): deixe desmarcada se for só uma cópia antiga`,

@@ -90,6 +90,12 @@ test("sqlDaCarga: bloco com guardas, aspas escapadas e sem repetir pela ref", ()
   assert.ok(
     sql.includes("where not exists (select 1 from public.acervo_documento d where d.arquivo_ref =")
   );
+  // rodar a carga de novo não duplica o que já está na biblioteca (mesmo tipo, nome e validade)
+  assert.ok(
+    sql.includes(
+      "and d.tipo = x.tipo and d.nome = x.nome and d.validade is not distinct from x.validade"
+    )
+  );
   assert.ok(sql.includes("select count(*) into v_sem_arquivo"));
   assert.ok(sql.includes("date '2026-12-31'"));
 });

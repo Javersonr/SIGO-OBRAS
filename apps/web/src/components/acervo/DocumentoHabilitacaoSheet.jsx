@@ -209,6 +209,8 @@ export default function DocumentoHabilitacaoSheet({
               municipio: r.resultado.municipio,
               uf: r.resultado.uf,
               orgao_emissor: f.orgao_emissor,
+              nome: f.nome,
+              nomeArquivo: nomeDoArquivo,
             },
             [],
             documentos
