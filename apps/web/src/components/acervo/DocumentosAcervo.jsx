@@ -28,6 +28,7 @@ import {
   Trash2,
   Upload,
   FolderOpen,
+  Files,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -46,6 +47,7 @@ import {
 } from "./acervo-utils";
 import { Aviso, Campo, Selo, TipoDocBadge } from "./AcervoUi";
 import DocumentoSheet, { BUCKET_ACERVO, LIMITE_PDF } from "./DocumentoSheet";
+import EnvioAtestadosEmLoteSheet from "./EnvioAtestadosEmLoteSheet";
 
 function TabelaQuantitativos({ linhas }) {
   return (
@@ -384,6 +386,7 @@ export default function DocumentosAcervo({
   const [situacao, setSituacao] = useState("todas");
   const [abertos, setAbertos] = useState(() => new Set());
   const [editando, setEditando] = useState(null); // documento | {} (novo) | null
+  const [envioLote, setEnvioLote] = useState(false);
   const [pdfAberto, setPdfAberto] = useState(null);
   const [enviandoId, setEnviandoId] = useState(null);
   const refs = useRef({});
@@ -519,6 +522,11 @@ export default function DocumentosAcervo({
           </SelectContent>
         </Select>
         {podeEditar && (
+          <Button variant="outline" onClick={() => setEnvioLote(true)}>
+            <Files className="mr-1.5 h-4 w-4" /> Enviar vários
+          </Button>
+        )}
+        {podeEditar && (
           <Button className="bg-amber-500 hover:bg-amber-600" onClick={() => setEditando({})}>
             <Plus className="mr-1.5 h-4 w-4" /> Novo documento
           </Button>
@@ -592,6 +600,17 @@ export default function DocumentosAcervo({
           onRecarregar?.();
         }}
       />
+
+      {podeEditar && (
+        <EnvioAtestadosEmLoteSheet
+          open={envioLote}
+          onOpenChange={setEnvioLote}
+          empresaId={empresaId}
+          atestados={atestados}
+          profissionais={profissionais}
+          onGravado={() => onRecarregar?.()}
+        />
+      )}
 
       <AnexoViewer
         anexo={pdfAberto}
