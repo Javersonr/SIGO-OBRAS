@@ -585,6 +585,7 @@ export default function DocumentosAcervo({
         documento={editando?.id ? editando : null}
         quantitativos={editando?.id ? quantPorDoc.get(editando.id) || [] : []}
         profissionais={profissionais}
+        atestados={atestados}
         empresaId={empresaId}
         onSalvo={(id) => {
           if (id) setAbertos((s) => new Set(s).add(id));

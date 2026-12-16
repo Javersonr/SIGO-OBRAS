@@ -16,163 +16,31 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { FileText, Loader2, Plus, Trash2, Upload, X, AlertTriangle } from "lucide-react";
+import { FileText, Loader2, Plus, Sparkles, Trash2, Upload, X, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   ATIVIDADES,
   CATEGORIAS,
   TIPOS_DOC,
-  ehSintese,
   fmtMoeda,
-  inteiroOuNull,
   numeroOuNull,
   rotuloDocumento,
-  textoOuNull,
 } from "./acervo-utils";
+import {
+  BUCKET_ACERVO,
+  LIMITE_PDF,
+  gravarDocumentoAcervo,
+  novaChave,
+  paraForm,
+  quantParaForm,
+  quantVazia,
+  validarFormAcervo,
+} from "./documento-form";
+import { aplicarLeituraAtestado, catJaNoAcervo } from "./leitura-atestado";
+import { lerComIA } from "@/lib/leitura-ia";
 
-export const BUCKET_ACERVO = "certificados";
-export const LIMITE_PDF = 25 * 1024 * 1024; // limite do bucket "certificados"
+export { BUCKET_ACERVO, LIMITE_PDF };
 const SEM_PROFISSIONAL = "__nenhum";
-
-let seqChave = 0;
-const novaChave = () => `n${++seqChave}`;
-
-const artsParaTexto = (arr) =>
-  (Array.isArray(arr) ? arr : [])
-    .map((x) => (typeof x === "string" ? x : x?.art || x?.numero || JSON.stringify(x)))
-    .join("\n");
-
-function paraForm(d) {
-  return {
-    tipo: d?.tipo || "cat",
-    numero: d?.numero || "",
-    conselho: d?.conselho || "",
-    art_numero: d?.art_numero || "",
-    art_observacao: d?.art_observacao || "",
-    contratante: d?.contratante || "",
-    contratante_cnpj: d?.contratante_cnpj || "",
-    contrato: d?.contrato || "",
-    valor: d?.valor ?? "",
-    data_inicio: d?.data_inicio || "",
-    data_fim: d?.data_fim || "",
-    objeto: d?.objeto || "",
-    cidade: d?.cidade || "",
-    uf: d?.uf || "",
-    situacao: d?.situacao || "concluida",
-    com_execucao: d?.com_execucao === true ? "sim" : d?.com_execucao === false ? "nao" : "ni",
-    atividades: Array.isArray(d?.atividades) ? d.atividades : [],
-    profissional_id: d?.profissional_id || "",
-    profissional_nome: d?.profissional_nome || "",
-    empresa_executora: d?.empresa_executora || "",
-    cobre_arts: artsParaTexto(d?.cobre_arts),
-    riscos: d?.riscos || "",
-    observacoes: d?.observacoes || "",
-    arquivo_ref: d?.arquivo_ref || null,
-    ordem: d?.ordem ?? "",
-    codigos_crea: (Array.isArray(d?.codigos_crea) ? d.codigos_crea : []).map((c) => ({
-      ...c,
-      _k: novaChave(),
-      codigo: c?.codigo ?? "",
-      descricao: c?.descricao ?? "",
-      quantidade: c?.quantidade ?? "",
-      unidade: c?.unidade ?? "",
-    })),
-  };
-}
-
-function payloadDoc(f) {
-  return {
-    tipo: f.tipo,
-    numero: textoOuNull(f.numero),
-    conselho: textoOuNull(f.conselho),
-    art_numero: textoOuNull(f.art_numero),
-    art_observacao: textoOuNull(f.art_observacao),
-    contratante: textoOuNull(f.contratante),
-    contratante_cnpj: textoOuNull(f.contratante_cnpj),
-    contrato: textoOuNull(f.contrato),
-    valor: numeroOuNull(f.valor),
-    data_inicio: f.data_inicio || null,
-    data_fim: f.data_fim || null,
-    objeto: textoOuNull(f.objeto),
-    cidade: textoOuNull(f.cidade),
-    uf: textoOuNull(f.uf)?.toUpperCase() ?? null,
-    situacao: f.situacao,
-    com_execucao: f.com_execucao === "sim" ? true : f.com_execucao === "nao" ? false : null,
-    atividades: f.atividades,
-    profissional_id: f.profissional_id || null,
-    profissional_nome: textoOuNull(f.profissional_nome),
-    empresa_executora: textoOuNull(f.empresa_executora),
-    cobre_arts: String(f.cobre_arts || "")
-      .split(/[\n,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    riscos: textoOuNull(f.riscos),
-    observacoes: textoOuNull(f.observacoes),
-    arquivo_ref: f.arquivo_ref || null,
-    ordem: inteiroOuNull(f.ordem),
-    // campos extras do jsonb (se houver) são preservados pelo spread
-    codigos_crea: f.codigos_crea
-      .filter((c) => textoOuNull(c.codigo) || textoOuNull(c.descricao))
-      .map(({ _k, ...c }) => ({
-        ...c,
-        codigo: textoOuNull(c.codigo),
-        descricao: textoOuNull(c.descricao),
-        quantidade: numeroOuNull(c.quantidade),
-        unidade: textoOuNull(c.unidade),
-      })),
-  };
-}
-
-function quantParaForm(q) {
-  return {
-    _k: q.id || novaChave(),
-    id: q.id,
-    categoria: q.categoria || "outro",
-    descricao: q.descricao || "",
-    quantidade: q.quantidade ?? "",
-    unidade: q.unidade || "",
-    especificacao: q.especificacao || "",
-    na_atividade_tecnica: !!q.na_atividade_tecnica,
-    sintese: ehSintese(q),
-    observacao: q.observacao || "",
-    ordem: q.ordem ?? null,
-  };
-}
-
-function quantPayload(r) {
-  // observacao guarda a marca "síntese" (conta nos totais) ou "detalhe"
-  const tinhaSintese = ehSintese(r);
-  let observacao = r.observacao || null;
-  if (r.sintese && !tinhaSintese) observacao = "síntese";
-  if (!r.sintese && (tinhaSintese || !observacao)) observacao = "detalhe";
-  return {
-    categoria: r.categoria || "outro",
-    descricao: String(r.descricao || "").trim(),
-    quantidade: numeroOuNull(r.quantidade),
-    unidade: textoOuNull(r.unidade),
-    especificacao: textoOuNull(r.especificacao),
-    na_atividade_tecnica: !!r.na_atividade_tecnica,
-    observacao,
-  };
-}
-
-const quantVazia = (r) =>
-  !String(r.descricao || "").trim() && String(r.quantidade ?? "") === "" && !r.especificacao;
-
-/** Só as chaves que mudaram (update parcial não mexe no resto). */
-function diffCampos(novo, antigo) {
-  const out = {};
-  for (const k of Object.keys(novo)) {
-    if (JSON.stringify(novo[k]) !== JSON.stringify(antigo[k])) out[k] = novo[k];
-  }
-  return out;
-}
-
-async function emLotes(tarefas, tamanho = 6) {
-  for (let i = 0; i < tarefas.length; i += tamanho) {
-    await Promise.all(tarefas.slice(i, i + tamanho).map((t) => t()));
-  }
-}
 
 function Secao({ titulo, children, className }) {
   return (
@@ -197,6 +65,12 @@ function CampoForm({ label, children, className }) {
 /**
  * Criar/editar um documento do acervo (CAT, atestado, CAO, CAT profissional)
  * com códigos CREA e quantitativos. Grava só o que mudou.
+ *
+ * IA (16/12): ao anexar o PDF de um documento NOVO a IA lê sozinha e preenche os campos vazios e
+ * os quantitativos (função ler-documento-ia); em qualquer documento com arquivo, "Ler com IA".
+ * Nada é gravado sem a pessoa clicar em Salvar.
+ *  - atestados: o acervo da empresa, para avisar "esta CAT já está no acervo";
+ *  - inicial: { form, linhas, avisos } já lidos (o "Enviar vários" abre o formulário assim).
  */
 export default function DocumentoSheet({
   open,
@@ -204,23 +78,35 @@ export default function DocumentoSheet({
   documento,
   quantitativos = [],
   profissionais = [],
+  atestados = [],
+  inicial = null,
   empresaId,
   onSalvo,
 }) {
-  const [form, setForm] = useState(() => paraForm(documento));
-  const [linhas, setLinhas] = useState(() => quantitativos.map(quantParaForm));
+  const [form, setForm] = useState(() => inicial?.form || paraForm(documento));
+  const [linhas, setLinhas] = useState(() => inicial?.linhas || quantitativos.map(quantParaForm));
   const [salvando, setSalvando] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [lendoIA, setLendoIA] = useState(false);
+  const [avisosIA, setAvisosIA] = useState(() => inicial?.avisos || []);
   const [verPdf, setVerPdf] = useState(false);
   const inputPdf = useRef(null);
+  // o estado de agora para a leitura que volta depois de 20–60 s (a pessoa pode ter digitado)
+  const atual = useRef({ form, linhas });
+  atual.current = { form, linhas };
+  // cada abertura é uma sessão: leitura de uma sessão antiga não cai no formulário novo
+  const sessao = useRef(0);
 
   // (re)carrega o formulário a cada abertura
   useEffect(() => {
     if (!open) return;
-    setForm(paraForm(documento));
-    setLinhas(quantitativos.map(quantParaForm));
+    sessao.current += 1;
+    setForm(inicial?.form || paraForm(documento));
+    setLinhas(inicial?.linhas || quantitativos.map(quantParaForm));
+    setAvisosIA(inicial?.avisos || []);
+    setLendoIA(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, documento?.id]);
+  }, [open, documento?.id, inicial]);
 
   const set = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
 
@@ -256,6 +142,54 @@ export default function DocumentoSheet({
       })
     );
 
+  /** a IA lê o arquivo e preenche os vazios (e os quantitativos, perguntando se já houver) */
+  const lerComIa = async (ref, tamanho) => {
+    if (!ref || lendoIA) return;
+    const minhaSessao = sessao.current;
+    setLendoIA(true);
+    setAvisosIA([]);
+    try {
+      const r = await lerComIA(sigo.functions.invoke, { molde: "atestado", ref, tamanho });
+      if (sessao.current !== minhaSessao) return;
+      if (!r.ok) {
+        setAvisosIA([r.mensagem]);
+        toast.error(r.mensagem);
+        return;
+      }
+      const agora = atual.current;
+      const m = aplicarLeituraAtestado(agora.form, agora.linhas, r.resultado, profissionais, {
+        novo: !documento?.id,
+      });
+      let novasLinhas = m.linhas;
+      if (
+        m.conflito &&
+        window.confirm(
+          `Substituir os ${m.conflito.atuais} quantitativo(s) da tabela pelos ${m.conflito.lidos} lidos pela IA?`
+        )
+      ) {
+        novasLinhas = m.linhasLidas;
+      }
+      setForm(m.form);
+      setLinhas(novasLinhas);
+      const avisos = [...r.avisos];
+      const repetida = catJaNoAcervo(m.form.numero, atestados, documento?.id);
+      if (repetida) {
+        const de = repetida.contratante ? ` — ${repetida.contratante}` : "";
+        avisos.unshift(
+          `Já existe no acervo: ${rotuloDocumento(repetida)}${de}. Confira para não cadastrar duas vezes.`
+        );
+      }
+      setAvisosIA(avisos);
+      if (m.preenchidos.length || novasLinhas !== m.linhas) {
+        toast.success("Documento lido pela IA — confira os campos antes de salvar.");
+      } else {
+        toast.info("A IA não achou nada novo para preencher.");
+      }
+    } finally {
+      if (sessao.current === minhaSessao) setLendoIA(false);
+    }
+  };
+
   const enviarPdf = async (file) => {
     if (!file) return;
     if (file.size > LIMITE_PDF) {
@@ -263,96 +197,53 @@ export default function DocumentoSheet({
       return;
     }
     setEnviando(true);
+    let ref = null;
     try {
       // grava a referência "bucket/path" (a URL assinada expira em 1h)
-      const ref = refDoUpload(
-        await sigo.integrations.Core.UploadFile({ file, bucket: BUCKET_ACERVO })
-      );
+      ref = refDoUpload(await sigo.integrations.Core.UploadFile({ file, bucket: BUCKET_ACERVO }));
       if (!ref) throw new Error("Upload sem referência");
       set("arquivo_ref", ref);
       toast.success("Arquivo anexado — salve para gravar");
     } catch (e) {
+      ref = null;
       console.error("[Acervo] upload:", e);
       toast.error("Erro ao enviar o arquivo" + (e?.message ? `: ${e.message}` : ""));
     } finally {
       setEnviando(false);
       if (inputPdf.current) inputPdf.current.value = "";
     }
+    // documento novo: a IA lê o arquivo na hora (no já cadastrado, só pelo botão "Ler com IA")
+    if (ref && !documento?.id) await lerComIa(ref, file.size);
   };
 
   const salvar = async () => {
     if (!empresaId) return;
-    if (!textoOuNull(form.numero) && !textoOuNull(form.contratante) && !textoOuNull(form.objeto)) {
-      toast.error("Informe ao menos o número, o contratante ou o objeto");
-      return;
-    }
-    if (form.valor !== "" && numeroOuNull(form.valor) === null) {
-      toast.error("Valor do contrato inválido");
-      return;
-    }
-    const semDescricao = linhas.find((l) => !quantVazia(l) && !String(l.descricao).trim());
-    if (semDescricao) {
-      toast.error("Há quantitativo sem descrição");
+    const erro = validarFormAcervo(form, linhas);
+    if (erro) {
+      toast.error(erro);
       return;
     }
     setSalvando(true);
     try {
-      const payload = payloadDoc(form);
-      let doc = documento;
-      if (documento?.id) {
-        const mudou = diffCampos(payload, payloadDoc(paraForm(documento)));
-        if (Object.keys(mudou).length) {
-          doc = await sigo.entities.AcervoAtestado.update(documento.id, mudou);
-        }
-      } else {
-        doc = await sigo.entities.AcervoAtestado.create({ ...payload, empresa_id: empresaId });
-      }
-
-      // quantitativos: atualiza os alterados, cria os novos, exclui os removidos
-      const originais = new Map(quantitativos.map((q) => [q.id, q]));
-      let proxOrdem = quantitativos.reduce((m, q) => Math.max(m, Number(q.ordem) || 0), 0) + 1;
-      const tarefas = [];
-      const mantidos = new Set();
-      for (const l of linhas) {
-        if (quantVazia(l)) continue;
-        const p = quantPayload(l);
-        if (l.id && originais.has(l.id)) {
-          mantidos.add(l.id);
-          const mudou = diffCampos(p, quantPayload(quantParaForm(originais.get(l.id))));
-          if (Object.keys(mudou).length) {
-            tarefas.push(() => sigo.entities.AcervoQuantitativo.update(l.id, mudou));
-          }
-        } else {
-          const ordem = proxOrdem++;
-          tarefas.push(() =>
-            sigo.entities.AcervoQuantitativo.create({
-              ...p,
-              ordem,
-              empresa_id: empresaId,
-              atestado_id: doc.id,
-            })
-          );
-        }
-      }
-      for (const q of quantitativos) {
-        if (!mantidos.has(q.id)) tarefas.push(() => sigo.entities.AcervoQuantitativo.delete(q.id));
-      }
-      try {
-        await emLotes(tarefas);
-      } catch (e) {
+      const { doc, erroQuantitativos } = await gravarDocumentoAcervo(sigo.entities, {
+        empresaId,
+        documento,
+        quantitativos,
+        form,
+        linhas,
+      });
+      if (erroQuantitativos) {
         // o documento já foi gravado: recarrega e fecha (tentar de novo duplicaria linhas)
-        console.error("[Acervo] salvar quantitativos:", e);
+        console.error("[Acervo] salvar quantitativos:", erroQuantitativos);
+        const det = erroQuantitativos?.message ? `: ${erroQuantitativos.message}` : "";
         toast.error(
           "Documento salvo, mas houve erro em parte dos quantitativos — confira e edite de novo" +
-            (e?.message ? `: ${e.message}` : "")
+            det
         );
-        onSalvo?.(doc.id);
-        onOpenChange(false);
-        return;
+      } else {
+        toast.success(documento?.id ? "Documento atualizado" : "Documento criado");
       }
-
-      toast.success(documento?.id ? "Documento atualizado" : "Documento criado");
-      onSalvo?.(doc.id);
+      onSalvo?.(doc.id, doc);
       onOpenChange(false);
     } catch (e) {
       console.error("[Acervo] salvar documento:", e);
@@ -376,6 +267,51 @@ export default function DocumentoSheet({
         </SheetHeader>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          {!documento?.id && !form.arquivo_ref && !lendoIA && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+              <Sparkles className="h-4 w-4 flex-shrink-0 text-amber-500" />
+              <span className="min-w-0 flex-1">
+                Comece pelo PDF: a IA lê o documento e preenche os campos e os quantitativos para
+                você conferir.
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={enviando}
+                onClick={() => inputPdf.current?.click()}
+              >
+                {enviando ? (
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="mr-1.5 h-4 w-4" />
+                )}
+                Enviar PDF
+              </Button>
+            </div>
+          )}
+          {lendoIA && (
+            <p
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            >
+              <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin" />
+              Lendo o documento com IA… (de 20 a 60 segundos)
+            </p>
+          )}
+          {!lendoIA && avisosIA.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <p className="mb-1 flex items-center gap-1.5 font-medium">
+                <AlertTriangle className="h-4 w-4" /> Confira antes de salvar
+              </p>
+              <ul className="list-disc space-y-0.5 pl-5">
+                {avisosIA.map((a, i) => (
+                  <li key={i}>{a}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <Secao titulo="Identificação">
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <CampoForm label="Tipo">
@@ -676,6 +612,23 @@ export default function DocumentoSheet({
                 )}
                 {form.arquivo_ref ? "Substituir" : "Enviar PDF"}
               </Button>
+              {form.arquivo_ref && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={enviando || lendoIA}
+                  onClick={() => lerComIa(form.arquivo_ref, null)}
+                  title="A IA lê o arquivo e preenche só os campos vazios"
+                >
+                  {lendoIA ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-1.5 h-4 w-4 text-amber-500" />
+                  )}
+                  Ler com IA
+                </Button>
+              )}
               <input
                 ref={inputPdf}
                 type="file"
@@ -883,7 +836,7 @@ export default function DocumentoSheet({
           </Button>
           <Button
             className="bg-amber-500 hover:bg-amber-600"
-            disabled={salvando || enviando}
+            disabled={salvando || enviando || lendoIA}
             onClick={salvar}
           >
             {salvando && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}

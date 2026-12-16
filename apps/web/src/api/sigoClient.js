@@ -162,6 +162,8 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   registrepontoSync: "registreponto-sync",
   // Assinatura digital A1 dos PDFs (Configurações → Empresa e aba Arquivos da oportunidade)
   assinarPdf: "assinar-pdf",
+  // A IA lê o arquivo anexado e preenche os campos (atestados e certidões da habilitação)
+  lerDocumentoIa: "ler-documento-ia",
 };
 
 async function invokeFn(nome, payload = {}) {
