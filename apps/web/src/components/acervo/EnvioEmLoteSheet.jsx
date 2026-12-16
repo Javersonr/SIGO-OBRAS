@@ -6,31 +6,49 @@ import {
   GRUPOS_DOCUMENTO,
   TIPOS_DOCUMENTO,
   mensagemDeErroAoSalvar,
+  tipoDocumento,
   validarDocumento,
 } from "@/lib/habilitacao-documentos";
 import {
   LIMITE_ARQUIVOS_LOTE,
-  alvoDaNovaVersao,
   avisosDaLinha,
   errosDaLinha,
   filtrarArquivosDoLote,
   sugestaoDoArquivo,
 } from "@/lib/habilitacao-lote";
 import { textoDoPdf } from "@/lib/habilitacao-lote-pdf";
+import {
+  alvoDaSubstituicao,
+  linhaComLeitura,
+  maisAntigaQueAtual,
+} from "@/lib/habilitacao-leitura-ia";
+import { lerComIA } from "@/lib/leitura-ia";
+import { fmtData } from "./acervo-utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { AlertTriangle, CheckCircle2, Files, Loader2, Trash2, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Files,
+  Loader2,
+  Sparkles,
+  Trash2,
+  XCircle,
+} from "lucide-react";
 import { BUCKET_HABILITACAO } from "./DocumentoHabilitacaoSheet";
 
 /**
  * Envio de vários documentos de uma vez (Documentação de Habilitação → Documentos e certidões).
- * Escolhe os arquivos, lê o tipo e as datas de cada um (nome e texto do PDF, lib/habilitacao-lote.js),
- * mostra a lista para conferir e grava um por um pelo mesmo caminho do "Novo documento": upload no
- * bucket habilitacao + AcervoDocumento.create (com substitui_id na nova versão automática).
- * Desenho: docs/superpowers/specs/2026-12-15-habilitacao-envio-em-lote-design.md
+ * Escolhe os arquivos, lê o tipo e as datas de cada um (nome e texto do PDF, lib/habilitacao-lote.js)
+ * e, em seguida, sobe o arquivo e a IA lê (ler-documento-ia, molde certidao: tipo, nome, nº, órgão,
+ * datas, município/UF). Mostra a lista para conferir e grava as linhas marcadas pelo mesmo caminho
+ * do "Novo documento": AcervoDocumento.create com substitui_id quando a certidão nova substitui a
+ * em vigor (regra do dono, 16/12: lib/habilitacao-leitura-ia.js). A antiga fica no histórico.
+ * Desenhos: docs/superpowers/specs/2026-12-15-habilitacao-envio-em-lote-design.md e
+ * docs/superpowers/specs/2026-12-16-leitura-ia-habilitacao-design.md
  */
 
 const MIME_PELA_EXTENSAO = {
@@ -82,6 +100,7 @@ export default function EnvioEmLoteSheet({
 
   const naoGravadas = linhas.filter((l) => l.status !== "gravado");
   const gravadas = linhas.length - naoGravadas.length;
+  const marcadas = naoGravadas.filter((l) => l.marcada !== false);
 
   const fechar = (v) => {
     if (v) return onOpenChange(true);
@@ -119,9 +138,14 @@ export default function EnvioEmLoteSheet({
       file,
       nomeArquivo: file.name,
       status: "lendo",
+      etapa: "texto",
       erro: null,
       ref: null,
       novaVersao: true,
+      marcada: true,
+      numero: "",
+      orgao_emissor: "",
+      avisosIA: [],
       ...sugestaoDoArquivo({ nomeArquivo: file.name }),
     }));
     setLinhas((ls) => [...ls, ...novas]);
@@ -129,10 +153,52 @@ export default function EnvioEmLoteSheet({
       for (let i = 0; i < novas.length; i++) {
         setLendo({ atual: i + 1, total: novas.length });
         const l = novas[i];
+        // 1. leitura local (nome e texto do PDF): instantânea, fica se a IA falhar
         const texto = await textoDoPdf(l.file);
-        alterar(l.chave, {
-          ...sugestaoDoArquivo({ nomeArquivo: l.file.name, texto }),
-          status: "pendente",
+        let linha = { ...l, ...sugestaoDoArquivo({ nomeArquivo: l.file.name, texto }) };
+        alterar(l.chave, { ...linha, etapa: "ia" });
+        // 2. o arquivo sobe agora (a IA lê do Storage) e a IA lê
+        const avisosIA = [];
+        let ref = null;
+        try {
+          ref = refDoUpload(
+            await sigo.integrations.Core.UploadFile({
+              file: l.file,
+              bucket: BUCKET_HABILITACAO,
+              mimeType: mimeDo(l.file),
+            })
+          );
+        } catch (err) {
+          console.error("[Habilitação] envio em lote (leitura):", err);
+        }
+        if (!ref) {
+          avisosIA.push("A IA não leu: o arquivo não subiu agora (ele sobe de novo ao gravar).");
+        } else {
+          const r = await lerComIA(sigo.functions.invoke, {
+            molde: "certidao",
+            ref,
+            tamanho: l.file.size,
+          });
+          if (r.ok) {
+            linha = linhaComLeitura(linha, r.resultado);
+            avisosIA.push(...r.avisos);
+          } else {
+            avisosIA.push(r.mensagem);
+          }
+        }
+        // 3. certidão mais antiga que a em vigor sai desmarcada (não substitui a atual)
+        setLinhas((ls) => {
+          const todas = ls.map((x) =>
+            x.chave === l.chave
+              ? { ...x, ...linha, ref, avisosIA, status: "pendente", etapa: null }
+              : x
+          );
+          const nova = todas.find((x) => x.chave === l.chave);
+          const alvoId = nova ? alvoDaSubstituicao(nova, todas, documentos).id : null;
+          const alvo = alvoId ? documentos.find((d) => d?.id === alvoId) : null;
+          return alvo && maisAntigaQueAtual(nova, alvo)
+            ? todas.map((x) => (x.chave === l.chave ? { ...x, marcada: false } : x))
+            : todas;
         });
       }
     } finally {
@@ -142,7 +208,7 @@ export default function EnvioEmLoteSheet({
 
   const gravarTodos = async () => {
     const lista = linhas; // a ordem e os tipos de agora decidem a nova versão automática
-    const aGravar = lista.filter((l) => l.status !== "gravado");
+    const aGravar = lista.filter((l) => l.status !== "gravado" && l.marcada !== false);
     if (!aGravar.length) return;
     let certos = 0;
     let falhas = 0;
@@ -175,7 +241,7 @@ export default function EnvioEmLoteSheet({
           await sigo.entities.AcervoDocumento.create({
             ...dados,
             empresa_id: empresaId,
-            substitui_id: l.novaVersao ? alvoDaNovaVersao(l, lista, documentos) : null,
+            substitui_id: l.novaVersao ? alvoDaSubstituicao(l, lista, documentos).id : null,
           });
           alterar(l.chave, { status: "gravado" });
           certos += 1;
@@ -208,9 +274,10 @@ export default function EnvioEmLoteSheet({
 
         <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
           <p className="text-sm text-slate-600">
-            Escolha até {LIMITE_ARQUIVOS_LOTE} arquivos (PDF, JPG ou PNG, até 50 MB cada). O SIGO lê
-            o nome e o texto de cada PDF e sugere o tipo, a emissão e a validade: confira e corrija
-            antes de gravar.
+            Escolha até {LIMITE_ARQUIVOS_LOTE} arquivos (PDF, JPG ou PNG, até 50 MB cada). A IA lê
+            cada arquivo e preenche o tipo, o nome, o número, o órgão emissor e as datas; a certidão
+            nova substitui a que está em vigor (a antiga fica no histórico). Confira e corrija antes
+            de gravar: só as linhas marcadas são gravadas.
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -231,8 +298,8 @@ export default function EnvioEmLoteSheet({
             </Button>
             {lendo && (
               <span className="flex items-center gap-2 text-sm text-slate-600">
-                <Loader2 className="h-4 w-4 animate-spin" /> Lendo os arquivos ({lendo.atual} de{" "}
-                {lendo.total})…
+                <Loader2 className="h-4 w-4 animate-spin" /> Lendo os arquivos com IA ({lendo.atual}{" "}
+                de {lendo.total}) — de 20 a 60 segundos cada…
               </span>
             )}
           </div>
@@ -245,10 +312,39 @@ export default function EnvioEmLoteSheet({
             <ul className="space-y-3">
               {linhas.map((l) => {
                 const travada = ocupado || l.status === "gravado" || l.status === "lendo";
-                const alvoId = alvoDaNovaVersao(l, linhas, documentos);
-                const alvo = alvoId ? documentos.find((d) => d?.id === alvoId) : null;
+                const sub = alvoDaSubstituicao(l, linhas, documentos);
+                const alvo = sub.id ? documentos.find((d) => d?.id === sub.id) : null;
+                const antiga = !!alvo && maisAntigaQueAtual(l, alvo);
+                const precisaEscolher = l.status !== "gravado" && sub.candidatos.length > 1;
                 const avisos =
-                  l.status === "gravado" ? [] : avisosDaLinha(l, linhas, documentos, hoje);
+                  l.status === "gravado"
+                    ? []
+                    : [
+                        // o documento que esta substitui não conta como "mesmo nome em vigor"
+                        ...avisosDaLinha(
+                          l,
+                          linhas,
+                          alvo && l.novaVersao
+                            ? documentos.filter((d) => d?.id !== alvo.id)
+                            : documentos,
+                          hoje
+                        ),
+                        ...(antiga
+                          ? [
+                              `Mais antiga que a que está em vigor (válida até ${fmtData(alvo.validade)}): deixe desmarcada se for só uma cópia antiga`,
+                            ]
+                          : []),
+                        // tipo único já avisa "mais de um arquivo deste tipo no lote"
+                        ...(sub.repetido && !tipoDocumento(l.tipo)?.unico
+                          ? ["Outro arquivo desta lista já substitui o mesmo documento"]
+                          : []),
+                        ...(precisaEscolher && !sub.id && !sub.escolhido
+                          ? [
+                              "Há mais de um documento em vigor deste órgão: escolha qual esta substitui",
+                            ]
+                          : []),
+                        ...(l.avisosIA || []),
+                      ];
                 return (
                   <li
                     key={l.chave}
@@ -263,6 +359,15 @@ export default function EnvioEmLoteSheet({
                     }`}
                   >
                     <div className="mb-2 flex items-center gap-2">
+                      {l.status !== "gravado" && (
+                        <Checkbox
+                          checked={l.marcada !== false}
+                          disabled={travada}
+                          aria-label="Gravar este documento"
+                          title="Gravar este documento"
+                          onCheckedChange={(v) => alterar(l.chave, { marcada: v === true })}
+                        />
+                      )}
                       <IconeSituacao status={l.status} />
                       <span
                         className="min-w-0 flex-1 truncate text-xs text-slate-500"
@@ -270,6 +375,11 @@ export default function EnvioEmLoteSheet({
                       >
                         {l.nomeArquivo}
                       </span>
+                      {l.etapa === "ia" && (
+                        <span className="flex items-center gap-1 text-xs font-medium text-amber-700">
+                          <Sparkles className="h-3.5 w-3.5" /> Lendo com IA…
+                        </span>
+                      )}
                       {l.status === "gravado" ? (
                         <span className="text-xs font-medium text-green-700">Gravado</span>
                       ) : (
@@ -334,7 +444,53 @@ export default function EnvioEmLoteSheet({
                           onChange={(e) => alterar(l.chave, { validade: e.target.value })}
                         />
                       </label>
+                      <label className="sm:col-span-4">
+                        <span className="mb-1 block text-xs text-slate-500">Número</span>
+                        <Input
+                          value={l.numero || ""}
+                          maxLength={120}
+                          disabled={travada}
+                          onChange={(e) => alterar(l.chave, { numero: e.target.value })}
+                        />
+                      </label>
+                      <label className="sm:col-span-8">
+                        <span className="mb-1 block text-xs text-slate-500">Órgão emissor</span>
+                        <Input
+                          value={l.orgao_emissor || ""}
+                          maxLength={200}
+                          disabled={travada}
+                          onChange={(e) => alterar(l.chave, { orgao_emissor: e.target.value })}
+                        />
+                      </label>
                     </div>
+
+                    {precisaEscolher && (
+                      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                        <span>Esta certidão substitui:</span>
+                        <select
+                          value={
+                            sub.escolhido ? l.substituiEscolhido || "" : (sub.id ?? "__escolha")
+                          }
+                          disabled={travada}
+                          onChange={(e) =>
+                            alterar(l.chave, {
+                              substituiEscolhido:
+                                e.target.value === "__escolha" ? undefined : e.target.value,
+                            })
+                          }
+                          className="h-8 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
+                        >
+                          {!sub.id && !sub.escolhido && <option value="__escolha">Escolha…</option>}
+                          {sub.candidatos.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.nome}
+                              {d.validade ? ` (válida até ${fmtData(d.validade)})` : ""}
+                            </option>
+                          ))}
+                          <option value="">Nenhuma — entra como documento novo</option>
+                        </select>
+                      </label>
+                    )}
 
                     {alvo && l.status !== "gravado" && (
                       <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
@@ -343,15 +499,23 @@ export default function EnvioEmLoteSheet({
                           disabled={travada}
                           onCheckedChange={(v) => alterar(l.chave, { novaVersao: v === true })}
                         />
-                        Nova versão de “{alvo.nome}” (a anterior sai de vigor)
+                        <span>
+                          Vai substituir: “{alvo.nome}”
+                          {alvo.validade ? `, válida até ${fmtData(alvo.validade)}` : ""} (fica no
+                          histórico)
+                        </span>
                       </label>
                     )}
 
                     {avisos.length > 0 && (
-                      <p className="mt-2 flex items-start gap-1.5 text-xs text-amber-800">
-                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
-                        {avisos.join(" · ")}
-                      </p>
+                      <ul className="mt-2 space-y-0.5 text-xs text-amber-800">
+                        {avisos.map((a, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                            {a}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                     {l.status === "erro" && l.erro && (
                       <p className="mt-2 text-xs text-red-700">{l.erro}</p>
@@ -368,7 +532,7 @@ export default function EnvioEmLoteSheet({
             {gravando
               ? `Gravando ${gravando.atual} de ${gravando.total}…`
               : linhas.length
-                ? `${linhas.length} arquivo(s) · ${gravadas} gravado(s)`
+                ? `${linhas.length} arquivo(s) · ${marcadas.length} marcado(s) · ${gravadas} gravado(s)`
                 : ""}
           </span>
           <div className="flex gap-2">
@@ -377,12 +541,12 @@ export default function EnvioEmLoteSheet({
             </Button>
             <Button
               className="bg-amber-500 hover:bg-amber-600"
-              disabled={ocupado || naoGravadas.length === 0}
+              disabled={ocupado || marcadas.length === 0}
               onClick={gravarTodos}
             >
               {gravando ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
-              {linhas.some((l) => l.status === "erro") ? "Tentar de novo" : "Gravar todos"}
-              {naoGravadas.length ? ` (${naoGravadas.length})` : ""}
+              {linhas.some((l) => l.status === "erro") ? "Tentar de novo" : "Gravar marcados"}
+              {marcadas.length ? ` (${marcadas.length})` : ""}
             </Button>
           </div>
         </div>

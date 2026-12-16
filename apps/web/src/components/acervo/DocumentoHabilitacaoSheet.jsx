@@ -10,6 +10,12 @@ import {
   tipoDocumento,
   validarDocumento,
 } from "@/lib/habilitacao-documentos";
+import {
+  alvoDaSubstituicao,
+  formComLeitura,
+  maisAntigaQueAtual,
+} from "@/lib/habilitacao-leitura-ia";
+import { lerComIA } from "@/lib/leitura-ia";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -26,7 +32,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { FileText, Loader2, Upload } from "lucide-react";
+import { AlertTriangle, FileText, Loader2, Sparkles, Upload } from "lucide-react";
 import { fmtData } from "./acervo-utils";
 import { SeloValidade } from "./AcervoUi";
 
@@ -96,14 +102,24 @@ export default function DocumentoHabilitacaoSheet({
   const [enviando, setEnviando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [verArquivo, setVerArquivo] = useState(false);
+  const [lendoIA, setLendoIA] = useState(false);
+  const [avisosIA, setAvisosIA] = useState([]);
   const inputArquivo = useRef(null);
   const hoje = hojeEmBrasilia();
+  // o formulário de agora para a leitura que volta depois (a pessoa pode ter digitado)
+  const atual = useRef(form);
+  atual.current = form;
+  // cada abertura é uma sessão: leitura de uma sessão antiga não cai no formulário novo
+  const sessao = useRef(0);
 
   // (re)carrega o formulário a cada abertura
   useEffect(() => {
     if (!open) return;
+    sessao.current += 1;
     setForm(paraForm(documento, substituir));
     setVerArquivo(false);
+    setLendoIA(false);
+    setAvisosIA([]);
   }, [open, documento, substituir]);
 
   const set = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
@@ -135,6 +151,7 @@ export default function DocumentoHabilitacaoSheet({
       return;
     }
     setEnviando(true);
+    let enviado = null;
     try {
       // grava a referência "bucket/caminho" (a URL assinada expira)
       const ref = refDoUpload(
@@ -147,12 +164,67 @@ export default function DocumentoHabilitacaoSheet({
         nome: f.nome || file.name.replace(/\.[^.]+$/, ""),
       }));
       toast.success("Arquivo anexado — salve para gravar");
+      enviado = ref;
     } catch (e) {
       console.error("[Habilitação] upload:", e);
       toast.error("Erro ao enviar o arquivo" + (e?.message ? `: ${e.message}` : ""));
     } finally {
       setEnviando(false);
       if (inputArquivo.current) inputArquivo.current.value = "";
+    }
+    // documento novo ou nova versão: a IA lê o arquivo na hora (na edição, só pelo botão)
+    if (enviado && !editando) await lerComIa(enviado, file.size, file.name.replace(/\.[^.]+$/, ""));
+  };
+
+  /** a IA lê o arquivo e preenche só os campos vazios (e sugere o que a certidão substitui) */
+  const lerComIa = async (ref, tamanho, nomeDoArquivo = "") => {
+    if (!ref || lendoIA) return;
+    const minhaSessao = sessao.current;
+    setLendoIA(true);
+    setAvisosIA([]);
+    try {
+      const r = await lerComIA(sigo.functions.invoke, { molde: "certidao", ref, tamanho });
+      if (sessao.current !== minhaSessao) return;
+      if (!r.ok) {
+        setAvisosIA([r.mensagem]);
+        toast.error(r.mensagem);
+        return;
+      }
+      const antes = atual.current;
+      const { form: f, preenchidos } = formComLeitura(antes, r.resultado, {
+        novo,
+        nomeDoArquivo,
+      });
+      // documento novo: a certidão do mesmo órgão em vigor é a que esta substitui
+      if (novo && !f.substitui_id && f.tipo) {
+        const sub = alvoDaSubstituicao(
+          {
+            chave: "formulario",
+            tipo: f.tipo,
+            municipio: r.resultado.municipio,
+            uf: r.resultado.uf,
+            orgao_emissor: f.orgao_emissor,
+          },
+          [],
+          documentos
+        );
+        if (sub.id) f.substitui_id = sub.id;
+      }
+      const avisos = [...r.avisos];
+      // na edição, substitui_id aponta para a versão que já saiu de vigor: não compara
+      const vigente =
+        !editando && f.substitui_id ? documentos.find((d) => d?.id === f.substitui_id) : null;
+      if (vigente && maisAntigaQueAtual(f, vigente)) {
+        avisos.unshift(
+          `Esta é mais antiga que a que está em vigor (válida até ${fmtData(vigente.validade)}): confira antes de gravar.`
+        );
+      }
+      setForm(f);
+      setAvisosIA(avisos);
+      if (preenchidos.length) toast.success("Documento lido pela IA — confira antes de salvar.");
+      else toast.info("A IA não achou nada novo para preencher.");
+    } finally {
+      if (sessao.current === minhaSessao) setLendoIA(false);
     }
   };
 
@@ -202,6 +274,50 @@ export default function DocumentoHabilitacaoSheet({
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
           <div className="grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+            {!editando && !form.arquivo_ref && !lendoIA && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600 md:col-span-2">
+                <Sparkles className="h-4 w-4 flex-shrink-0 text-amber-500" />
+                <span className="min-w-0 flex-1">
+                  Comece pelo arquivo: a IA lê o documento e preenche o tipo, o número, o órgão e as
+                  datas para você conferir.
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={enviando}
+                  onClick={() => inputArquivo.current?.click()}
+                >
+                  {enviando ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="mr-1.5 h-4 w-4" />
+                  )}
+                  Enviar arquivo
+                </Button>
+              </div>
+            )}
+            {lendoIA && (
+              <p
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 md:col-span-2"
+              >
+                <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin" />
+                Lendo o documento com IA… (de 20 a 60 segundos)
+              </p>
+            )}
+            {!lendoIA && avisosIA.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 md:col-span-2">
+                <p className="mb-1 flex items-center gap-1.5 font-medium">
+                  <AlertTriangle className="h-4 w-4" /> Confira antes de salvar
+                </p>
+                <ul className="list-disc space-y-0.5 pl-5">
+                  {avisosIA.map((a, i) => (
+                    <li key={i}>{a}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="space-y-1 md:col-span-2">
               <Label className="text-xs text-slate-600">Tipo *</Label>
               <Select value={form.tipo} onValueChange={escolherTipo} disabled={!novo}>
@@ -334,6 +450,23 @@ export default function DocumentoHabilitacaoSheet({
                   )}
                   {form.arquivo_ref ? "Substituir" : "Enviar arquivo"}
                 </Button>
+                {form.arquivo_ref && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={enviando || lendoIA}
+                    onClick={() => lerComIa(form.arquivo_ref, null)}
+                    title="A IA lê o arquivo e preenche só os campos vazios"
+                  >
+                    {lendoIA ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-1.5 h-4 w-4 text-amber-500" />
+                    )}
+                    Ler com IA
+                  </Button>
+                )}
                 <input
                   ref={inputArquivo}
                   type="file"
@@ -356,7 +489,7 @@ export default function DocumentoHabilitacaoSheet({
           </Button>
           <Button
             className="bg-amber-500 hover:bg-amber-600"
-            disabled={salvando || enviando}
+            disabled={salvando || enviando || lendoIA}
             onClick={salvar}
           >
             {salvando && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}

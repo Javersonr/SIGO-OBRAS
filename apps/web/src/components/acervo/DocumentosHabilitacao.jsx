@@ -10,6 +10,7 @@ import {
   tipoDocumento,
   versoesAnteriores,
 } from "@/lib/habilitacao-documentos";
+import { datasDeSubstituicao } from "@/lib/habilitacao-leitura-ia";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -111,8 +112,8 @@ function PacoteDoMes({ pacote, haDocumentos, podeEditar, onNovaVersao }) {
   );
 }
 
-/** Versão anterior de um documento: recuada, em cinza, com o arquivo e a validade. */
-function LinhaVersao({ doc, onVer }) {
+/** Versão anterior de um documento: recuada, em cinza, com o arquivo, a validade e quando saiu de vigor. */
+function LinhaVersao({ doc, substituidaEm, onVer }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500">
       <span className="min-w-0 break-words">
@@ -120,6 +121,7 @@ function LinhaVersao({ doc, onVer }) {
         {doc.numero ? ` · nº ${doc.numero}` : ""}
         {" · "}
         {doc.validade ? `validade ${fmtData(doc.validade)}` : "sem validade"}
+        {substituidaEm ? ` · substituída em ${fmtData(substituidaEm)}` : ""}
       </span>
       <Button
         type="button"
@@ -146,6 +148,7 @@ function LinhaDocumento({
   onEditar,
   onExcluir,
 }) {
+  const datas = datasDeSubstituicao(doc, versoes);
   const detalhes = [doc.numero ? `nº ${doc.numero}` : null, doc.orgao_emissor || null]
     .filter(Boolean)
     .join(" · ");
@@ -209,8 +212,8 @@ function LinhaDocumento({
       </div>
       {versoes.length > 0 && (
         <ul className="ml-4 mt-2 space-y-1 border-l-2 border-slate-200 pl-3">
-          {versoes.map((v) => (
-            <LinhaVersao key={v.id} doc={v} onVer={onVer} />
+          {versoes.map((v, i) => (
+            <LinhaVersao key={v.id} doc={v} substituidaEm={datas[i]} onVer={onVer} />
           ))}
         </ul>
       )}
