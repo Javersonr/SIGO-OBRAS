@@ -894,8 +894,17 @@ async function concluirLote(
       continue;
     }
 
+    if (doc.tipo !== "nota_fiscal" && doc.tipo !== "recibo") {
+      // 0191 (§7.15): o boleto e o comprovante que a montagem do fundo fixo deixou aguardando vão direto para
+      // Documentos do WhatsApp, sem D6(b) e sem candidatas: uma pessoa resolve no SIGO (o agente nunca escolhe sozinho)
+      const id = await gravarDocumento(doc, [], null);
+      documentos.push(respDoc(doc, { documento_id: id, retido_fundo: true }));
+      continue;
+    }
+
     if (!doc.sozinho) {
-      // D6(a): a nota vai para a despesa escolhida do lote, ou fica aguardando com elas como candidatas
+      // D6(a): a nota vai para a despesa escolhida do lote, ou fica aguardando com elas como candidatas (a nota retida
+      // no fundo fixo também, como antes da 0191: a resposta só ganha a marca retido_fundo)
       const alvo =
         doc.despesa_indice === null
           ? null
@@ -915,6 +924,7 @@ async function concluirLote(
           despesa_indice: alvo ? alvo.indice : null,
           transacao_id: alvo && real ? alvo.resumo.transacao_id : null,
           candidatas: alvo ? 0 : candidatas.length,
+          ...(doc.retido_fundo ? { retido_fundo: true } : {}),
         })
       );
       continue;
@@ -991,15 +1001,6 @@ async function concluirLote(
       }
     }
   }
-  // T19: comprovante, conversa e outro ficam só com a classe
-  for (const c of plano.classes_finais) {
-    const i = porIndice.get(c.indice);
-    if (i)
-      await camada.atualizar("agente_despesas_item", i.id, {
-        leitura: { final: { classe: c.classe } },
-      });
-  }
-
   const { resultado, motivo_ignorada } = resultadoDoLote(plano, desfechos);
   const resposta = respostaOk(lote.modo, {
     lote_id: lote.id,
@@ -1024,6 +1025,15 @@ async function concluirLote(
     "id",
     (q) => q.eq("situacao", "aberto")
   );
+  // T19: comprovante, conversa e outro ficam só com a classe — só depois de o lote concluir: se algo cair antes, a
+  // retomada remonta o plano das leituras inteiras (a montagem não sabe ler um item reduzido à classe)
+  for (const c of plano.classes_finais) {
+    const i = porIndice.get(c.indice);
+    if (i)
+      await camada.atualizar("agente_despesas_item", i.id, {
+        leitura: { final: { classe: c.classe } },
+      });
+  }
   return { status: 200, corpo: resposta };
 }
 

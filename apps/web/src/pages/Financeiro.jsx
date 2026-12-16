@@ -19,6 +19,7 @@ import RelatoriosTab from "../components/financeiro/RelatoriosTab";
 import TransferenciasTab from "../components/financeiro/TransferenciasTab";
 import ContasExtratosTab from "../components/financeiro/ContasExtratosTab";
 import RecorrentesTab from "../components/financeiro/RecorrentesTab";
+import DocumentosWhatsAppTab from "../components/financeiro/DocumentosWhatsAppTab";
 
 export default function Financeiro() {
   const { empresaAtiva, setEmpresaAtiva, empresas, perfil, user, temPermissao, vinculo } =
@@ -82,7 +83,7 @@ export default function Financeiro() {
 
     if (!tid) {
       // Só muda aba se veio parâmetro de aba
-      if (aba === "despesas" || aba === "receitas") {
+      if (aba === "despesas" || aba === "receitas" || aba === "documentos-whatsapp") {
         setActiveTab(aba);
         setSearchParams({}, { replace: true });
       }
@@ -180,6 +181,8 @@ export default function Financeiro() {
     temAbaResumo && { value: "resumo", label: "Resumo" },
     temAbaReceitas && { value: "receitas", label: "Receitas" },
     temAbaDespesas && { value: "despesas", label: "Despesas" },
+    // documentos que o agente de Despesas deixou aguardando (spec do agente, §9.1): quem vê Despesas
+    temAbaDespesas && { value: "documentos-whatsapp", label: "Documentos do WhatsApp" },
     temAbaRecorrentes && { value: "recorrentes", label: "Recorrentes" },
     temAbaPreLancamentos && { value: "pre-lancamentos", label: "Pré-Lançamentos" },
     temAbaRelatorios && { value: "relatorios", label: "Relatórios" },
@@ -268,6 +271,16 @@ export default function Financeiro() {
             }}
           />
         </TabsContent>
+
+        {temAbaDespesas && (
+          <TabsContent value="documentos-whatsapp" className="mt-6">
+            <DocumentosWhatsAppTab
+              empresaAtiva={empresaAtiva}
+              transacoes={transacoes}
+              fornecedores={fornecedores}
+            />
+          </TabsContent>
+        )}
 
         <TabsContent value="recorrentes" className="mt-6">
           <RecorrentesTab

@@ -7,7 +7,11 @@ import { camadaDoAgente } from "./camada.ts";
 import { hashGrupo, validarEntrada } from "./contrato.ts";
 import type { Acao } from "./acesso.ts";
 import { criarBanco, rpcsDoAgente } from "./teste-banco.ts";
-import { formatarCnpjTeste, gerarCnpj } from "../_shared/financeiro/teste-ajudantes.ts";
+import {
+  formatarCnpjTeste,
+  gerarCnpj,
+  LINHA_BANCARIA,
+} from "../_shared/financeiro/teste-ajudantes.ts";
 
 const EMPRESA = "00000000-0000-4000-8000-00000000000a";
 const CONFIG = "00000000-0000-4000-8000-0000000000c1";
@@ -873,4 +877,255 @@ test("fundo fixo no ensaio: nada é gravado; a resposta mostra o gasto como fica
   assert.ok(
     !s2.b.chamadas.some((x) => x.op === "rpc" && x.tabela.startsWith("agente_despesas_lancar"))
   );
+});
+
+// ------------------------------------------------------------------ arquivo retido no fundo fixo (0191, §7.15)
+
+const NFE_LOJA = bruto("nota_ou_recibo", {
+  tipo: "nfe",
+  numero: "555",
+  data_emissao: "2026-11-27",
+  valor_total: 150,
+  emitente: { nome: "Loja Exemplo", documento: CNPJ_LOJA, ie: null, endereco: null },
+});
+const BOLETO_LOJA = bruto("documento_a_pagar", {
+  tipo: "boleto",
+  data_emissao: "2026-11-28",
+  valor_total: 150,
+  emitente: { nome: "Loja Exemplo", documento: CNPJ_LOJA, ie: null, endereco: null },
+});
+
+/** lote só de arquivos, cada um com a sua leitura da IA (o item n é o arquivo n) */
+async function loteDeArquivos(
+  s: Awaited<ReturnType<typeof cenario>>,
+  chave: string,
+  leituras: unknown[]
+) {
+  const msgs = [];
+  for (let n = 1; n <= leituras.length; n++) msgs.push(await s.arquivo(`M${n}`, n));
+  const r = corpo(await s.abrir(chave, msgs));
+  for (let n = 1; n <= leituras.length; n++) s.enviar(r.lote_id, n, PDF(n));
+  for (let n = 1; n <= leituras.length; n++) {
+    s.ia.arquivo = leituras[n - 1];
+    await s.ler(r.lote_id, n);
+  }
+  return r.lote_id as string;
+}
+
+test("fundo fixo (0191): o boleto sem comprovante vai direto para aguardando, sem D6(b) nem candidatas; a nota retida guarda as do D6(a)", async () => {
+  const s = await cenarioFundoFixo();
+  const id = await loteDeArquivos(s, "a", [CUPOM, NFE_LOJA, BOLETO_LOJA]);
+  const c = corpo(await s.concluir(id));
+  assert.equal(c.resultado, "lancada");
+  assert.equal(c.despesas.length, 1, "só o cupom sai pago");
+  assert.ok(
+    c.avisos_lote.some((a: { codigo: string }) => a.codigo === "fundo_fixo_sem_comprovante")
+  );
+  const doc = (i: number) => c.documentos.find((d: { indice: number }) => d.indice === i);
+  // o cupom foi com o gasto (D6(a)), sem a marca
+  assert.deepEqual(
+    [doc(1).tipo, doc(1).situacao, doc(1).retido_fundo],
+    ["nota_fiscal", "anexado", undefined]
+  );
+  const [tx] = s.b.tabela("transacao_financeira");
+  // a nota e o boleto ficaram em Documentos do WhatsApp; a nota com o gasto do lote como candidata (D6(a), como antes
+  // da 0191), o boleto sem candidata nenhuma
+  for (const [i, tipo, candidatas] of [
+    [2, "nota_fiscal", [{ transacao_id: tx.id, descricao: tx.descricao, valor: 45.9 }]],
+    [3, "boleto", []],
+  ] as const) {
+    const linha = s.b.tabela("agente_despesas_documento").find((d) => d.indice === i)!;
+    assert.deepEqual(
+      [
+        doc(i).tipo,
+        doc(i).situacao,
+        doc(i).retido_fundo,
+        doc(i).candidatas,
+        doc(i).despesa_indice,
+        doc(i).transacao_id,
+        doc(i).documento_id,
+        doc(i).valor,
+        doc(i).emitente_nome,
+      ],
+      [tipo, "aguardando", true, candidatas.length, null, null, linha.id, 150, "Loja Exemplo"]
+    );
+    assert.deepEqual(
+      [linha.tipo, linha.situacao, linha.candidatas, linha.transacao_id, linha.emitente_documento],
+      [tipo, "aguardando", candidatas, null, CNPJ_LOJA]
+    );
+    assert.ok(s.b.objetos.has(linha.arquivo_ref), `o arquivo ${i} fica no Storage`);
+  }
+  const boleto = s.b.tabela("agente_despesas_documento").find((d) => d.indice === 3)!;
+  assert.deepEqual(
+    [boleto.chave_nfe, boleto.data_emissao, boleto.arquivo_nome],
+    [null, "2026-11-28", "doc3.pdf"]
+  );
+  const rpcs = s.b.chamadas.filter((x) => x.op === "rpc").map((x) => x.tabela);
+  assert.ok(!rpcs.includes("agente_despesas_candidatas_nota"), "nunca o D6(b)");
+  assert.equal(rpcs.filter((x) => x === "agente_despesas_anexar").length, 1, "só o cupom");
+  // idempotente
+  assert.deepEqual(corpo(await s.concluir(id)), c);
+  assert.equal(s.b.tabela("agente_despesas_documento").length, 3);
+});
+
+test("fundo fixo (0191): só o boleto deixa o lote aguardando; a retomada depois de uma queda não grava de novo", async () => {
+  const s = await cenarioFundoFixo();
+  const id = await loteDeArquivos(s, "a", [BOLETO_LOJA]);
+  let caiu = false;
+  s.b.aoFalhar((c) => {
+    if (c.tabela === "agente_despesas_lote" && c.op === "update" && !caiu) {
+      caiu = true;
+      return { message: "connection reset", code: "08006" };
+    }
+    return undefined;
+  });
+  const r1 = await s.concluir(id);
+  assert.notEqual(r1.status, 200);
+  assert.equal(s.b.tabela("agente_despesas_documento").length, 1, "gravado antes da queda");
+  const c = corpo(await s.concluir(id));
+  assert.equal(c.resultado, "aguardando");
+  assert.equal(c.despesas.length, 0);
+  const docs = s.b.tabela("agente_despesas_documento");
+  assert.equal(docs.length, 1);
+  assert.deepEqual(
+    c.documentos.map((d: Record<string, unknown>) => [
+      d.documento_id,
+      d.tipo,
+      d.situacao,
+      d.retido_fundo,
+      d.candidatas,
+    ]),
+    [[docs[0].id, "boleto", "aguardando", true, 0]]
+  );
+  assert.deepEqual([docs[0].tipo, docs[0].candidatas], ["boleto", []]);
+  const rpcs = s.b.chamadas.filter((x) => x.op === "rpc").map((x) => x.tabela);
+  assert.ok(
+    !rpcs.some(
+      (x) =>
+        x === "agente_despesas_candidatas_nota" ||
+        x === "agente_despesas_anexar" ||
+        x.startsWith("agente_despesas_lancar")
+    )
+  );
+  assert.ok(s.b.objetos.has(docs[0].arquivo_ref), "o boleto não sai do Storage");
+  assert.equal(s.b.tabela("agente_despesas_lote")[0].resultado, "aguardando");
+});
+
+test("fundo fixo (0191): a nota em dúvida fica aguardando com o gasto do boleto pago como candidata (D6(a))", async () => {
+  const s = await cenarioFundoFixo();
+  const loja = { nome: "Loja Exemplo", documento: CNPJ_LOJA, ie: null, endereco: null };
+  const nfe = bruto("nota_ou_recibo", {
+    tipo: "nfe",
+    numero: "91",
+    data_emissao: "2026-11-10",
+    valor_total: 900,
+    emitente: loja,
+  });
+  const boleto = {
+    ...bruto("documento_a_pagar", { tipo: "boleto", valor_total: 1250, emitente: loja }),
+    pagamento: { chaves_pix: [], linha_digitavel: LINHA_BANCARIA, copia_e_cola: null },
+  };
+  const comp = bruto("comprovante_pagamento", {
+    tipo: "comprovante_pix",
+    data_emissao: "2026-11-30",
+    valor_total: 1250,
+    emitente: { nome: "Loja Exemplo", documento: null, ie: null, endereco: null },
+  });
+  const id = await loteDeArquivos(s, "a", [nfe, boleto, comp]);
+  const c = corpo(await s.concluir(id));
+  assert.equal(c.resultado, "lancada");
+  assert.ok(c.avisos_lote.some((a: { codigo: string }) => a.codigo === "fundo_fixo_nota_duvida"));
+  const txs = s.b.tabela("transacao_financeira");
+  assert.deepEqual(
+    txs.map((t) => t.valor),
+    [1250]
+  );
+  const nota = c.documentos.find((d: { indice: number }) => d.indice === 1);
+  assert.deepEqual(
+    [nota.tipo, nota.situacao, nota.retido_fundo, nota.candidatas, nota.despesa_indice],
+    ["nota_fiscal", "aguardando", true, 1, null]
+  );
+  // a tela do SIGO (0191) oferece primeiro as candidatas gravadas: o gasto de R$ 1.250,00 sobre o qual a pessoa decide
+  const linha = s.b.tabela("agente_despesas_documento").find((d) => d.indice === 1)!;
+  assert.deepEqual(
+    [linha.situacao, linha.candidatas],
+    ["aguardando", [{ transacao_id: txs[0].id, descricao: txs[0].descricao, valor: 1250 }]]
+  );
+  const rpcs = s.b.chamadas.filter((x) => x.op === "rpc").map((x) => x.tabela);
+  assert.ok(!rpcs.includes("agente_despesas_candidatas_nota"), "nunca o D6(b)");
+});
+
+test("retomada: queda ao concluir um lote com o mesmo comprovante duas vezes; repetir conclui (T19 só depois de concluído)", async () => {
+  const s = await cenarioFundoFixo();
+  const comp = bruto("comprovante_pagamento", {
+    tipo: "comprovante_pix",
+    data_emissao: "2026-11-30",
+    valor_total: 77.7,
+    emitente: { nome: "Favorecido Exemplo", documento: null, ie: null, endereco: null },
+  });
+  // o item 3 é o mesmo arquivo do item 2 (mesmo SHA-256)
+  const r = corpo(
+    await s.abrir("a", [
+      await s.arquivo("M1", 1),
+      await s.arquivo("M2", 2),
+      await s.arquivo("M3", 2),
+    ])
+  );
+  s.enviar(r.lote_id, 1, PDF(1));
+  s.enviar(r.lote_id, 2, PDF(2));
+  s.enviar(r.lote_id, 3, PDF(2));
+  for (const [n, leitura] of [
+    [1, CUPOM],
+    [2, comp],
+    [3, comp],
+  ] as const) {
+    s.ia.arquivo = leitura;
+    await s.ler(r.lote_id, n);
+  }
+  let caiu = false;
+  s.b.aoFalhar((c) => {
+    if (c.tabela === "agente_despesas_lote" && c.op === "update" && !caiu) {
+      caiu = true;
+      return { message: "connection reset", code: "08006" };
+    }
+    return undefined;
+  });
+  const r1 = await s.concluir(r.lote_id);
+  assert.notEqual(r1.status, 200);
+  const item = (n: number) =>
+    s.b.tabela("agente_despesas_item").find((i) => i.lote_id === r.lote_id && i.indice === n)!;
+  // o lote não concluiu: a leitura da cópia fica inteira para a retomada remontar o mesmo plano
+  assert.equal(item(3).leitura.final.documento.valor_total, 77.7);
+  const r2 = await s.concluir(r.lote_id);
+  assert.equal(r2.status, 200, JSON.stringify(r2.corpo));
+  const c = corpo(r2);
+  assert.equal(c.resultado, "lancada");
+  // só o cupom sai pago; o comprovante (sem par: há uma nota no lote) fica em Documentos do WhatsApp, uma vez só
+  assert.deepEqual(
+    s.b.tabela("transacao_financeira").map((t) => t.valor),
+    [45.9]
+  );
+  assert.ok(
+    c.avisos_lote.some((a: { codigo: string }) => a.codigo === "fundo_fixo_comprovante_sem_par")
+  );
+  const docs = s.b.tabela("agente_despesas_documento");
+  assert.deepEqual(
+    docs.map((d) => [d.indice, d.tipo, d.situacao]),
+    [
+      [1, "nota_fiscal", "anexado"],
+      [2, "comprovante", "aguardando"],
+    ]
+  );
+  assert.deepEqual(
+    c.documentos.map((d: Record<string, unknown>) => [d.indice, d.documento_id, d.retido_fundo]),
+    [
+      [1, docs[0].id, undefined],
+      [2, docs[1].id, true],
+    ]
+  );
+  // concluído: a cópia do comprovante fica só com a classe (T19); o que virou documento fica inteiro
+  assert.deepEqual(item(3).leitura, { final: { classe: "comprovante_pagamento" } });
+  assert.equal(item(2).leitura.final.documento.valor_total, 77.7);
+  assert.equal(s.b.tabela("agente_despesas_lote")[0].situacao, "concluido");
+  assert.deepEqual(corpo(await s.concluir(r.lote_id)), c);
 });
