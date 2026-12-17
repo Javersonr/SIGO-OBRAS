@@ -1380,6 +1380,26 @@ Erros vistos nos lançamentos de 08 a 15/12, corrigidos:
   palavra do nome longo — a marca — e não é palavra de ramo como "Posto" ou "Mercado"), é
   anexada a ela em vez de virar outra despesa; duas ou mais assim ficam aguardando a escolha de uma pessoa.
 
+### 7.15 Arquivo retido no fundo fixo fica no SIGO (0191, decisão do dono de 16/12)
+
+Antes, num grupo de fundo fixo, o boleto (ou outro documento a pagar) e o comprovante que não entravam num gasto pago
+saíam do Storage no fim do lote; só a nota retida ficava (como documento `aguardando`). Agora **todo arquivo lido como
+documento a pagar ou comprovante que não virou anexo de um gasto lançado** fica como documento `aguardando`, com
+`tipo = 'boleto'` (documento a pagar) ou `'comprovante'`: o boleto sem prova de pagamento, o boleto e o comprovante em
+dúvida, o comprovante sem par, os que passaram do limite de gastos do lote, os de um gasto repetido e os de um lote sem
+gasto nenhum. Não muda: quais gastos saem pagos, os avisos que explicam por que algo não foi lançado e a regra de que o
+agente nunca escolhe sozinho. O arquivo não lido pela IA, a conversa e o "outro" continuam saindo do Storage. Grupo de
+pagamentos (não fundo fixo): nada muda (comprovante continua ignorado; quem paga anexa).
+
+- Documento `boleto`/`comprovante` nunca passa pelo D6(b) (não cria despesa nem é anexado sozinho): vai direto para
+  `aguardando`, sem candidatas.
+- A resposta do `concluir_lote` marca com `retido_fundo: true` todo documento que a montagem do fundo fixo deixou
+  aguardando (notas inclusive): a ponte escreve no grupo uma linha neutra ("Boleto recebido (R$ 120,00, Loja Exemplo):
+  ficou em Documentos do WhatsApp, no Financeiro do SIGO."), e o motivo vem no aviso do lote.
+- Os avisos do fundo fixo que mandam conferir e lançar ("não lancei. Confira e lance no SIGO") passam a dizer onde o
+  arquivo ficou: "O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO."
+- O resultado do lote segue a regra de sempre: com documento aguardando e sem gasto lançado, `aguardando`.
+
 ---
 
 ## 8. Varredura semanal (`pendencias`)
@@ -1428,6 +1448,42 @@ vencidas do projeto), ordenada pelo total de pendências, maior primeiro. O `val
 
 A ponte tem uma credencial única: o SIGO registra `'agente-despesas (ponte)'`, não a pessoa (T18; ver os riscos,
 §13).
+
+### 9.1 Documentos do WhatsApp no SIGO (0191, 16/12)
+
+A lista da ponte (acima) nunca foi construída. A pessoa resolve os documentos aguardando **no SIGO**: Financeiro → aba
+**"Documentos do WhatsApp"**, visível para quem vê a aba Despesas (`perfil = 'Admin'` ou permissão Financeiro →
+Despesas). Ela mostra os documentos `aguardando` da empresa (notas, recibos, boletos e comprovantes), mais recentes
+primeiro, com tipo, valor, emitente, data do documento, data de chegada, quem mandou (enquanto o lote guarda o nome,
+90 dias) e a conta do fundo quando o lote é de um grupo de fundo fixo. Ações: **Abrir arquivo** (URL assinada do
+bucket `comprovantes`, como os anexos), **Anexar a uma despesa** (escolhe uma despesa viva da empresa: primeiro as
+candidatas gravadas, depois busca por valor, descrição ou fornecedor) e **Não é despesa** (motivo de 3 a 300
+caracteres). Depois de resolvido, o documento sai da lista. Nada cria nem altera despesa: anexar só põe o arquivo na
+despesa (D12).
+
+Migração `0191_agente_despesas_documentos_tela.sql`:
+
+1. `agente_despesas_documento.tipo` aceita também `'boleto'` e `'comprovante'`; `resolvido_por` aceita também
+   `'usuario'`.
+2. Anexo criado de documento (`agente_despesas_anexar` e a RPC da tela): `transacao_anexo.tipo` = `'nota_fiscal'`,
+   `'recibo'`, `'documento'` (boleto) ou `'comprovante'`; nome padrão "Boleto (WhatsApp)" e "Comprovante (WhatsApp)"
+   para os novos.
+3. `agente_despesas_tem_nota_ou_recibo` só conta documento do agente anexado com `tipo in ('nota_fiscal',
+'recibo')` (boleto e comprovante não são nota).
+4. RPCs da tela, `security definer`, só `authenticated`, empresa sempre a do chamador (`current_empresa_id()` pelo
+   JWT, nunca parâmetro) e `tem_permissao('Financeiro', 'Despesas')`; documento de outra empresa = não encontrado:
+   - `agente_despesas_documentos_tela()` → `jsonb` com a lista (no máximo 200) dos `aguardando` de lotes reais:
+     `id, tipo, arquivo_ref, arquivo_nome, valor, emitente_nome, emitente_documento, data_emissao, recebido_em
+(primeira_mensagem_em do lote), remetente_nome, conta_fundo_nome, candidatas`.
+   - `agente_despesas_anexar_documento(p_documento_id uuid, p_transacao_id uuid)` → mesmas conferências e mesmo
+     efeito da `agente_despesas_anexar` (despesa viva da mesma empresa, referência do agente da empresa, idempotente na
+     mesma despesa, `documento_ja_resolvido` se já foi resolvido de outro jeito), com `resolvido_por = 'usuario'` e a
+     auditoria com o e-mail de quem clicou.
+   - `agente_despesas_descartar_documento(p_documento_id uuid, p_motivo text)` → como `agente_despesas_descartar`, com
+     `resolvido_por = 'usuario'` e o e-mail na auditoria; o arquivo sai do Storage em 30 dias (`limpeza`).
+
+A ponte só muda o texto: o documento aguardando "ficou em Documentos do WhatsApp, no Financeiro do SIGO" (não mais "na
+Sala de Agentes"), com o rótulo certo para boleto e comprovante.
 
 ---
 

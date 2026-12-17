@@ -2666,8 +2666,13 @@ test("fundo fixo: boleto sem comprovante e pedido em texto não são gasto pago;
   const a = await montarLote(entrada([boleto], { fundoFixo: FF }));
   assert.equal(a.despesas.length, 0);
   assert.ok(a.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
-  assert.deepEqual(a.base, { resultado: "ignorada", motivo_ignorada: "sem_pedido" });
-  assert.ok(a.apagar_itens.includes(1));
+  // 0191 (§7.15): o boleto fica aguardando em Documentos do WhatsApp (não sai do Storage)
+  assert.deepEqual(a.base, { resultado: "aguardando", motivo_ignorada: null });
+  assert.deepEqual(
+    a.documentos.map((d) => [d.indice, d.tipo, d.retido_fundo]),
+    [[1, "boleto", true]]
+  );
+  assert.ok(!a.apagar_itens.includes(1));
 
   const t = "Pagar R$ 80,00 ao borracheiro\nPIX pix@exemplo.com.br";
   const b = await montarLote(
@@ -2779,11 +2784,14 @@ test("fundo fixo: nota e o boleto dela sem comprovante NÃO são gasto pago; a n
   assert.equal(p.despesas.length, 0);
   assert.ok(p.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_comprovante" && a.no_grupo));
   assert.deepEqual(
-    p.documentos.map((n) => [n.indice, n.despesa_indice, n.sozinho]),
-    [[1, null, false]],
-    "a nota aguarda uma pessoa"
+    p.documentos.map((n) => [n.indice, n.tipo, n.despesa_indice, n.sozinho, n.retido_fundo]),
+    [
+      [1, "nota_fiscal", null, false, true],
+      [2, "boleto", null, false, true],
+    ],
+    "a nota e o boleto aguardam uma pessoa (0191)"
   );
-  assert.ok(!p.apagar_itens.includes(1));
+  assert.ok(!p.apagar_itens.includes(1) && !p.apagar_itens.includes(2));
   // com o comprovante: um gasto pago, boleto e comprovante anexos
   const q = await montarLote(entrada([nf, boleto, comprovanteFF(3, 300)], { fundoFixo: FF }));
   assert.equal(q.despesas.length, 1);
@@ -3585,7 +3593,9 @@ test("fundo fixo: o boleto ainda a pagar não vai junto do PIX de outra coisa (C
     [2]
   );
   assert.ok(a.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
-  assert.ok(a.p.apagar_itens.includes(1));
+  // (0191: o boleto a pagar fica aguardando em Documentos do WhatsApp)
+  assert.ok(!a.p.apagar_itens.includes(1));
+  assert.ok(a.p.documentos.some((d) => d.indice === 1 && d.tipo === "boleto" && d.retido_fundo));
   // PIX à ferragem (CNPJ lido) + boleto do posto (outro CNPJ)
   const b = await valoresFF([
     compDe(1, 80, "2026-11-30", { nome: "Ferragens Exemplo", documento: CNPJ_LOJA_FF }),
@@ -3604,7 +3614,8 @@ test("fundo fixo: o boleto ainda a pagar não vai junto do PIX de outra coisa (C
   ]);
   assert.deepEqual(c.v, [1050]);
   assert.deepEqual(c.p.despesas[0].p_anexos.map((x) => x.item).sort(), [2, 3]);
-  assert.ok(c.p.apagar_itens.includes(1));
+  assert.ok(!c.p.apagar_itens.includes(1));
+  assert.ok(c.p.documentos.some((d) => d.indice === 1 && d.tipo === "boleto" && d.retido_fundo));
   // PIX sem favorecido lido: sem prova de que pagou o boleto
   const d = await valoresFF([
     boletoFF(1, 100, emitFF("Posto Exemplo", CNPJ_OUTRA_FF)),
@@ -3765,7 +3776,11 @@ test("fundo fixo: boleto pelo valor vai com o comprovante pago à loja dele; sem
 test("fundo fixo: boleto a pagar de fatura de várias NF-e, ou 2ª via com juros, deixa as NF-e da loja aguardando", async () => {
   const a = await valoresFF([boletoFF(1, 1512.5), nfFF(2, 250), nfFF(3, 1262.5)]);
   assert.deepEqual(a.v, []);
-  assert.ok(a.p.documentos.filter((d) => d.despesa_indice === null).length === 2);
+  assert.ok(
+    a.p.documentos.filter((d) => d.despesa_indice === null && d.tipo === "nota_fiscal").length === 2
+  );
+  // (0191: o boleto a pagar fica aguardando junto)
+  assert.ok(a.p.documentos.some((d) => d.indice === 1 && d.tipo === "boleto"));
   assert.ok(a.p.avisos_lote.some((x) => x.codigo === "fundo_fixo_sem_comprovante"));
   const b = await valoresFF([
     nfFF(1, 250, emitFF("Loja Exemplo", CNPJ_LOJA_FF), "nfse", [250]),
@@ -4169,4 +4184,234 @@ test("fundo fixo: o comprovante que pagou o boleto pelo código e já foi com o 
   // um gasto só (o que saiu: 1.187,50), com a NF-e e o recibo; a NF-e não sai paga de novo
   assert.deepEqual(a.v, [1187.5]);
   assert.ok(a.p.documentos.every((d) => d.despesa_indice === 0));
+});
+
+// ---------- arquivo retido no fundo fixo fica no SIGO (0191, §7.15) ----------
+const NOS_DOCUMENTOS = "O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO.";
+type PlanoTeste = Awaited<ReturnType<typeof montarLote>>;
+/** o mesmo item nunca é anexo de gasto e documento ao mesmo tempo, e documento nunca sai do Storage */
+const conferirArquivos = (p: PlanoTeste) => {
+  const anexos = p.despesas.flatMap((d) => d.itens_anexados);
+  const docs = p.documentos.map((d) => d.indice);
+  assert.equal(new Set(docs).size, docs.length, "um documento por item");
+  for (const i of docs) {
+    assert.ok(!anexos.includes(i), `item ${i} anexo e documento`);
+    assert.ok(!p.apagar_itens.includes(i), `item ${i} documento e apagado`);
+  }
+};
+const retidos = (p: PlanoTeste) =>
+  p.documentos
+    .filter((d) => d.retido_fundo)
+    .map((d) => [d.indice, d.tipo, d.despesa_indice, d.sozinho]);
+
+test("0191: boleto sem comprovante fica aguardando como boleto, com valor, emitente e data lidos; o aviso não muda", async () => {
+  const b = boletoFF(1, 300, emitFF("Loja Exemplo", CNPJ_LOJA_FF));
+  b.leitura!.final!.documento.data_emissao = "2026-11-28";
+  const { p, v } = await valoresFF([b]);
+  conferirArquivos(p);
+  assert.deepEqual(v, []);
+  assert.equal(p.documentos.length, 1);
+  const d = p.documentos[0];
+  assert.deepEqual(
+    [d.indice, d.tipo, d.valor, d.emitente_nome, d.emitente_documento, d.data_emissao, d.chave_nfe],
+    [1, "boleto", 300, "Loja Exemplo", CNPJ_LOJA_FF, "2026-11-28", null]
+  );
+  assert.deepEqual([d.despesa_indice, d.sozinho, d.retido_fundo], [null, false, true]);
+  assert.deepEqual([d.arquivo_ref, d.arquivo_nome], [b.arquivo!.ref, b.arquivo!.nome]);
+  assert.deepEqual(p.apagar_itens, []);
+  assert.deepEqual(p.base, { resultado: "aguardando", motivo_ignorada: null });
+  assert.equal(resultadoDoLote(p, []).resultado, "aguardando");
+  assert.deepEqual(
+    p.avisos_lote.map((a) => a.codigo),
+    ["fundo_fixo_sem_comprovante"]
+  );
+  // sem valor lido: o da linha digitável (R$ 1.250,00); sem nome de arquivo: "Boleto (WhatsApp)"
+  const semValor = boletoFF(1, null, emitFF("Loja Exemplo", CNPJ_LOJA_FF), true);
+  semValor.arquivo!.nome = null;
+  const q = (await valoresFF([semValor])).p;
+  assert.deepEqual(
+    q.documentos.map((x) => [x.tipo, x.valor, x.arquivo_nome, x.retido_fundo]),
+    [["boleto", 1250, "Boleto (WhatsApp)", true]]
+  );
+  // dois boletos do mesmo valor e um comprovante sem código: o comprovante é lançado; os boletos em dúvida aguardam
+  const r = await valoresFF([
+    comLinhaFF(boletoFF(1, 1000), linhaFF(1000, 1)),
+    comLinhaFF(boletoFF(2, 1000), linhaFF(1000, 2)),
+    compDe(3, 1000, "2026-11-30", { nome: null, documento: null }),
+  ]);
+  conferirArquivos(r.p);
+  assert.deepEqual(anexosFF(r.p), [[3]]);
+  assert.deepEqual(retidos(r.p), [
+    [1, "boleto", null, false],
+    [2, "boleto", null, false],
+  ]);
+});
+
+test("0191: comprovante sem par fica aguardando como comprovante (favorecido e data do pagamento); os gastos não mudam", async () => {
+  const { p, v } = await valoresFF([
+    cupom(1, 100),
+    cupom(2, 40),
+    comprovanteFF(3, 110, "2026-11-29"),
+  ]);
+  conferirArquivos(p);
+  assert.deepEqual(v, [40, 100]);
+  assert.deepEqual(
+    p.despesas.map((d) => d.itens_anexados),
+    [[], []]
+  );
+  // os cupons seguem nos gastos, sem a marca de retido
+  assert.deepEqual(
+    p.documentos.map((d) => [d.indice, d.tipo, d.despesa_indice, d.retido_fundo ?? false]),
+    [
+      [1, "nota_fiscal", 0, false],
+      [2, "nota_fiscal", 1, false],
+      [3, "comprovante", null, true],
+    ]
+  );
+  const k = p.documentos[2];
+  assert.deepEqual(
+    [k.valor, k.emitente_nome, k.emitente_documento, k.data_emissao, k.chave_nfe],
+    [110, "Restaurante Exemplo Ltda", CNPJ_LOJA_FF, "2026-11-29", null]
+  );
+  assert.deepEqual(p.apagar_itens, []);
+  assert.equal(p.base.resultado, "lancada");
+  const av = p.avisos_lote.find((a) => a.codigo === "fundo_fixo_comprovante_sem_par")!;
+  assert.ok(av.no_grupo);
+  assert.ok(av.texto.endsWith(`Confira e lance no SIGO. ${NOS_DOCUMENTOS}`), av.texto);
+  // sem nome de arquivo: "Comprovante (WhatsApp)"
+  const semNome = comprovanteFF(3, 110, "2026-11-29");
+  semNome.arquivo!.nome = null;
+  const q = (await valoresFF([cupom(1, 100), cupom(2, 40), semNome])).p;
+  assert.equal(q.documentos.find((d) => d.indice === 3)!.arquivo_nome, "Comprovante (WhatsApp)");
+});
+
+test("0191: gasto repetido guarda a nota e o comprovante; só o aviso com arquivo diz onde ele ficou", async () => {
+  const { p, v } = await valoresFF(
+    [cupom(1, 45.9, "2026-11-30"), comprovanteFF(2, 45.9, "2026-11-30")],
+    historicoFF({})
+  );
+  conferirArquivos(p);
+  assert.deepEqual(v, []);
+  assert.deepEqual(retidos(p), [
+    [1, "nota_fiscal", null, false],
+    [2, "comprovante", null, false],
+  ]);
+  assert.deepEqual(p.apagar_itens, []);
+  assert.deepEqual(p.base, { resultado: "aguardando", motivo_ignorada: null });
+  const av = p.avisos_lote.find((a) => a.codigo === "fundo_fixo_repetido")!;
+  assert.ok(av.texto.endsWith(`lance no SIGO. ${NOS_DOCUMENTOS}`), av.texto);
+  // o gasto só de texto repetido não tem arquivo: o aviso não fala dele
+  const t = "Paguei R$ 45,90 de almoço";
+  const q = await montarLote(
+    comTexto(t, [itemTexto(t, "comprovante_pagamento", {}, { descricao_curta: "Almoço" })], {
+      fundoFixo: FF,
+      ...historicoFF({ data: "2026-12-01" }),
+    })
+  );
+  assert.equal(q.despesas.length, 0);
+  const avq = q.avisos_lote.find((a) => a.codigo === "fundo_fixo_repetido")!;
+  assert.ok(avq.texto.endsWith("Se for outro gasto, lance no SIGO."), avq.texto);
+  assert.deepEqual(q.documentos, []);
+});
+
+test("0191: além dos 5 gastos, a nota e o comprovante do 6º ficam aguardando; os 5 lançados não mudam", async () => {
+  const itens = [1, 2, 3, 4, 5].map((i) => cupom(i, 10 + i));
+  itens.push(cupom(6, 16), comprovanteFF(7, 16));
+  const { p, v } = await valoresFF(itens);
+  conferirArquivos(p);
+  assert.deepEqual(v, [11, 12, 13, 14, 15]);
+  assert.ok(p.avisos_lote.some((a) => a.codigo === "fundo_fixo_gastos_demais"));
+  assert.deepEqual(
+    p.documentos.filter((d) => d.despesa_indice !== null).map((d) => [d.indice, d.retido_fundo]),
+    [
+      [1, undefined],
+      [2, undefined],
+      [3, undefined],
+      [4, undefined],
+      [5, undefined],
+    ]
+  );
+  assert.deepEqual(retidos(p), [
+    [6, "nota_fiscal", null, false],
+    [7, "comprovante", null, false],
+  ]);
+  assert.deepEqual(p.apagar_itens, []);
+});
+
+test("0191: lote sem gasto (comprovante e boleto sem valor) guarda os dois; não lido e 'outro' ainda saem do Storage", async () => {
+  const comp = compDe(1, 50, "2026-11-30", { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF });
+  comp.leitura!.final!.documento.valor_total = null;
+  const outroLido = itemArq(3, "outro", { tipo: "outro" });
+  const naoLido = outro({
+    indice: 4,
+    tipo: "arquivo",
+    estado: "nao_lido",
+    motivo: "ia_falhou",
+    arquivo: {
+      nome: "foto.jpg",
+      mime: "image/jpeg",
+      sha256: "e".repeat(64),
+      ref: "comprovantes/empresa/agente-despesas/real/2026/12/123e4567-e89b-12d3-a456-426614174098.jpg",
+    },
+  });
+  const { p, v } = await valoresFF([comp, boletoFF(2, null), outroLido, naoLido]);
+  conferirArquivos(p);
+  assert.deepEqual(v, []);
+  assert.deepEqual(
+    p.documentos.map((d) => [d.indice, d.tipo, d.valor, d.retido_fundo]),
+    [
+      [1, "comprovante", null, true],
+      [2, "boleto", null, true],
+    ]
+  );
+  assert.deepEqual(p.apagar_itens.sort(), [3, 4]);
+  assert.deepEqual(p.base, { resultado: "aguardando", motivo_ignorada: null });
+  const av = p.avisos_lote.find((a) => a.codigo === "fundo_fixo_sem_valor")!;
+  assert.ok(av.texto.endsWith(`Lance no SIGO. ${NOS_DOCUMENTOS}`), av.texto);
+  assert.ok(p.avisos_lote.some((a) => a.codigo === "fundo_fixo_sem_comprovante"));
+});
+
+test("0191: o gasto lançado leva boleto e comprovante como anexos, nunca também como documento", async () => {
+  const { p, v } = await valoresFF([
+    nfFF(1, 300),
+    boletoFF(2, 300, emitFF("Loja Exemplo", null), true),
+    comprovanteFF(3, 300),
+    cupom(4, 45.9),
+    itemArq(5, "outro", { tipo: "outro" }),
+  ]);
+  conferirArquivos(p);
+  assert.deepEqual(v, [45.9, 300]);
+  assert.deepEqual(anexosFF(p), [[2, 3], []]);
+  assert.deepEqual(
+    p.documentos.map((d) => [d.indice, d.tipo, d.despesa_indice, d.retido_fundo]),
+    [
+      [1, "nota_fiscal", 0, undefined],
+      [4, "nota_fiscal", 1, undefined],
+    ]
+  );
+  // com dois gastos o "outro" não vai anexo: sai do Storage, como antes
+  assert.deepEqual(p.apagar_itens, [5]);
+});
+
+test("0191: fora do fundo fixo nada muda: boleto vira despesa, comprovante sai do Storage, nada fica retido", async () => {
+  const a = await montarLote(
+    entrada([
+      boletoFF(1, 300, undefined, true),
+      compDe(2, 300, "2026-11-30", { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF }),
+    ])
+  );
+  assert.equal(a.despesas.length, 1);
+  assert.deepEqual(a.documentos, []);
+  assert.deepEqual(a.apagar_itens, [2]);
+  const b = await montarLote(
+    entrada([compDe(1, 50, "2026-11-30", { nome: "Loja Exemplo", documento: CNPJ_LOJA_FF })])
+  );
+  assert.deepEqual(b.documentos, []);
+  assert.deepEqual(b.apagar_itens, [1]);
+  assert.deepEqual(b.base, { resultado: "ignorada", motivo_ignorada: "comprovante" });
+  const c = await montarLote(entrada([cupom(1, 45.9)]));
+  assert.deepEqual(
+    c.documentos.map((d) => [d.tipo, d.sozinho, d.retido_fundo]),
+    [["nota_fiscal", true, undefined]]
+  );
 });

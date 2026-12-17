@@ -176,10 +176,16 @@ export interface FornecedorNovo {
   observacoes: string;
 }
 
+/**
+ * Tipo do documento gravado (0191): nota e recibo (os únicos que passam pelo D6); boleto (documento a pagar) e
+ * comprovante só existem retidos no fundo fixo (§7.15) e nunca vão ao D6(b).
+ */
+export type TipoDocumentoPlano = TipoDocumentoAgente | "boleto" | "comprovante";
+
 export interface DocumentoPlano {
   /** índice do item de arquivo */
   indice: number;
-  tipo: TipoDocumentoAgente;
+  tipo: TipoDocumentoPlano;
   arquivo_ref: string;
   arquivo_nome: string;
   arquivo_sha256: string;
@@ -193,6 +199,12 @@ export interface DocumentoPlano {
   despesa_indice: number | null;
   /** sem despesa de pedido no lote: o index decide por D6(b) (§7.9) */
   sozinho: boolean;
+  /**
+   * Só no grupo de fundo fixo (0191, §7.15): o arquivo (nota, boleto ou comprovante) não entrou num gasto lançado e fica
+   * aguardando uma pessoa em Documentos do WhatsApp. Nunca passa pelo D6(b); o boleto e o comprovante vão sem
+   * candidatas, a nota com os gastos do lote como candidatas (D6(a), como antes).
+   */
+  retido_fundo?: boolean;
 }
 
 export type Motivo =
@@ -265,6 +277,9 @@ const NO_GRUPO = new Set([
   "fundo_fixo_comprovante_sem_par",
   "fundo_fixo_nota_duvida",
 ]);
+
+/** 0191 (§7.15): o arquivo do fundo fixo que não foi lançado fica aguardando uma pessoa nesta aba do SIGO */
+const ARQUIVO_NOS_DOCUMENTOS = "O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO.";
 
 const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   chave_diferente_cadastro: (p) =>
@@ -349,8 +364,9 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
     `${p.n} mensagem(ns) deste lote já estava(m) em outro lote e não foi(ram) lida(s) de novo.`,
   ia_nao_leu: () =>
     "A IA não leu este pedido: a despesa saiu só com o que o código conferiu (valor, PIX copia e cola ou linha digitável). Confira antes de pagar.",
+  // (`arquivo`: o gasto veio com arquivo, que ficou em Documentos do WhatsApp; o gasto só de texto não tem)
   fundo_fixo_sem_valor: (p) =>
-    `Não achei o valor do gasto${p.nome ? ` (${p.nome})` : ""}: não lancei. Lance no SIGO.`,
+    `Não achei o valor do gasto${p.nome ? ` (${p.nome})` : ""}: não lancei. Lance no SIGO.${p.arquivo ? ` ${ARQUIVO_NOS_DOCUMENTOS}` : ""}`,
   fundo_fixo_so_pago: () =>
     'No grupo de fundo fixo eu só lanço gasto já pago (cupom, nota, comprovante ou "paguei R$ ..."): esta mensagem não foi lançada.',
   fundo_fixo_gastos_demais: (p) =>
@@ -358,7 +374,7 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   fundo_fixo_sem_comprovante: () =>
     "Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo só lanço o que já foi pago. Mande o comprovante junto.",
   fundo_fixo_repetido: (p) =>
-    `O gasto de R$ ${p.valor} parece o mesmo de um lançamento anterior: não lancei de novo. Se for outro gasto, lance no SIGO.`,
+    `O gasto de R$ ${p.valor} parece o mesmo de um lançamento anterior: não lancei de novo. Se for outro gasto, lance no SIGO.${p.arquivo ? ` ${ARQUIVO_NOS_DOCUMENTOS}` : ""}`,
   fundo_fixo_valor_diferente: (p) =>
     `O comprovante (R$ ${p.pago}) e a nota ou o boleto (R$ ${p.nota}) têm valores diferentes: lancei o valor do comprovante.`,
   fundo_fixo_mesmo_documento: (p) =>
@@ -366,7 +382,7 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   fundo_fixo_nota_duvida: (p) =>
     `A nota de R$ ${p.nota} é da mesma loja do boleto pago de R$ ${p.boleto}, mas não sei se é a mesma compra: não lancei a nota. Ela ficou aguardando no SIGO.`,
   fundo_fixo_comprovante_sem_par: (p) =>
-    `Não tive certeza de qual nota ou boleto do lote é o comprovante de R$ ${p.valor}: não lancei. Confira e lance no SIGO.`,
+    `Não tive certeza de qual nota ou boleto do lote é o comprovante de R$ ${p.valor}: não lancei. Confira e lance no SIGO. ${ARQUIVO_NOS_DOCUMENTOS}`,
 };
 
 /** Os campos entre chaves são saneados e cortados em 80 caracteres. */
@@ -1751,6 +1767,40 @@ function planoDeNota(i: ItemMontagem): DocumentoPlano {
   };
 }
 
+/**
+ * 0191 (§7.15): o documento a pagar (→ `boleto`) ou o comprovante do fundo fixo que não virou anexo de um gasto lançado
+ * fica aguardando uma pessoa. Valor, emitente e data como o casamento do fundo fixo os lê: o valor do documento (no
+ * boleto sem valor lido, o da linha digitável); no comprovante, o emitente é quem recebeu (o favorecido) e a data é a
+ * do pagamento.
+ */
+function planoRetido(i: ItemMontagem, tipo: "boleto" | "comprovante"): DocumentoPlano {
+  const final = i.leitura!.final!;
+  const d = final.documento;
+  const reais = (v: unknown) =>
+    typeof v === "number" && v > 0 && v < 10_000_000 ? Math.round(v * 100) / 100 : null;
+  const valor =
+    reais(d.valor_total) ?? (tipo === "boleto" ? reais(final.pagamento?.linha?.valor) : null);
+  return {
+    indice: i.indice,
+    tipo,
+    arquivo_ref: i.arquivo!.ref,
+    arquivo_nome:
+      limparCurto(i.arquivo!.nome ?? "", 200) ||
+      (tipo === "boleto" ? "Boleto (WhatsApp)" : "Comprovante (WhatsApp)"),
+    arquivo_sha256: i.arquivo!.sha256,
+    valor,
+    emitente_nome: d.emitente.nome,
+    emitente_documento: d.emitente.documento ? soDigitos(d.emitente.documento) : null,
+    data_emissao: d.data_emissao,
+    // (boleto e comprovante não têm chave de NF-e)
+    chave_nfe: null,
+    documento: d,
+    despesa_indice: null,
+    sozinho: false,
+    retido_fundo: true,
+  };
+}
+
 /** D15: a despesa nova que nasce de uma nota fiscal sem despesa que case (sem a nota em `p_anexos`). */
 export function montarDespesaDeNota(
   e: EntradaMontagem,
@@ -2846,7 +2896,8 @@ async function montarFundoFixo(
   /** nota, cupom ou recibo que não virou gasto pago: fica aguardando uma pessoa (nunca some do Storage) */
   const guardarNotas = (ns: ItemMontagem[]) => {
     for (const n of ns)
-      if (!documentos.some((x) => x.indice === n.indice)) documentos.push(planoDeNota(n));
+      if (!documentos.some((x) => x.indice === n.indice))
+        documentos.push({ ...planoDeNota(n), retido_fundo: true });
   };
   for (const g of [...naoPagos, ...emDuvida]) guardarNotas(g.notas);
   if (lancaveis.length > MAX_GASTOS) {
@@ -2858,14 +2909,19 @@ async function montarFundoFixo(
   const avisarSemValor = (i: ItemMontagem | null) => {
     if (semValorAvisado) return;
     semValorAvisado = true;
-    avisosLote.push(criarAviso("fundo_fixo_sem_valor", { nome: i?.arquivo?.nome ?? "" }));
+    avisosLote.push(
+      criarAviso("fundo_fixo_sem_valor", {
+        nome: i?.arquivo?.nome ?? "",
+        arquivo: i?.arquivo ? "sim" : "",
+      })
+    );
   };
   /**
    * O gasto repete um lançamento anterior: o mesmo arquivo ou código de pagamento, ou a mesma pessoa, no mesmo grupo,
    * com o mesmo valor e a mesma data de gasto (o comprovante reenviado). Dois almoços do mesmo preço em dias
    * diferentes são dois gastos.
    */
-  const repetido = (desp: DespesaPlano, data: string) => {
+  const repetido = (desp: DespesaPlano, data: string, comArquivo: boolean) => {
     const cent = Math.round(desp.p_despesa.valor * 100);
     const mesmoDoc = desp.resumo.avisos.some((a) => a.codigo === "possivel_duplicada_documento");
     const difere = (x: string | null | undefined, y: string | null | undefined) =>
@@ -2898,7 +2954,10 @@ async function montarFundoFixo(
       );
     if (!mesmoDoc && !mesmoGasto) return false;
     avisosLote.push(
-      criarAviso("fundo_fixo_repetido", { valor: formatarReais(desp.p_despesa.valor) })
+      criarAviso("fundo_fixo_repetido", {
+        valor: formatarReais(desp.p_despesa.valor),
+        arquivo: comArquivo ? "sim" : "",
+      })
     );
     return true;
   };
@@ -2964,7 +3023,7 @@ async function montarFundoFixo(
         principal.leitura?.final?.documento.data_emissao,
       dataMsg
     );
-    if (repetido(desp, data)) {
+    if (repetido(desp, data, true)) {
       guardarNotas([...g.notas, ...notasSemValor]);
       continue;
     }
@@ -3018,15 +3077,30 @@ async function montarFundoFixo(
       usarLegenda: true,
     });
     if (desp.resumo.a_completar) avisarSemValor(null);
-    else if (!repetido(desp, dataMsg)) {
+    else if (!repetido(desp, dataMsg, false)) {
       // só o texto (e talvez uma foto não lida): pago, mas sem comprovante conferido — entra na varredura
       fechar(desp, dataMsg, desp.p_despesa.forma_pagamento, false);
       despesas.push(desp);
     }
   } else if (soTexto && c.P && !c.Pd) avisosLote.push(criarAviso("fundo_fixo_so_pago"));
 
-  // o que não virou anexo nem documento sai do Storage; comprovante, conversa e outro ficam só com a classe (T19)
+  // 0191 (§7.15): o documento a pagar e o comprovante que não viraram anexo de um gasto lançado (sem prova de
+  // pagamento, em dúvida, sem par, além do limite, de gasto repetido ou sem valor, lote sem gasto) ficam aguardando uma
+  // pessoa em Documentos do WhatsApp — nunca saem do Storage. O mesmo arquivo duas vezes fica uma vez só: a cópia (do
+  // comprovante, a de leitura menos completa) sai, como antes
   const anexados = new Set(despesas.flatMap((d) => d.itens_anexados));
+  const arquivosGuardados = new Set(documentos.map((d) => d.arquivo_sha256));
+  for (const i of c.arquivos)
+    if (anexados.has(i.indice) && i.arquivo) arquivosGuardados.add(i.arquivo.sha256);
+  for (const i of emOrdem([...c.A, ...c.C])) {
+    const sha = i.arquivo?.sha256;
+    if (!sha || !i.leitura?.final || anexados.has(i.indice) || arquivosGuardados.has(sha)) continue;
+    if (c.C.includes(i) && melhorDoArquivo.get(sha) !== i) continue;
+    arquivosGuardados.add(sha);
+    documentos.push(planoRetido(i, c.A.includes(i) ? "boleto" : "comprovante"));
+  }
+
+  // o que não virou anexo nem documento sai do Storage; comprovante, conversa e outro ficam só com a classe (T19)
   const docsItens = new Set(documentos.map((d) => d.indice));
   const apagar = [...c.A, ...c.N, ...c.C, ...c.O]
     .filter((i) => !anexados.has(i.indice) && !docsItens.has(i.indice))
