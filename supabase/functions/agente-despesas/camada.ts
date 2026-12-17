@@ -8,7 +8,7 @@
  *   filtra por ele; `id`, `empresa_id` e `created_at` não entram no patch. Documento repetido por
  *   `(lote_id, indice)` devolve a linha existente (retomada, T25).
  * - `transacao_financeira` e `transacao_anexo` só mudam pelas RPCs; não existe método de exclusão.
- * - RPC: as seis do agente, com `p_empresa_id` injetado.
+ * - RPC: só as de RPCS_AGENTE, com `p_empresa_id` injetado.
  * - Storage: bucket `comprovantes`, caminhos `<empresa>/agente-despesas/...`, quatro métodos.
  * - Erro do supabase-js nunca sobe como está: vira ErroAgente com o código traduzido (§6.5).
  *
@@ -51,6 +51,8 @@ export const RPCS_AGENTE = [
   "agente_despesas_candidatas_nota",
   "agente_despesas_buscar",
   "agente_despesas_pendencias",
+  // 0192 (§7.16): o arquivo reenviado fecha a cópia aguardando de um lote mais antigo do mesmo grupo
+  "agente_despesas_resolver_reenviados",
 ] as const;
 export type RpcAgente = (typeof RPCS_AGENTE)[number];
 

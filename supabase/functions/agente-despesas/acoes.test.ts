@@ -1129,3 +1129,271 @@ test("retomada: queda ao concluir um lote com o mesmo comprovante duas vezes; re
   assert.equal(s.b.tabela("agente_despesas_lote")[0].situacao, "concluido");
   assert.deepEqual(corpo(await s.concluir(r.lote_id)), c);
 });
+
+// ------------------------------------------------------------------ arquivo reenviado (0192, §7.16)
+
+const RESOLVER = "agente_despesas_resolver_reenviados";
+const chamadasResolver = (b: ReturnType<typeof criarBanco>) =>
+  b.chamadas
+    .filter((x) => x.op === "rpc" && x.tabela === RESOLVER)
+    .map((x) => x.payload as { p_lote_id: string; p_shas: string[]; p_empresa_id: string });
+const COMP_CUPOM = bruto("comprovante_pagamento", {
+  tipo: "comprovante_pix",
+  data_emissao: "2026-11-30",
+  valor_total: 45.9,
+  emitente: { nome: "Restaurante Exemplo", documento: null, ie: null, endereco: null },
+});
+const COMP_LOJA = bruto("comprovante_pagamento", {
+  tipo: "comprovante_pix",
+  data_emissao: "2026-11-30",
+  valor_total: 150,
+  emitente: { nome: "Loja Exemplo", documento: CNPJ_LOJA, ie: null, endereco: null },
+});
+const OUTRO_ARQ = bruto("outro", { tipo: "outro" });
+/** a resposta sem os UUIDs (lote, despesa, documento), para comparar dois cenários iguais */
+const semIds = (x: unknown) =>
+  JSON.parse(
+    JSON.stringify(x).replace(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+      "<id>"
+    )
+  );
+const ordenados = (xs: string[]) => [...xs].sort();
+
+test("0192: lote real chama a resolver_reenviados uma vez, com o sha do que guardou (anexo e documentos), nunca o do arquivo apagado", async () => {
+  const s = await cenarioFundoFixo();
+  // cupom + comprovante dele (um gasto: o cupom é documento anexado, o comprovante é anexo), boleto sem comprovante
+  // (fica aguardando) e um "outro" (sai do Storage)
+  const id = await loteDeArquivos(s, "a", [CUPOM, COMP_CUPOM, BOLETO_LOJA, OUTRO_ARQ]);
+  const c = corpo(await s.concluir(id));
+  assert.equal(c.resultado, "lancada");
+  assert.equal(c.despesas.length, 1);
+  const item = (n: number) =>
+    s.b.tabela("agente_despesas_item").find((i) => i.lote_id === id && i.indice === n)!;
+  assert.deepEqual(
+    s.b.tabela("transacao_anexo").map((a) => a.url),
+    [item(2).arquivo_ref, item(1).arquivo_ref]
+  );
+  assert.deepEqual(
+    s.b.tabela("agente_despesas_documento").map((d) => [d.indice, d.situacao]),
+    [
+      [1, "anexado"],
+      [3, "aguardando"],
+    ]
+  );
+  assert.ok(!s.b.objetos.has(item(4).arquivo_ref), "o 'outro' saiu do Storage");
+  const chamadas = chamadasResolver(s.b);
+  assert.equal(chamadas.length, 1);
+  assert.deepEqual([chamadas[0].p_lote_id, chamadas[0].p_empresa_id], [id, EMPRESA]);
+  assert.deepEqual(
+    ordenados(chamadas[0].p_shas),
+    ordenados([await sha(PDF(1)), await sha(PDF(2)), await sha(PDF(3))])
+  );
+  assert.ok(!chamadas[0].p_shas.includes(await sha(PDF(4))));
+  // depois dos documentos e antes de o lote concluir
+  const ordem = (f: (x: (typeof s.b.chamadas)[number]) => boolean) => s.b.chamadas.findIndex(f);
+  const iResolver = ordem((x) => x.tabela === RESOLVER);
+  assert.ok(iResolver > ordem((x) => x.tabela === "agente_despesas_anexar"));
+  assert.ok(
+    iResolver <
+      ordem(
+        (x) =>
+          x.tabela === "agente_despesas_lote" &&
+          x.op === "update" &&
+          (x.payload as Record<string, unknown>).situacao === "concluido"
+      )
+  );
+  // a resposta não muda de forma
+  assert.ok(!JSON.stringify(c).includes("reenviad"));
+
+  // grupo de pagamentos (não fundo fixo): o boleto anexado à despesa em aberto e o recibo que ficou aguardando
+  const n = await cenario("real");
+  const idN = await loteLido(
+    n,
+    "a",
+    [n.msg("M1", { texto: TEXTO_PIX }), await n.arquivo("M2", 1)],
+    [PDF(1)]
+  );
+  assert.equal(corpo(await n.concluir(idN)).resultado, "lancada");
+  n.ia.arquivo = RECIBO;
+  const idR = await loteLido(n, "b", [await n.arquivo("M3", 2)], [PDF(2)]);
+  assert.equal(corpo(await n.concluir(idR)).resultado, "aguardando");
+  assert.deepEqual(
+    chamadasResolver(n.b).map((x) => [x.p_lote_id, x.p_shas]),
+    [
+      [idN, [await sha(PDF(1))]],
+      [idR, [await sha(PDF(2))]],
+    ]
+  );
+});
+
+test("0192: sem arquivo guardado (o único arquivo saiu do Storage, ou só texto) a resolver_reenviados não é chamada", async () => {
+  const s = await cenario("real");
+  s.ia.arquivo = COMP_LOJA;
+  const id = await loteLido(s, "a", [await s.arquivo("M1", 1)], [PDF(1)]);
+  const c = corpo(await s.concluir(id));
+  assert.deepEqual([c.resultado, c.motivo_ignorada], ["ignorada", "comprovante"]);
+  const ref = s.b.tabela("agente_despesas_item").find((i) => i.lote_id === id)!.arquivo_ref;
+  assert.ok(!s.b.objetos.has(ref));
+  const id2 = await loteLido(s, "b", [s.msg("M2", { texto: TEXTO_PIX })], []);
+  assert.equal(corpo(await s.concluir(id2)).resultado, "lancada");
+  // fundo fixo: só um arquivo que a IA não leu (sai do Storage)
+  const f = await cenarioFundoFixo();
+  const r = corpo(await f.abrir("a", [await f.arquivo("M1", 9)]));
+  f.enviar(r.lote_id, 1, PDF(9));
+  f.ia.falhar = true;
+  await f.ler(r.lote_id, 1);
+  const cf = corpo(await f.concluir(r.lote_id, true));
+  assert.equal(cf.resultado, "nao_lido");
+  assert.ok(cf.avisos_lote.some((a: { codigo: string }) => a.codigo === "fundo_fixo_nao_lido"));
+  const refF = f.b.tabela("agente_despesas_item").find((i) => i.lote_id === r.lote_id)!.arquivo_ref;
+  assert.ok(!f.b.objetos.has(refF));
+  assert.deepEqual(chamadasResolver(s.b), []);
+  assert.deepEqual(chamadasResolver(f.b), []);
+});
+
+test("0192: no ensaio a resolver_reenviados nunca é chamada", async () => {
+  const s = await cenarioFundoFixo({}, "ensaio");
+  const id = await loteDeArquivos(s, "a", [CUPOM, COMP_CUPOM, BOLETO_LOJA]);
+  assert.equal(corpo(await s.concluir(id)).resultado, "lancada");
+  const n = await cenario("ensaio");
+  n.ia.arquivo = RECIBO;
+  const idN = await loteLido(n, "a", [await n.arquivo("M1", 1)], [PDF(1)]);
+  assert.equal(corpo(await n.concluir(idN)).resultado, "aguardando");
+  assert.deepEqual(chamadasResolver(s.b), []);
+  assert.deepEqual(chamadasResolver(n.b), []);
+});
+
+test("0192: a resolver_reenviados com erro não muda nada: 200, a mesma resposta, lote concluído, só o código no log", async () => {
+  const montar = async (estragar?: (s: Awaited<ReturnType<typeof cenario>>) => void) => {
+    const s = await cenarioFundoFixo();
+    estragar?.(s);
+    const id = await loteDeArquivos(s, "a", [CUPOM, COMP_CUPOM, BOLETO_LOJA]);
+    return { s, id, r: await s.concluir(id) };
+  };
+  const certo = await montar();
+  assert.equal(certo.r.status, 200);
+  assert.equal(certo.r.log, undefined);
+  assert.equal(chamadasResolver(certo.s.b).length, 1);
+  const casos: Array<[(s: Awaited<ReturnType<typeof cenario>>) => void, string]> = [
+    [
+      (s) =>
+        s.b.aoFalhar((x) =>
+          x.tabela === RESOLVER
+            ? { message: "agente_despesas:lote_nao_encontrado", code: "P0001" }
+            : undefined
+        ),
+      "reenviados defeito lote_nao_encontrado P0001",
+    ],
+    [
+      // a migração 0192 ainda não aplicada (ou com outra assinatura): o PostgREST não acha a função
+      (s) =>
+        s.b.aoFalhar((x) =>
+          x.tabela === RESOLVER
+            ? { message: "Could not find the function", code: "PGRST202" }
+            : undefined
+        ),
+      "reenviados banco PGRST202",
+    ],
+    [
+      (s) => {
+        s.b.rpcs[RESOLVER] = () => {
+          throw new TypeError("falha inventada");
+        };
+      },
+      "reenviados TypeError",
+    ],
+  ];
+  for (const [estragar, log] of casos) {
+    const { s, id, r } = await montar(estragar);
+    assert.equal(r.status, 200, log);
+    assert.equal(r.log, log);
+    assert.equal(chamadasResolver(s.b).length, 1);
+    assert.deepEqual(semIds(r.corpo), semIds(certo.r.corpo));
+    const lote = s.b.tabela("agente_despesas_lote").find((l) => l.id === id)!;
+    assert.deepEqual([lote.situacao, lote.resultado], ["concluido", "lancada"]);
+    assert.deepEqual(lote.resposta, r.corpo);
+    assert.equal(s.b.tabela("transacao_financeira").length, 1);
+    assert.deepEqual(
+      s.b.tabela("agente_despesas_documento").map((d) => d.situacao),
+      ["anexado", "aguardando"]
+    );
+    // concluído: a repetição devolve o guardado, sem chamar de novo
+    assert.deepEqual(corpo(await s.concluir(id)), r.corpo);
+    assert.equal(chamadasResolver(s.b).length, 1);
+  }
+});
+
+test("0192: o boleto que ficou aguardando fecha quando o mesmo arquivo volta pago; a retomada depois de uma queda chama de novo sem efeito", async () => {
+  const s = await cenarioFundoFixo();
+  // lote antigo: o boleto sozinho fica em Documentos do WhatsApp
+  const antigo = corpo(
+    await s.abrir("a", [await s.arquivo("M1", 5, { enviada_em: "2026-12-01T12:00:00Z" })])
+  );
+  s.enviar(antigo.lote_id, 1, PDF(5));
+  s.ia.arquivo = BOLETO_LOJA;
+  await s.ler(antigo.lote_id, 1);
+  assert.equal(corpo(await s.concluir(antigo.lote_id)).resultado, "aguardando");
+  const docAntigo = () =>
+    s.b.tabela("agente_despesas_documento").find((d) => d.lote_id === antigo.lote_id)!;
+  assert.equal(docAntigo().situacao, "aguardando", "nenhum lote mais antigo: nada fecha");
+
+  // lote novo: o mesmo boleto (os mesmos bytes) com o comprovante dele
+  const novo = corpo(await s.abrir("b", [await s.arquivo("M2", 5), await s.arquivo("M3", 6)]));
+  s.enviar(novo.lote_id, 1, PDF(5));
+  s.enviar(novo.lote_id, 2, PDF(6));
+  s.ia.arquivo = BOLETO_LOJA;
+  await s.ler(novo.lote_id, 1);
+  s.ia.arquivo = COMP_LOJA;
+  await s.ler(novo.lote_id, 2);
+  let caiu = false;
+  s.b.aoFalhar((x) => {
+    if (x.tabela === "agente_despesas_lote" && x.op === "update" && !caiu) {
+      caiu = true;
+      return { message: "connection reset", code: "08006" };
+    }
+    return undefined;
+  });
+  const r1 = await s.concluir(novo.lote_id);
+  assert.notEqual(r1.status, 200);
+  const shasNovo = ordenados([await sha(PDF(5)), await sha(PDF(6))]);
+  assert.deepEqual(
+    chamadasResolver(s.b).map((x) => [x.p_lote_id, ordenados(x.p_shas)]),
+    [
+      [antigo.lote_id, [await sha(PDF(5))]],
+      [novo.lote_id, shasNovo],
+    ]
+  );
+  const fechado = { ...docAntigo() };
+  assert.deepEqual(
+    [fechado.situacao, fechado.resolvido_por, fechado.motivo_descarte, fechado.transacao_id],
+    [
+      "descartado",
+      "agente",
+      "O mesmo arquivo foi reenviado no grupo: ficou o envio mais novo.",
+      null,
+    ]
+  );
+
+  // retomada: chama de novo (a RPC não acha mais nada) e conclui; a resposta não fala disso
+  const r2 = await s.concluir(novo.lote_id);
+  assert.equal(r2.status, 200, JSON.stringify(r2.corpo));
+  assert.equal(r2.log, undefined);
+  const c = corpo(r2);
+  assert.equal(c.resultado, "lancada");
+  assert.deepEqual(
+    s.b.tabela("transacao_financeira").map((t) => t.valor),
+    [150]
+  );
+  assert.deepEqual(c.documentos, [], "o boleto e o comprovante vão como anexos do gasto");
+  assert.deepEqual(
+    chamadasResolver(s.b).map((x) => [x.p_lote_id, ordenados(x.p_shas)]),
+    [
+      [antigo.lote_id, [await sha(PDF(5))]],
+      [novo.lote_id, shasNovo],
+      [novo.lote_id, shasNovo],
+    ]
+  );
+  assert.deepEqual(docAntigo(), fechado, "a segunda chamada não mexe no que já fechou");
+  assert.ok(s.b.objetos.has(docAntigo().arquivo_ref), "o arquivo antigo sai só pela limpeza");
+});

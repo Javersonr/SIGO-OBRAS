@@ -36,6 +36,7 @@ import {
   type DocumentoPlano,
   type EntradaMontagem,
   type ItemMontagem,
+  type PlanoLote,
 } from "./montagem.ts";
 
 // ------------------------------------------------------------------ tipos
@@ -699,6 +700,57 @@ async function fundoFixoDoLote(
 const limparNomeConta = (s: unknown) =>
   (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, 80) : "") || "Fundo fixo";
 
+const RE_SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * 0192 (§7.16): o sha256 dos arquivos que o lote guardou — anexo de despesa lançada (do pedido ou da nota) e documento
+ * gravado ou reaproveitado (aguardando ou anexado; o descartado não conta). Arquivo que sai do Storage nunca entra.
+ */
+function arquivosGuardados(
+  plano: PlanoLote,
+  despesasNotas: DespesaPlano[],
+  documentos: Linha[],
+  porIndice: Map<number, Linha>
+): string[] {
+  const apagados = new Set(plano.apagar_itens);
+  const shas = new Set<string>();
+  const guardar = (indice: number, sha: unknown) => {
+    if (!apagados.has(indice) && typeof sha === "string" && RE_SHA256.test(sha)) shas.add(sha);
+  };
+  for (const desp of [...plano.despesas, ...despesasNotas])
+    for (const k of desp.itens_anexados) guardar(k, porIndice.get(k)?.arquivo_sha256);
+  for (const r of documentos) {
+    const doc = r.documento_id ? plano.documentos.find((x) => x.indice === r.indice) : null;
+    if (doc) guardar(doc.indice, doc.arquivo_sha256);
+  }
+  return [...shas];
+}
+
+/**
+ * 0192 (§7.16): o mesmo arquivo reenviado no grupo fecha a cópia que um lote mais antigo do mesmo grupo deixou
+ * aguardando (o envio novo a carrega). Melhor esforço: a falha não muda o lote nem a resposta; devolve só o código curto
+ * para o log (nunca dado da mensagem).
+ */
+async function resolverReenviados(
+  d: Dependencias,
+  loteId: string,
+  shas: string[]
+): Promise<string | null> {
+  if (!shas.length) return null;
+  try {
+    await d.camada.rpc("agente_despesas_resolver_reenviados", { p_lote_id: loteId, p_shas: shas });
+    return null;
+  } catch (falha) {
+    const cod =
+      falha instanceof ErroAgente
+        ? [falha.codigo, falha.interno, falha.pg].filter(Boolean).join(" ")
+        : falha instanceof Error
+          ? falha.name
+          : "erro";
+    return `reenviados ${cod}`.slice(0, 80);
+  }
+}
+
 async function concluirLote(
   d: Dependencias,
   e: { lote_id: string; forcar: boolean }
@@ -1001,6 +1053,14 @@ async function concluirLote(
       }
     }
   }
+  // 0192 (§7.16): o arquivo reenviado fecha a cópia aguardando de um lote mais antigo do grupo (melhor esforço)
+  const logReenviados = real
+    ? await resolverReenviados(
+        d,
+        lote.id,
+        arquivosGuardados(plano, despesasNotas, documentos, porIndice)
+      )
+    : null;
   const { resultado, motivo_ignorada } = resultadoDoLote(plano, desfechos);
   const resposta = respostaOk(lote.modo, {
     lote_id: lote.id,
@@ -1034,7 +1094,7 @@ async function concluirLote(
         leitura: { final: { classe: c.classe } },
       });
   }
-  return { status: 200, corpo: resposta };
+  return { status: 200, corpo: resposta, ...(logReenviados ? { log: logReenviados } : {}) };
 }
 
 // ------------------------------------------------------------------ registrar_edicao (§7.11)
@@ -1257,6 +1317,7 @@ export const RPCS_DE_GRAVACAO = [
   "agente_despesas_lancar_paga",
   "agente_despesas_anexar",
   "agente_despesas_descartar",
+  "agente_despesas_resolver_reenviados",
 ];
 
 export type { CandidataNota };

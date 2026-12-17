@@ -643,6 +643,10 @@ Depois de existir lote real, a volta atrás é revogar a chave (§12, passo 9) e
 `cron.unschedule` vai no bloco protegido (molde de `0037_automacao_financeiro.sql:232`), para não falhar se o
 agendamento não existir.
 
+As migrações seguintes trazem o próprio "Desfazer" no cabeçalho, e `tools/desfazer-agente-despesas.sql` tira o agente
+inteiro. A 0192 (§7.16) sai primeiro, a qualquer momento (os documentos que ela já fechou ficam descartados):
+`drop function if exists public.agente_despesas_resolver_reenviados(uuid, uuid, text[]);`.
+
 ---
 
 ## 6. Edge Function `agente-despesas`
@@ -777,7 +781,8 @@ em `leitura.deterministico` desde a primeira chamada, mesmo com a IA fora (§7.3
    criada) e anexa. A duplicidade (§7.10) não compara com os lançamentos do próprio lote.
 1. Faz a montagem (§7.3 a §7.10); no modo real grava pelas RPCs.
 2. No modo real, apaga do Storage os arquivos que não viraram anexo nem documento, nunca uma ref presente em
-   `transacao_anexo` ou em `agente_despesas_documento`.
+   `transacao_anexo` ou em `agente_despesas_documento`. Depois fecha a cópia aguardando do arquivo reenviado
+   (`agente_despesas_resolver_reenviados`, §7.16; melhor esforço: a falha só vai para o log).
 3. Os itens `comprovante_pagamento`, `conversa` e `outro` que não viraram anexo ficam com
    `leitura = {"final": {"classe": <classe>}}` (T19).
 4. Guarda a resposta em `agente_despesas_lote.resposta` e marca `situacao = 'concluido'`. Lote ignorado não guarda
@@ -892,8 +897,8 @@ conector:
   força `empresa_id`; UPDATE filtra por `empresa_id`; `id`, `empresa_id`, `created_at` proibidos no patch. INSERT de
   documento que viola `unique (lote_id, indice)` lê e devolve a linha existente (retomada, T25).
 - **RPC**: lista fechada `agente_despesas_lancar`, `agente_despesas_anexar`, `agente_despesas_descartar`,
-  `agente_despesas_candidatas_nota`, `agente_despesas_buscar` e `agente_despesas_pendencias`, com `p_empresa_id`
-  injetado.
+  `agente_despesas_candidatas_nota`, `agente_despesas_buscar` e `agente_despesas_pendencias` (depois, também
+  `agente_despesas_lancar_paga`, 0188, e `agente_despesas_resolver_reenviados`, 0192), com `p_empresa_id` injetado.
 - **Storage**: `storageDaEmpresa` (`camada-empresa.ts:328-388`) embrulhado para aceitar só o bucket `comprovantes` e
   caminhos que comecem por `<empresa_id>/agente-despesas/`; só `createSignedUploadUrl`, `createSignedUrl`, `download`
   e `remove`.
@@ -1387,18 +1392,75 @@ saíam do Storage no fim do lote; só a nota retida ficava (como documento `agua
 documento a pagar ou comprovante que não virou anexo de um gasto lançado** fica como documento `aguardando`, com
 `tipo = 'boleto'` (documento a pagar) ou `'comprovante'`: o boleto sem prova de pagamento, o boleto e o comprovante em
 dúvida, o comprovante sem par, os que passaram do limite de gastos do lote, os de um gasto repetido e os de um lote sem
-gasto nenhum. Não muda: quais gastos saem pagos, os avisos que explicam por que algo não foi lançado e a regra de que o
-agente nunca escolhe sozinho. O arquivo não lido pela IA, a conversa e o "outro" continuam saindo do Storage. Grupo de
-pagamentos (não fundo fixo): nada muda (comprovante continua ignorado; quem paga anexa).
+gasto nenhum. Não muda: quais gastos saem pagos e a regra de que o agente nunca escolhe sozinho; os avisos que explicam
+por que algo não foi lançado passam a dizer onde o arquivo ficou (abaixo). O arquivo não lido pela IA, a conversa e o
+"outro" continuam saindo do Storage. Grupo de pagamentos (não fundo fixo): nada muda (comprovante continua ignorado;
+quem paga anexa).
 
 - Documento `boleto`/`comprovante` nunca passa pelo D6(b) (não cria despesa nem é anexado sozinho): vai direto para
   `aguardando`, sem candidatas.
 - A resposta do `concluir_lote` marca com `retido_fundo: true` todo documento que a montagem do fundo fixo deixou
   aguardando (notas inclusive): a ponte escreve no grupo uma linha neutra ("Boleto recebido (R$ 120,00, Loja Exemplo):
   ficou em Documentos do WhatsApp, no Financeiro do SIGO."), e o motivo vem no aviso do lote.
-- Os avisos do fundo fixo que mandam conferir e lançar ("não lancei. Confira e lance no SIGO") passam a dizer onde o
-  arquivo ficou: "O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO."
-- O resultado do lote segue a regra de sempre: com documento aguardando e sem gasto lançado, `aguardando`.
+- Os avisos do fundo fixo dizem onde o arquivo ficou, sempre com o trecho "ficou em Documentos do WhatsApp, no
+  Financeiro do SIGO" (no ensaio a ponte troca por "ficaria em"). Códigos e parâmetros não mudam; o que é mandado de
+  novo fecha a cópia antiga que ficou aguardando (§7.16):
+  - os que mandam conferir e lançar (`fundo_fixo_comprovante_sem_par`; `fundo_fixo_sem_valor` e `fundo_fixo_repetido`
+    quando o gasto veio com arquivo) terminam com "O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO.";
+  - `fundo_fixo_gastos_demais` (17/12): "Vieram N gastos juntos: lancei os 5 primeiros. O resto ficou em Documentos do
+    WhatsApp, no Financeiro do SIGO: mande de novo, separado, que eu lanço.";
+  - `fundo_fixo_sem_comprovante` (17/12): "Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo
+    só lanço o que já foi pago. O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO. Depois de pagar, mande
+    o documento de novo junto com o comprovante.";
+  - `fundo_fixo_nota_duvida` (17/12): o texto de antes, terminando com "Ela ficou em Documentos do WhatsApp, no
+    Financeiro do SIGO.".
+- **Arquivo não lido (17/12):** o arquivo que a IA não leu e não foi anexo de um gasto (só o gasto único — o lote
+  inteiro, ou o "paguei R$ ..." — leva a foto não lida) continua saindo do Storage sem ser lançado; o lote ganha o
+  aviso `fundo_fixo_nao_lido` (`n`), no grupo: "Não consegui ler 1 arquivo deste lote: não lancei. Confira no grupo e
+  lance no SIGO." (com N, "N arquivos"). No lote `nao_lido` a ponte já escreve "Não consegui ler esta mensagem" e não
+  mostra os avisos do lote: o texto não se repete. Fora do fundo fixo o aviso não existe. O grupo nunca é chamado a
+  lançar à mão o que já está no SIGO: cada arquivo conta uma vez (pelo `sha256`); não conta a cópia com os mesmos
+  bytes de um arquivo que o lote leu, anexou ou guardou; nem a foto do gasto único que não saiu (sem valor ou
+  repetido), porque o aviso desse gasto já diz o que fazer.
+- O resultado do lote segue a regra de sempre (`lancada` > `aguardando` > `nao_lido`): com documento aguardando e sem
+  gasto lançado, `aguardando`.
+
+### 7.16 Arquivo reenviado (0192, 17/12)
+
+Quando um lote **guarda** um arquivo — anexo de uma despesa que ele lançou (do pedido ou da nota) ou documento que ele
+gravou ou reaproveitou (`aguardando` ou `anexado`) — e um lote **mais antigo** do mesmo grupo deixou um documento com
+os mesmos bytes (`arquivo_sha256`) `aguardando`, a cópia antiga é fechada sozinha: o envio novo a carrega. É o "mande
+de novo" dos avisos do fundo fixo (§7.15), e vale também para o reenvio num grupo de pagamentos.
+
+- **Onde:** todo grupo (fundo fixo ou não), só no modo real; lote de ensaio nunca chama nem conta.
+- **Mesmo grupo:** mesmo canal (`config_id`) e mesmo `grupo_hash`, na mesma empresa.
+- **Estritamente mais antigo:** `(primeira_mensagem_em, id)` do lote antigo menor que o do lote que guardou. Dois
+  lotes que concluem ao mesmo tempo nunca fecham a cópia um do outro.
+- **Lote antigo já concluído:** só fecha a cópia de lote `concluido`. O lote que ainda grava, ou que espera a retomada
+  depois de uma falha, não perde o documento que ele mesmo vai anexar; se ele concluir depois do novo, a cópia fica
+  aguardando uma pessoa, como antes da 0192.
+- **Quais arquivos:** os do lote que viraram anexo de despesa lançada ou documento vivo. Arquivo que saiu do Storage
+  (`apagar_itens`) e documento do próprio lote que já foi descartado nunca entram. A RPC só aceita sha de item do
+  próprio lote (defesa em profundidade).
+- **Fechar:** `situacao = 'descartado'`, `resolvido_em = now()`, `resolvido_por = 'agente'` e o motivo "O mesmo
+  arquivo foi reenviado no grupo: ficou o envio mais novo.", com uma linha em `audit_log` (`agente-despesas`,
+  `descartar`, `agente_despesas_documento`, "Documento do WhatsApp fechado sozinho: o mesmo arquivo foi reenviado no
+  grupo", `dados_novos = {documento_id, lote_novo}`). As linhas são trancadas (`for update`, em ordem de id): a que
+  deixou de estar aguardando (a tela anexou ou descartou antes) é pulada. O arquivo antigo sai do Storage pela
+  `limpeza` (30 dias), como todo descartado.
+- **Melhor esforço:** o `concluir_lote` chama a RPC depois dos documentos e do Storage, antes de concluir o lote. Falha
+  vai só para o log (`reenviados <código>`, sem dado da mensagem): o lote conclui e a resposta não muda (nem os textos
+  da ponte). A retomada depois de uma queda chama de novo, sem efeito (idempotente).
+
+RPC `agente_despesas_resolver_reenviados(p_empresa_id uuid, p_lote_id uuid, p_shas text[]) returns jsonb`: a função
+manda `p_lote_id` e `p_shas`, e a camada injeta o `p_empresa_id`, como em toda RPC do agente (§6.9; sem ele na
+assinatura o PostgREST não acha a função). `security definer`, só do servidor (`chamador_eh_servidor()`, como a
+`agente_despesas_descartar`; execute só para `service_role`). `p_shas` nulo ou vazio → `{"resolvidos": 0,
+"documentos": []}`; mais de 200 ou fora de `^[0-9a-f]{64}$` → `agente_despesas:campo:p_shas`; lote não achado na
+empresa → `agente_despesas:lote_nao_encontrado`; lote de ensaio → nada. Devolve `{"resolvidos": n, "documentos":
+[ids]}`.
+Migração `0192_agente_despesas_reenviados.sql`; volta atrás no §5.13 (a função `agente-despesas` que ainda chama a RPC
+só registra a falha no log; os documentos já fechados ficam descartados).
 
 ---
 

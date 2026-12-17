@@ -449,3 +449,63 @@ test("0186: sem UUID literal, sem dado real, termina em select 'ok' as res; o de
   // só a 0186: derrubar o ajudante e reaplicar a 0185 (o create or replace devolve a lancar de antes)
   assert.match(ler("../../../tools/desfazer-agente-despesas.sql"), /0186/);
 });
+
+// ------------------------------------------------------------------ contrato da camada com o banco (todas as migrações)
+// A camada (camada.ts) manda toda RPC de RPCS_AGENTE com `p_empresa_id` injetado, e o PostgREST só acha a função se os
+// nomes dos parâmetros batem: sem `p_empresa_id` na assinatura a chamada falha (PGRST202) — no caso da 0192, em
+// silêncio, porque é melhor esforço (§7.16).
+
+const migracoes = () => {
+  const dir = fileURLToPath(new URL("../../migrations/", import.meta.url));
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()
+    .map((f) => ({ arquivo: f, sql: semComentarios(readFileSync(dir + f, "utf8")) }));
+};
+/** a última definição de cada função (a que vale depois de aplicadas as migrações em ordem) */
+const ultimaDefinicao = (nome: string) => {
+  let achada: { arquivo: string; parametros: string } | null = null;
+  const re = new RegExp(
+    String.raw`create or replace function public\.${nome}\s*\(([\s\S]*?)\)\s*returns\b`,
+    "gi"
+  );
+  for (const m of migracoes())
+    for (const d of m.sql.matchAll(re)) achada = { arquivo: m.arquivo, parametros: d[1] };
+  return achada;
+};
+const nomesDe = (parametros: string) =>
+  parametros
+    .split(",")
+    .map((p) => p.trim().split(/\s+/)[0]?.toLowerCase())
+    .filter(Boolean);
+
+test("toda RPC da camada recebe p_empresa_id uuid na última migração que a define", async () => {
+  const { RPCS_AGENTE } = await import("./camada.ts");
+  for (const nome of RPCS_AGENTE) {
+    const d = ultimaDefinicao(nome);
+    assert.ok(d, `${nome}: nenhuma migração cria a função`);
+    assert.match(
+      d.parametros,
+      /(^|,)\s*p_empresa_id\s+uuid\b/i,
+      `${nome} (${d.arquivo}): sem p_empresa_id uuid`
+    );
+  }
+});
+
+test("0192: a resolver_reenviados tem os parâmetros que a função manda; o desfazer e a §5.13 a derrubam com a assinatura dela", () => {
+  const nome = "agente_despesas_resolver_reenviados";
+  const d = ultimaDefinicao(nome);
+  assert.ok(d, "a 0192 cria a função");
+  // acoes.ts manda p_lote_id e p_shas; a camada junta o p_empresa_id
+  assert.deepEqual(nomesDe(d.parametros).sort(), ["p_empresa_id", "p_lote_id", "p_shas"]);
+  const drop = new RegExp(
+    String.raw`drop function if exists public\.${nome}\(${esc(tiposDe(d.parametros))}\);`,
+    "i"
+  );
+  assert.match(desfazer, drop, "tools/desfazer-agente-despesas.sql");
+  assert.match(
+    ler("../../../docs/superpowers/specs/2026-11-26-agente-despesas-whatsapp-design.md"),
+    drop,
+    "spec §5.13"
+  );
+});

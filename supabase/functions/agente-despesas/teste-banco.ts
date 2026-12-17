@@ -753,4 +753,59 @@ export function rpcsDoAgente(
   b.rpcs.agente_despesas_descartar = () => ({ data: { ja_estava: false } });
   b.rpcs.agente_despesas_buscar = () => ({ data: [] });
   b.rpcs.agente_despesas_pendencias = () => ({ data: {} });
+  // 0192 (§7.16): o arquivo que o lote guardou fecha a cópia aguardando, com os mesmos bytes, de um lote real MAIS
+  // ANTIGO do mesmo canal e grupo; só valem os sha dos itens do próprio lote. Idempotente
+  b.rpcs.agente_despesas_resolver_reenviados = (p) => {
+    const nada = { data: { resolvidos: 0, documentos: [] } };
+    const shas = p.p_shas as unknown;
+    if (shas === null || shas === undefined || (Array.isArray(shas) && shas.length === 0))
+      return nada;
+    if (
+      !Array.isArray(shas) ||
+      shas.length > 200 ||
+      shas.some((s) => typeof s !== "string" || !/^[0-9a-f]{64}$/.test(s))
+    )
+      return erro("campo:p_shas");
+    const lote = b
+      .tabela("agente_despesas_lote")
+      .find((l) => l.id === p.p_lote_id && l.empresa_id === p.p_empresa_id);
+    if (!lote) return erro("lote_nao_encontrado");
+    if (lote.modo !== "real") return nada;
+    const doLote = new Set(
+      b
+        .tabela("agente_despesas_item")
+        .filter((i) => i.lote_id === lote.id)
+        .map((i) => i.arquivo_sha256)
+    );
+    const validos = new Set(shas.filter((s) => doLote.has(s)));
+    const quando = (l: Linha) => Date.parse(l.primeira_mensagem_em);
+    const maisAntigo = (l: Linha) =>
+      quando(l) < quando(lote) || (quando(l) === quando(lote) && l.id < lote.id);
+    const docs = b
+      .tabela("agente_despesas_documento")
+      .filter((d) => {
+        const l = b.tabela("agente_despesas_lote").find((x) => x.id === d.lote_id);
+        return (
+          !!l &&
+          d.empresa_id === lote.empresa_id &&
+          d.situacao === "aguardando" &&
+          validos.has(d.arquivo_sha256) &&
+          d.lote_id !== lote.id &&
+          l.modo === "real" &&
+          l.situacao === "concluido" &&
+          l.config_id === lote.config_id &&
+          l.grupo_hash === lote.grupo_hash &&
+          maisAntigo(l)
+        );
+      })
+      .sort((x, y) => (x.id < y.id ? -1 : 1));
+    for (const d of docs)
+      Object.assign(d, {
+        situacao: "descartado",
+        motivo_descarte: "O mesmo arquivo foi reenviado no grupo: ficou o envio mais novo.",
+        resolvido_em: new Date().toISOString(),
+        resolvido_por: "agente",
+      });
+    return { data: { resolvidos: docs.length, documentos: docs.map((d) => d.id) } };
+  };
 }

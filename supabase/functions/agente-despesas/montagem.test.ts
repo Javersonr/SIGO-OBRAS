@@ -4415,3 +4415,183 @@ test("0191: fora do fundo fixo nada muda: boleto vira despesa, comprovante sai d
     [["nota_fiscal", true, undefined]]
   );
 });
+
+// ---------- 0192: arquivo não lido no fundo fixo e avisos que dizem onde o arquivo ficou ----------
+const fotoNaoLida = (indice: number, letra: string) =>
+  outro({
+    indice,
+    tipo: "arquivo",
+    estado: "nao_lido",
+    motivo: "ia_falhou",
+    arquivo: {
+      nome: "foto.jpg",
+      mime: "image/jpeg",
+      sha256: letra.repeat(64),
+      ref: `comprovantes/empresa/agente-despesas/real/2026/12/123e4567-e89b-12d3-a456-4266141741${String(indice).padStart(2, "0")}.jpg`,
+    },
+  });
+const avisosNaoLido = (p: PlanoTeste) =>
+  p.avisos_lote.filter((a) => a.codigo === "fundo_fixo_nao_lido").map((a) => [a.texto, a.no_grupo]);
+const NAO_LIDO_1 =
+  "Não consegui ler 1 arquivo deste lote: não lancei. Confira no grupo e lance no SIGO.";
+
+test("0192: arquivo não lido num lote do fundo fixo sem gasto avisa no grupo (1 e plural); o arquivo ainda sai do Storage", async () => {
+  const um = (await valoresFF([boletoFF(1, 300), fotoNaoLida(2, "c")])).p;
+  conferirArquivos(um);
+  assert.deepEqual(um.despesas, []);
+  assert.deepEqual(avisosNaoLido(um), [[NAO_LIDO_1, true]]);
+  assert.deepEqual(um.apagar_itens, [2]);
+  assert.deepEqual(retidos(um), [[1, "boleto", null, false]]);
+  assert.deepEqual(um.base, { resultado: "aguardando", motivo_ignorada: null });
+  assert.equal(resultadoDoLote(um, []).resultado, "aguardando");
+
+  const dois = (await valoresFF([boletoFF(1, 300), fotoNaoLida(2, "c"), fotoNaoLida(3, "d")])).p;
+  assert.deepEqual(avisosNaoLido(dois), [
+    ["Não consegui ler 2 arquivos deste lote: não lancei. Confira no grupo e lance no SIGO.", true],
+  ]);
+  assert.deepEqual(dois.apagar_itens.sort(), [2, 3]);
+
+  // com dois gastos a foto não vai anexa: o lote sai lançado e o aviso diz o que ficou de fora
+  const gastos = await valoresFF([cupom(1, 45.9), cupom(2, 12), fotoNaoLida(3, "c")]);
+  assert.deepEqual(gastos.v, [12, 45.9]);
+  assert.deepEqual(avisosNaoLido(gastos.p), [[NAO_LIDO_1, true]]);
+  assert.deepEqual(gastos.p.apagar_itens, [3]);
+});
+
+test("0192: a foto não lida que vai anexa ao gasto único não gera aviso; o lote só de foto não lida segue nao_lido", async () => {
+  // cupom + foto não lida: o lote inteiro é um gasto e a foto vai anexa
+  const a = await valoresFF([cupom(1, 45.9), fotoNaoLida(2, "c")]);
+  assert.deepEqual(a.v, [45.9]);
+  assert.deepEqual(anexosFF(a.p), [[2]]);
+  assert.deepEqual(avisosNaoLido(a.p), []);
+  // "paguei R$ ..." + foto não lida: a foto vai anexa ao gasto do texto
+  const t = "Paguei R$ 30,00 de estacionamento na obra";
+  const b = await montarLote(
+    comTexto(t, [itemTexto(t, "comprovante_pagamento"), fotoNaoLida(1, "d")], { fundoFixo: FF })
+  );
+  assert.equal(b.despesas.length, 1);
+  assert.deepEqual(avisosNaoLido(b), []);
+  // só a foto não lida: o resultado continua nao_lido (a ponte diz "Não consegui ler" e não mostra os avisos do lote)
+  const c = (await valoresFF([fotoNaoLida(1, "c")])).p;
+  assert.deepEqual(c.despesas, []);
+  assert.deepEqual(c.documentos, []);
+  assert.deepEqual(c.base, { resultado: "nao_lido", motivo_ignorada: null });
+  assert.equal(resultadoDoLote(c, []).resultado, "nao_lido");
+  assert.deepEqual(avisosNaoLido(c), [[NAO_LIDO_1, true]]);
+  assert.deepEqual(c.apagar_itens, [1]);
+});
+
+test("0192: o aviso de arquivo não lido conta cada arquivo uma vez e não conta a cópia do que o lote leu ou guardou", async () => {
+  const comBytesDe = (i: ItemMontagem, de: ItemMontagem) => ({
+    ...i,
+    arquivo: { ...i.arquivo!, sha256: de.arquivo!.sha256 },
+  });
+  // cópia não lida do cupom de R$ 30 que entrou: o gasto já está no SIGO, o grupo não é chamado a lançar à mão
+  const c1 = cupom(1, 30);
+  const a = await valoresFF([c1, cupom(2, 55), comBytesDe(fotoNaoLida(3, "c"), c1)]);
+  assert.deepEqual(a.v, [30, 55]);
+  assert.deepEqual(avisosNaoLido(a.p), []);
+  assert.deepEqual(a.p.apagar_itens, [3]);
+  // o mesmo arquivo não lido duas vezes: 1 arquivo
+  const b = await valoresFF([cupom(1, 30), cupom(2, 55), fotoNaoLida(3, "c"), fotoNaoLida(4, "c")]);
+  assert.deepEqual(avisosNaoLido(b.p), [[NAO_LIDO_1, true]]);
+  // cópia não lida do boleto que ficou em Documentos do WhatsApp
+  const bol = boletoFF(1, 300);
+  const c = (await valoresFF([bol, comBytesDe(fotoNaoLida(2, "c"), bol)])).p;
+  assert.deepEqual(retidos(c), [[1, "boleto", null, false]]);
+  assert.deepEqual(avisosNaoLido(c), []);
+});
+
+test("0192: a foto não lida do gasto único que não saiu (repetido) fica com o aviso do gasto", async () => {
+  const rep = (
+    await valoresFF([cupom(1, 45.9, "2026-11-30"), fotoNaoLida(2, "c")], historicoFF({}))
+  ).p;
+  assert.deepEqual(rep.despesas, []);
+  assert.ok(rep.avisos_lote.some((a) => a.codigo === "fundo_fixo_repetido"));
+  assert.deepEqual(avisosNaoLido(rep), []);
+  // "paguei R$ ..." repetido com foto não lida
+  const t = "Paguei R$ 45,90 de almoço";
+  const q = await montarLote(
+    comTexto(
+      t,
+      [
+        itemTexto(t, "comprovante_pagamento", {}, { descricao_curta: "Almoço" }),
+        fotoNaoLida(1, "d"),
+      ],
+      { fundoFixo: FF, ...historicoFF({ data: "2026-12-01" }) }
+    )
+  );
+  assert.equal(q.despesas.length, 0);
+  assert.ok(q.avisos_lote.some((a) => a.codigo === "fundo_fixo_repetido"));
+  assert.deepEqual(avisosNaoLido(q), []);
+  // dois gastos (um repetido): a foto não é do gasto único, o aviso continua
+  const dois = (
+    await valoresFF(
+      [cupom(1, 45.9, "2026-11-30"), cupom(2, 12), fotoNaoLida(3, "c")],
+      historicoFF({})
+    )
+  ).p;
+  assert.ok(dois.avisos_lote.some((a) => a.codigo === "fundo_fixo_repetido"));
+  assert.deepEqual(avisosNaoLido(dois), [[NAO_LIDO_1, true]]);
+});
+
+test("0192: fora do fundo fixo nunca há o aviso de arquivo não lido", async () => {
+  const sozinha = await montarLote(entrada([fotoNaoLida(1, "c")]));
+  assert.equal(sozinha.base.resultado, "nao_lido");
+  const t = "PIX R$ 150,00 chave pix@exemplo.com.br areia obra exemplo";
+  const comPedido = await montarLote(
+    comTexto(t, [
+      itemTexto(t, "pedido_em_texto", { valor_total: 150 }),
+      fotoNaoLida(1, "c"),
+      fotoNaoLida(2, "d"),
+    ])
+  );
+  const duas = await montarLote(
+    entrada([boletoFF(1, 300, undefined, true), boletoFF(2, 80), fotoNaoLida(3, "c")])
+  );
+  assert.equal(duas.despesas.length, 2);
+  for (const p of [sozinha, comPedido, duas])
+    assert.ok(!p.avisos_lote.some((a) => a.codigo === "fundo_fixo_nao_lido"));
+});
+
+test("0192: os avisos do fundo fixo dizem onde o arquivo ficou (texto exato)", async () => {
+  const texto = (p: PlanoTeste, codigo: string) =>
+    p.avisos_lote.filter((a) => a.codigo === codigo).map((a) => [a.texto, a.no_grupo]);
+  const muitos = (await valoresFF([1, 2, 3, 4, 5, 6].map((i) => cupom(i, 10 + i)))).p;
+  assert.deepEqual(texto(muitos, "fundo_fixo_gastos_demais"), [
+    [
+      "Vieram 6 gastos juntos: lancei os 5 primeiros. O resto ficou em Documentos do WhatsApp, no Financeiro do SIGO: mande de novo, separado, que eu lanço.",
+      true,
+    ],
+  ]);
+  const boleto = (await valoresFF([boletoFF(1, 300)])).p;
+  assert.deepEqual(texto(boleto, "fundo_fixo_sem_comprovante"), [
+    [
+      "Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo só lanço o que já foi pago. O arquivo ficou em Documentos do WhatsApp, no Financeiro do SIGO. Depois de pagar, mande o documento de novo junto com o comprovante.",
+      true,
+    ],
+  ]);
+  const duvida = (
+    await valoresFF([
+      nfFF(1, 100),
+      nfFF(2, 80),
+      compDe(3, 80, "2026-11-30", { nome: "Pessoa Exemplo", documento: CPF_FICTICIO }),
+      boletoFF(4, 180, undefined, true),
+      compDe(5, 180, "2026-11-30", { nome: null, documento: null }),
+    ])
+  ).p;
+  assert.deepEqual(texto(duvida, "fundo_fixo_nota_duvida"), [
+    [
+      "A nota de R$ 100,00 é da mesma loja do boleto pago de R$ 180,00, mas não sei se é a mesma compra: não lancei a nota. Ela ficou em Documentos do WhatsApp, no Financeiro do SIGO.",
+      true,
+    ],
+  ]);
+  // todo aviso que diz onde o arquivo ficou usa a mesma frase (a ponte troca por "ficaria em" no ensaio)
+  for (const p of [muitos, boleto, duvida])
+    for (const a of p.avisos_lote)
+      if (/Documentos do WhatsApp/.test(a.texto))
+        assert.ok(
+          a.texto.includes("ficou em Documentos do WhatsApp, no Financeiro do SIGO"),
+          a.texto
+        );
+});

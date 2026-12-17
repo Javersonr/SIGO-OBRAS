@@ -276,6 +276,7 @@ const NO_GRUPO = new Set([
   "fundo_fixo_mesmo_documento",
   "fundo_fixo_comprovante_sem_par",
   "fundo_fixo_nota_duvida",
+  "fundo_fixo_nao_lido",
 ]);
 
 /** 0191 (§7.15): o arquivo do fundo fixo que não foi lançado fica aguardando uma pessoa nesta aba do SIGO */
@@ -370,9 +371,9 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   fundo_fixo_so_pago: () =>
     'No grupo de fundo fixo eu só lanço gasto já pago (cupom, nota, comprovante ou "paguei R$ ..."): esta mensagem não foi lançada.',
   fundo_fixo_gastos_demais: (p) =>
-    `Vieram ${p.n} gastos juntos: lancei os 5 primeiros. Mande o resto de novo, separado.`,
+    `Vieram ${p.n} gastos juntos: lancei os 5 primeiros. O resto ficou em Documentos do WhatsApp, no Financeiro do SIGO: mande de novo, separado, que eu lanço.`,
   fundo_fixo_sem_comprovante: () =>
-    "Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo só lanço o que já foi pago. Mande o comprovante junto.",
+    `Veio um documento a pagar (boleto, fatura) sem o comprovante: no fundo fixo só lanço o que já foi pago. ${ARQUIVO_NOS_DOCUMENTOS} Depois de pagar, mande o documento de novo junto com o comprovante.`,
   fundo_fixo_repetido: (p) =>
     `O gasto de R$ ${p.valor} parece o mesmo de um lançamento anterior: não lancei de novo. Se for outro gasto, lance no SIGO.${p.arquivo ? ` ${ARQUIVO_NOS_DOCUMENTOS}` : ""}`,
   fundo_fixo_valor_diferente: (p) =>
@@ -380,9 +381,12 @@ const MODELOS: Record<string, (p: Record<string, string>) => string> = {
   fundo_fixo_mesmo_documento: (p) =>
     `Dois arquivos parecem o mesmo documento de R$ ${p.valor}: lancei um gasto só. Se forem dois gastos, lance o outro no SIGO.`,
   fundo_fixo_nota_duvida: (p) =>
-    `A nota de R$ ${p.nota} é da mesma loja do boleto pago de R$ ${p.boleto}, mas não sei se é a mesma compra: não lancei a nota. Ela ficou aguardando no SIGO.`,
+    `A nota de R$ ${p.nota} é da mesma loja do boleto pago de R$ ${p.boleto}, mas não sei se é a mesma compra: não lancei a nota. Ela ficou em Documentos do WhatsApp, no Financeiro do SIGO.`,
   fundo_fixo_comprovante_sem_par: (p) =>
     `Não tive certeza de qual nota ou boleto do lote é o comprovante de R$ ${p.valor}: não lancei. Confira e lance no SIGO. ${ARQUIVO_NOS_DOCUMENTOS}`,
+  // o arquivo que a IA não leu e não foi anexo do gasto: sai do Storage (não fica em Documentos do WhatsApp)
+  fundo_fixo_nao_lido: (p) =>
+    `Não consegui ler ${p.n === "1" ? "1 arquivo" : `${p.n} arquivos`} deste lote: não lancei. Confira no grupo e lance no SIGO.`,
 };
 
 /** Os campos entre chaves são saneados e cortados em 80 caracteres. */
@@ -2906,6 +2910,8 @@ async function montarFundoFixo(
     lancaveis = lancaveis.slice(0, MAX_GASTOS);
   }
   let semValorAvisado = false;
+  /** 0192: a foto não lida que ia junto do gasto único e o gasto não saiu (sem valor, repetido): o aviso dele já fala */
+  const naoLidosDoGasto = new Set<number>();
   const avisarSemValor = (i: ItemMontagem | null) => {
     if (semValorAvisado) return;
     semValorAvisado = true;
@@ -3016,6 +3022,7 @@ async function montarFundoFixo(
     if (desp.resumo.a_completar) {
       avisarSemValor(principal);
       guardarNotas([...g.notas, ...notasSemValor]);
+      if (um) for (const x of c.Onl) naoLidosDoGasto.add(x.indice);
       continue;
     }
     const data = dataDoGasto(
@@ -3025,6 +3032,7 @@ async function montarFundoFixo(
     );
     if (repetido(desp, data, true)) {
       guardarNotas([...g.notas, ...notasSemValor]);
+      if (um) for (const x of c.Onl) naoLidosDoGasto.add(x.indice);
       continue;
     }
     if (g.valorNota !== null) {
@@ -3082,6 +3090,7 @@ async function montarFundoFixo(
       fechar(desp, dataMsg, desp.p_despesa.forma_pagamento, false);
       despesas.push(desp);
     }
+    if (!despesas.includes(desp)) for (const x of c.Onl) naoLidosDoGasto.add(x.indice);
   } else if (soTexto && c.P && !c.Pd) avisosLote.push(criarAviso("fundo_fixo_so_pago"));
 
   // 0191 (§7.15): o documento a pagar e o comprovante que não viraram anexo de um gasto lançado (sem prova de
@@ -3099,6 +3108,21 @@ async function montarFundoFixo(
     arquivosGuardados.add(sha);
     documentos.push(planoRetido(i, c.A.includes(i) ? "boleto" : "comprovante"));
   }
+  // 0192: o arquivo que a IA não leu e não foi anexo de um gasto sai do Storage sem ser lançado: o grupo fica sabendo
+  // (no lote nao_lido a ponte já diz "Não consegui ler" e não mostra os avisos do lote). Cada arquivo conta uma vez
+  // (SHA-256); não conta a cópia de bytes que o lote leu, anexou ou guardou, nem a foto do gasto único que não saiu
+  // (o aviso do gasto já diz o que fazer): o grupo nunca é chamado a lançar à mão o que já está no SIGO
+  const conhecidos = new Set<string>(arquivosGuardados);
+  for (const i of c.arquivos)
+    if (i.estado === "lido" && i.arquivo) conhecidos.add(i.arquivo.sha256);
+  const naoLidos = new Set<string>();
+  for (const i of c.Onl) {
+    if (anexados.has(i.indice) || naoLidosDoGasto.has(i.indice)) continue;
+    const sha = i.arquivo?.sha256;
+    if (!sha || !conhecidos.has(sha)) naoLidos.add(sha ?? `item ${i.indice}`);
+  }
+  if (naoLidos.size > 0)
+    avisosLote.push(criarAviso("fundo_fixo_nao_lido", { n: String(naoLidos.size) }));
 
   // o que não virou anexo nem documento sai do Storage; comprovante, conversa e outro ficam só com a classe (T19)
   const docsItens = new Set(documentos.map((d) => d.indice));
