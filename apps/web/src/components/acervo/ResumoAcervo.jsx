@@ -86,7 +86,8 @@ export default function ResumoAcervo({
   );
   const usaBiblioteca = daBiblioteca.length > 0;
 
-  // certidões / cadastros vencidos ou vencendo em até 30 dias
+  // certidões / cadastros vencidos ou vencendo em até 30 dias. Da biblioteca, só os que vencem: os
+  // vencidos ficam no histórico da aba "Documentos e certidões" (dono 17/12)
   const validades = useMemo(() => {
     const out = [];
     const certidoes = usaBiblioteca
@@ -99,7 +100,8 @@ export default function ResumoAcervo({
         : [];
     for (const c of certidoes) {
       const s = statusValidade(c?.validade);
-      if (s && s.status !== "ok") out.push({ nome: c.tipo || c.numero || "Certidão", ...s });
+      if (!s || s.status === "ok" || (usaBiblioteca && s.status === "vencida")) continue;
+      out.push({ nome: c.tipo || c.numero || "Certidão", ...s });
     }
     for (const c of Array.isArray(perfil?.cadastros) ? perfil.cadastros : []) {
       const s = statusValidade(c?.validade);

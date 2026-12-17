@@ -9,6 +9,7 @@ import {
   substituidoPadrao,
   validarDocumento,
   versoesAnteriores,
+  separarPorValidade,
 } from "./habilitacao-documentos";
 
 const HOJE = "2026-10-13";
@@ -223,5 +224,28 @@ describe("rótulo e situação (mesmas regras do servidor)", () => {
   it("rotuloDoTipo e situacaoDaValidade", () => {
     expect(rotuloDoTipo("cnd_federal")).toBe("CND Federal (Receita/PGFN)");
     expect(situacaoDaValidade("2026-10-12", HOJE)).toEqual({ situacao: "vencido", dias: -1 });
+  });
+});
+
+describe("separarPorValidade", () => {
+  const docs = [
+    { id: "ok", ativo: true, validade: "2027-03-04" },
+    { id: "logo", ativo: true, validade: "2026-12-20" },
+    { id: "hoje", ativo: true, validade: "2026-12-17" },
+    { id: "sem", ativo: true, validade: null },
+    { id: "v1", ativo: true, validade: "2024-03-31" },
+    { id: "v2", ativo: true, validade: "2025-09-23" },
+    { id: "hist", ativo: false, validade: "2026-10-28" },
+    null,
+  ];
+
+  it("na lista ficam os sem validade e os que ainda valem (inclusive o que vence hoje)", () => {
+    const { validos } = separarPorValidade(docs, "2026-12-17");
+    expect(validos.map((d) => d.id)).toEqual(["ok", "logo", "hoje", "sem"]);
+  });
+
+  it("os vencidos vão para o histórico, do mais recente para o mais antigo; inativos ficam de fora", () => {
+    const { vencidos } = separarPorValidade(docs, "2026-12-17");
+    expect(vencidos.map((d) => d.id)).toEqual(["v2", "v1"]);
   });
 });

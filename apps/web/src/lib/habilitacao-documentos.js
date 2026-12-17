@@ -121,6 +121,22 @@ export function pacoteDoMes(docs, hojeISO) {
   return { vencidos: vencidos.sort(porValidade), vencem: vencem.sort(porValidade) };
 }
 
+/**
+ * Os ativos divididos pela validade (dono 17/12: "só fica visível o que está dentro da validade").
+ * validos = sem validade ou ainda não vencidos (ficam na lista); vencidos = vão para a seção
+ * "Vencidos — histórico", do mais recente para o mais antigo, de onde sobe a versão nova.
+ */
+export function separarPorValidade(docs, hojeISO) {
+  const validos = [];
+  const vencidos = [];
+  for (const d of docs || []) {
+    if (!d || d.ativo === false) continue;
+    if (situacaoDaValidade(d.validade, hojeISO).situacao === "vencido") vencidos.push(d);
+    else validos.push(d);
+  }
+  return { validos, vencidos: vencidos.sort((a, b) => porValidade(b, a)) };
+}
+
 /** Tipo de documento único com exatamente 1 ativo → o id dele (a versão nova o substitui); senão null. */
 export function substituidoPadrao(tipo, docs) {
   if (!tipoDocumento(tipo)?.unico) return null;

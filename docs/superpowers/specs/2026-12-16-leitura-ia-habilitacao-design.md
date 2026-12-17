@@ -160,8 +160,13 @@ há migração.**
   em "Nenhum" e a pessoa escolhe, se quiser.
 - Antes de gravar, a linha mostra: "Vai substituir: CND Municipal de Araxá, válida até 10/01/2027 (fica
   no histórico)".
-- **Histórico ("Mostrar versões anteriores"):** cada versão antiga mostra "substituída em DD/MM/AAAA",
-  que é o `created_at` da versão que a substituiu, e a lista vai da mais recente para a mais antiga.
+- **Histórico em cada documento** (botão "Histórico (N)" no próprio documento): cada versão antiga
+  mostra "substituída em DD/MM/AAAA", que é o `created_at` da versão que a substituiu, e a lista vai
+  da mais recente para a mais antiga.
+- **Só fica à vista o que está dentro da validade** (dono 17/12): a lista mostra os documentos sem
+  validade ou ainda válidos; o topo avisa só o que vence em 30 dias. Os vencidos sem versão nova vão
+  para a seção "Vencidos — histórico" (fechada, no fim da aba), cada um com "Nova versão". O Resumo
+  também deixa de listar os vencidos da biblioteca. Nada muda no banco: é só a tela.
 
 ## 4. Erros
 

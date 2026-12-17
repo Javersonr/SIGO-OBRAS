@@ -7,13 +7,13 @@ import {
   IDS_TIPO_DOCUMENTO,
   pacoteDoMes,
   rotuloDoTipo,
+  separarPorValidade,
   tipoDocumento,
   versoesAnteriores,
 } from "@/lib/habilitacao-documentos";
 import { datasDeSubstituicao } from "@/lib/habilitacao-leitura-ia";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
@@ -23,6 +23,7 @@ import {
   Eye,
   Files,
   FolderOpen,
+  History,
   Pencil,
   Plus,
   Search,
@@ -64,35 +65,23 @@ function ItemPacote({ doc, verbo, podeEditar, onNovaVersao }) {
   );
 }
 
-/** Topo da aba: o que venceu e o que vence em 30 dias (só documentos ativos com validade). */
+/**
+ * Topo da aba: o que vence nos próximos 30 dias. Os vencidos não aparecem aqui (dono 17/12: só fica
+ * à vista o que está dentro da validade); eles ficam na seção "Vencidos — histórico", no fim.
+ */
 function PacoteDoMes({ pacote, haDocumentos, podeEditar, onNovaVersao }) {
-  const { vencidos, vencem } = pacote;
-  if (vencidos.length === 0 && vencem.length === 0) {
+  const { vencem } = pacote;
+  if (vencem.length === 0) {
     if (!haDocumentos) return null;
     return (
       <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
         <CheckCircle2 className="h-4 w-4 flex-shrink-0" />
-        Nenhum documento vencido nem vencendo nos próximos 30 dias.
+        Nenhum documento vencendo nos próximos 30 dias.
       </div>
     );
   }
   return (
     <div className="space-y-2">
-      {vencidos.length > 0 && (
-        <Aviso cor="red" icon={Clock} titulo="Vencidos: renove antes da próxima licitação">
-          <ul className="mt-1 space-y-1.5">
-            {vencidos.map((d) => (
-              <ItemPacote
-                key={d.id}
-                doc={d}
-                verbo="venceu em"
-                podeEditar={podeEditar}
-                onNovaVersao={onNovaVersao}
-              />
-            ))}
-          </ul>
-        </Aviso>
-      )}
       {vencem.length > 0 && (
         <Aviso cor="amber" icon={Clock} titulo="Vencem nos próximos 30 dias">
           <ul className="mt-1 space-y-1.5">
@@ -137,7 +126,7 @@ function LinhaVersao({ doc, substituidaEm, onVer }) {
   );
 }
 
-/** Um documento ativo da biblioteca (e, se pedido, as versões que ele substituiu). */
+/** Um documento ativo da biblioteca, com o botão "Histórico" das versões que ele substituiu. */
 function LinhaDocumento({
   doc,
   versoes,
@@ -148,6 +137,7 @@ function LinhaDocumento({
   onEditar,
   onExcluir,
 }) {
+  const [abrirHistorico, setAbrirHistorico] = useState(false);
   const datas = datasDeSubstituicao(doc, versoes);
   const detalhes = [doc.numero ? `nº ${doc.numero}` : null, doc.orgao_emissor || null]
     .filter(Boolean)
@@ -164,6 +154,17 @@ function LinhaDocumento({
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             {doc.emissao && <span>Emissão {fmtData(doc.emissao)}</span>}
             <SeloValidade validade={doc.validade} hoje={hoje} />
+            {versoes.length > 0 && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                aria-expanded={abrirHistorico}
+                onClick={() => setAbrirHistorico((v) => !v)}
+              >
+                <History className="h-3.5 w-3.5" />
+                {abrirHistorico ? "Esconder histórico" : `Histórico (${versoes.length})`}
+              </button>
+            )}
           </div>
         </div>
         <div className="flex flex-shrink-0 flex-wrap items-center gap-1">
@@ -210,7 +211,7 @@ function LinhaDocumento({
           )}
         </div>
       </div>
-      {versoes.length > 0 && (
+      {abrirHistorico && versoes.length > 0 && (
         <ul className="ml-4 mt-2 space-y-1 border-l-2 border-slate-200 pl-3">
           {versoes.map((v, i) => (
             <LinhaVersao key={v.id} doc={v} substituidaEm={datas[i]} onVer={onVer} />
@@ -237,7 +238,7 @@ export default function DocumentosHabilitacao({
   erroCarga = false,
 }) {
   const [busca, setBusca] = useState("");
-  const [mostrarVersoes, setMostrarVersoes] = useState(false);
+  const [mostrarVencidos, setMostrarVencidos] = useState(false);
   const [gaveta, setGaveta] = useState(null); // { editar } | { substituir } | {} (novo) | null
   const [envioLote, setEnvioLote] = useState(false); // gaveta "Enviar vários"
   const [arquivoAberto, setArquivoAberto] = useState(null);
@@ -245,10 +246,17 @@ export default function DocumentosHabilitacao({
 
   const ativos = useMemo(() => documentos.filter((d) => d && d.ativo !== false), [documentos]);
   const pacote = useMemo(() => pacoteDoMes(documentos, hoje), [documentos, hoje]);
+  // só fica à vista o que está dentro da validade; os vencidos vão para a seção do fim
+  const { validos, vencidos } = useMemo(
+    () => separarPorValidade(documentos, hoje),
+    [documentos, hoje]
+  );
+  const passaNaBusca = (d) => matchBusca(busca, d.nome, d.numero, d.orgao_emissor);
+  const vencidosVisiveis = vencidos.filter(passaNaBusca);
 
-  // os ativos que passam na busca, em blocos por grupo (ordem dos tipos e depois o nome)
+  // os válidos que passam na busca, em blocos por grupo (ordem dos tipos e depois o nome)
   const blocos = useMemo(() => {
-    const visiveis = ativos
+    const visiveis = validos
       .filter((d) => matchBusca(busca, d.nome, d.numero, d.orgao_emissor))
       .sort(
         (a, b) =>
@@ -258,7 +266,7 @@ export default function DocumentosHabilitacao({
       ...g,
       docs: visiveis.filter((d) => (tipoDocumento(d.tipo)?.grupo ?? "outro") === g.id),
     })).filter((b) => b.docs.length > 0);
-  }, [ativos, busca]);
+  }, [validos, busca]);
 
   const ver = (doc) => setArquivoAberto({ url: doc.arquivo_ref, nome: doc.nome });
 
@@ -287,7 +295,7 @@ export default function DocumentosHabilitacao({
       {!erroCarga && (
         <PacoteDoMes
           pacote={pacote}
-          haDocumentos={ativos.length > 0}
+          haDocumentos={validos.length > 0}
           podeEditar={podeEditar}
           onNovaVersao={(doc) => setGaveta({ substituir: doc })}
         />
@@ -304,13 +312,6 @@ export default function DocumentosHabilitacao({
               className="pl-9"
             />
           </div>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <Checkbox
-              checked={mostrarVersoes}
-              onCheckedChange={(v) => setMostrarVersoes(v === true)}
-            />
-            Mostrar versões anteriores
-          </label>
           {podeEditar && (
             <Button variant="outline" onClick={() => setEnvioLote(true)}>
               <Files className="mr-1.5 h-4 w-4" /> Enviar vários
@@ -338,7 +339,11 @@ export default function DocumentosHabilitacao({
         </div>
       ) : blocos.length === 0 ? (
         <div className="rounded-xl bg-slate-50 py-10 text-center">
-          <p className="font-medium text-slate-500">Nenhum documento com esses termos</p>
+          <p className="font-medium text-slate-500">
+            {busca.trim()
+              ? "Nenhum documento dentro da validade com esses termos"
+              : "Nenhum documento dentro da validade"}
+          </p>
         </div>
       ) : (
         <div className="space-y-5">
@@ -352,7 +357,7 @@ export default function DocumentosHabilitacao({
                   <LinhaDocumento
                     key={doc.id}
                     doc={doc}
-                    versoes={mostrarVersoes ? versoesAnteriores(doc, documentos) : []}
+                    versoes={versoesAnteriores(doc, documentos)}
                     hoje={hoje}
                     podeEditar={podeEditar}
                     onVer={ver}
@@ -365,6 +370,46 @@ export default function DocumentosHabilitacao({
             </section>
           ))}
         </div>
+      )}
+
+      {/* Vencidos: fora da lista, fechados; cada um com o próprio histórico e a "Nova versão". */}
+      {!erroCarga && vencidosVisiveis.length > 0 && (
+        <section className="space-y-2">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between gap-2 border-b border-slate-200 pb-1 text-left text-sm font-semibold text-slate-500 hover:text-slate-700"
+            aria-expanded={mostrarVencidos}
+            onClick={() => setMostrarVencidos((v) => !v)}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <History className="h-4 w-4" /> Vencidos — histórico ({vencidosVisiveis.length})
+            </span>
+            <span className="text-xs font-medium">{mostrarVencidos ? "Esconder" : "Mostrar"}</span>
+          </button>
+          {mostrarVencidos && (
+            <>
+              <p className="text-xs text-slate-500">
+                Fora da validade. Para voltar a usar um deles, clique em "Nova versão" e envie o
+                documento atualizado.
+              </p>
+              <ul className="space-y-2">
+                {vencidosVisiveis.map((doc) => (
+                  <LinhaDocumento
+                    key={doc.id}
+                    doc={doc}
+                    versoes={versoesAnteriores(doc, documentos)}
+                    hoje={hoje}
+                    podeEditar={podeEditar}
+                    onVer={ver}
+                    onNovaVersao={(d) => setGaveta({ substituir: d })}
+                    onEditar={(d) => setGaveta({ editar: d })}
+                    onExcluir={excluir}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
       )}
 
       {/* Com a leitura da biblioteca em falha a aba mostra só o aviso de erro: sem o cartão de lembretes. */}
