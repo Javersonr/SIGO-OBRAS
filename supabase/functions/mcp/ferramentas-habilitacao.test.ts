@@ -67,7 +67,11 @@ const BIBLIOTECA = [
   doc("d6", "crf_fgts", { nome: "CRF setembro", validade: "2026-12-31", ativo: false }),
 ];
 
-const SESSAO_EDITAL = { extraido: { datas: { sessao: { data: "2026-11-05" } } } };
+/** O edital dos testes: exige balanço (parte econômica); os essenciais entram sempre. */
+const HABILITACAO_EDITAL = { economica: [{ tipo: "patrimonio_liquido" }] };
+const SESSAO_EDITAL = {
+  extraido: { datas: { sessao: { data: "2026-11-05" } }, habilitacao: HABILITACAO_EDITAL },
+};
 
 /** `licitacaoData` é a coluna oportunidade.licitacao_data (a "Sessão" da tela). */
 function cenario(
@@ -182,13 +186,15 @@ test("anexar_habilitacao: tipos filtra, e 'faltam' passa a ser dos tipos pedidos
     gravados.map((g) => g.p_origem),
     ["biblioteca:d1"]
   );
-  assert.deepEqual(s.faltam, [{ tipo: "alvara", rotulo: "Alvará de funcionamento" }]);
+  assert.deepEqual(s.faltam, [
+    { tipo: "alvara", rotulo: "Alvará de funcionamento", exigido_no_edital: false },
+  ]);
   assert.deepEqual(s.vencidos, []);
 });
 
-/** O aviso de quem parou por tempo: manda repetir com `tipos` = os tipos de nao_processados (senão recomeçaria). */
-const AVISO_AINDA_FALTAM = (n: number, tipos: string[]) =>
-  `Ainda faltam ${n} documento(s): chame anexar_habilitacao de novo com tipos = ${tipos.join(", ")} para continuar (o que já foi copiado não é duplicado).`;
+/** O aviso de quem parou por tempo: manda repetir só com os documentos que faltaram. */
+const AVISO_AINDA_FALTAM = (n: number) =>
+  `Ainda faltam ${n} documento(s): chame anexar_habilitacao de novo com documento_ids = os documento_id de nao_processados para continuar.`;
 
 /** Um relógio falso: cada consulta devolve o instante atual e avança `passoMs`. */
 const relogioFalso = (passoMs: number) => {
@@ -220,7 +226,7 @@ test("anexar_habilitacao: passados 45 s não INICIA mais cópias e devolve nao_p
   assert.deepEqual(s.nao_processados, [
     { documento_id: "d4", tipo: "balanco_dre", rotulo: "Balanço patrimonial e DRE" },
   ]);
-  assert.equal((s.avisos as string[])[0], AVISO_AINDA_FALTAM(1, ["balanco_dre"]));
+  assert.equal((s.avisos as string[])[0], AVISO_AINDA_FALTAM(1));
   // não é falha e não vira "falta": o documento existe, só não foi copiado agora
   assert.deepEqual(s.falhas, []);
   assert.ok(!(s.faltam as { tipo: string }[]).some((f) => f.tipo === "balanco_dre"));
@@ -248,32 +254,7 @@ test("anexar_habilitacao: com o relógio já estourado ainda copia UM documento 
     (s.nao_processados as { documento_id: string }[]).map((n) => n.documento_id),
     ["d3", "d4"]
   );
-  assert.equal(
-    (s.avisos as string[])[0],
-    AVISO_AINDA_FALTAM(2, ["contrato_social", "balanco_dre"])
-  );
-});
-
-test("anexar_habilitacao: o aviso lista os tipos de nao_processados UMA vez cada, na ordem em que seriam copiados", async () => {
-  // dois documentos do mesmo tipo (balanco_dre) ficam para trás: o tipo aparece uma só vez no aviso
-  const { deps } = cenario([...BIBLIOTECA, doc("d7", "balanco_dre", { nome: "Balanço 2024" })]);
-  deps.relogio = relogioFalso(50_000);
-  const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, deps));
-  assert.deepEqual(
-    (s.nao_processados as { documento_id: string; tipo: string }[]).map((n) => [
-      n.documento_id,
-      n.tipo,
-    ]),
-    [
-      ["d3", "contrato_social"],
-      ["d7", "balanco_dre"],
-      ["d4", "balanco_dre"],
-    ]
-  );
-  assert.equal(
-    (s.avisos as string[])[0],
-    AVISO_AINDA_FALTAM(3, ["contrato_social", "balanco_dre"])
-  );
+  assert.equal((s.avisos as string[])[0], AVISO_AINDA_FALTAM(2));
 });
 
 test("anexar_habilitacao: dentro dos 45 s copia tudo e nao_processados nem aparece; 45 s redondos ainda valem", async () => {
@@ -305,81 +286,198 @@ test("anexar_habilitacao: dentro dos 45 s copia tudo e nao_processados nem apare
 });
 
 const idsDe = (lista: unknown) => (lista as { documento_id: string }[]).map((n) => n.documento_id);
-/** Os tipos de nao_processados, sem repetir, na ordem (é o que o aviso manda passar em `tipos`). */
-const tiposPendentesDe = (s: Record<string, unknown>) => [
-  ...new Set((s.nao_processados as { tipo: string }[]).map((n) => n.tipo)),
-];
 
-test("anexar_habilitacao: repetir com tipos = os de nao_processados CONTINUA de onde parou, com o MESMO relógio lento, e termina", async () => {
-  const m = cenario();
-  // o MESMO relógio lento nas duas chamadas (25 s por consulta): cada chamada copia 2 documentos e deixa o resto
-  m.deps.relogio = relogioFalso(25_000);
-  const primeira = sc(
-    await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, m.deps)
-  );
-  assert.deepEqual(idsDe(primeira.anexados), ["d1", "d3"]);
-  assert.deepEqual(idsDe(primeira.nao_processados), ["d4"]);
-  // a 2ª chamada, com tipos = os pendentes e o mesmo relógio, processa o que faltava e não deixa nada para trás
-  const segunda = sc(
-    await ferramenta("anexar_habilitacao").executar(
-      { oportunidade_id: OP, tipos: tiposPendentesDe(primeira) },
-      m.deps
-    )
-  );
-  assert.deepEqual(idsDe(segunda.anexados), ["d4"]);
-  assert.ok(!("nao_processados" in segunda));
-  assert.ok(!(segunda.avisos as string[]).some((a) => a.startsWith("Ainda faltam")));
-  // cada documento foi copiado UMA vez: a 2ª chamada não refez d1 nem d3
-  assert.deepEqual(
-    m.gravados.map((g) => g.p_origem),
-    ["biblioteca:d1", "biblioteca:d3", "biblioteca:d4"]
-  );
-});
-
-test("anexar_habilitacao: repetir SEM tipos recomeça do mesmo ponto (é por isso que o aviso manda passar os tipos)", async () => {
-  const m = cenario();
-  m.deps.relogio = relogioFalso(25_000);
-  const executar = () =>
-    ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, m.deps).then(sc);
-  const primeira = await executar();
-  const segunda = await executar();
-  // a mesma ordem, o mesmo corte: d4 nunca sai de nao_processados
-  assert.deepEqual(idsDe(primeira.nao_processados), ["d4"]);
-  assert.deepEqual(idsDe(segunda.nao_processados), ["d4"]);
-  assert.deepEqual(
-    m.gravados.map((g) => g.p_origem),
-    ["biblioteca:d1", "biblioteca:d3", "biblioteca:d1", "biblioteca:d3"]
-  );
-});
-
-test("anexar_habilitacao: seguindo o aviso (tipos = os pendentes) a repetição sempre avança e termina, mesmo com um documento por chamada", async () => {
-  const m = cenario();
-  m.deps.relogio = relogioFalso(50_000);
-  let tipos: string[] | undefined;
-  let chamadas = 0;
-  let s: Record<string, unknown>;
-  do {
-    s = sc(
-      await ferramenta("anexar_habilitacao").executar(
-        { oportunidade_id: OP, ...(tipos ? { tipos } : {}) },
-        m.deps
-      )
+test("anexar_habilitacao: repetir com documento_ids = os de nao_processados continua de onde parou e termina, mesmo com um documento por chamada", async () => {
+  // dois do mesmo tipo (o edital foi resolvido com `tipos`): a continuação não refaz o começo do tipo
+  const docs = [
+    doc(D(1), "crf_fgts"),
+    doc(D(2), "balanco_dre", { nome: "Balanço 2024" }),
+    doc(D(3), "balanco_dre", { nome: "Balanço 2025" }),
+  ];
+  for (const [passo, chamadasEsperadas] of [
+    [25_000, 2],
+    [50_000, 3],
+  ]) {
+    const m = cenario(docs);
+    // o MESMO relógio lento em todas as chamadas
+    m.deps.relogio = relogioFalso(passo);
+    let args: Record<string, unknown> = { tipos: ["crf_fgts", "balanco_dre"] };
+    let s: Record<string, unknown>;
+    let chamadas = 0;
+    do {
+      s = await chamarHabilitacao(m, args);
+      chamadas++;
+      args = { documento_ids: "nao_processados" in s ? idsDe(s.nao_processados) : [] };
+    } while ("nao_processados" in s && chamadas < 6);
+    assert.equal(chamadas, chamadasEsperadas);
+    assert.ok(!avisosDe(s).some((a) => a.startsWith("Ainda faltam")));
+    // cada documento foi copiado UMA vez, na ordem de sempre
+    assert.deepEqual(
+      m.gravados.map((g) => g.p_origem),
+      [1, 2, 3].map((n) => `biblioteca:${D(n)}`)
     );
-    chamadas++;
-    tipos = "nao_processados" in s ? tiposPendentesDe(s) : undefined;
-  } while (tipos && chamadas < 6);
-  assert.equal(chamadas, 3, "d1; depois d3; depois d4");
-  assert.ok(!("nao_processados" in s));
-  assert.deepEqual(
-    m.gravados.map((g) => g.p_origem),
-    ["biblioteca:d1", "biblioteca:d3", "biblioteca:d4"]
-  );
+  }
 });
 
-test("anexar_habilitacao: a descrição manda repetir com tipos = os tipos de nao_processados", () => {
+test("anexar_habilitacao: a descrição diz o que é copiado sem escolha, manda perguntar e como continuar", () => {
   const { description } = ferramenta("anexar_habilitacao").def;
+  assert.match(description, /anexa só o que a análise do edital exige e as certidões essenciais/);
+  assert.match(description, /pergunte ao usuário quais anexar/);
   assert.match(description, /passar de 45 s/);
-  assert.match(description, /chame de novo com tipos = os tipos de nao_processados/);
+  assert.match(description, /documento_ids = os documento_id de nao_processados/);
+});
+
+// ─── escopo: só o que o edital pede; o resto o usuário escolhe ──────────────────────────────────
+
+test("anexar_habilitacao: sem escolha, só o exigido e os essenciais; tipo repetido e 'outro' não são copiados", async () => {
+  const docs = [
+    doc(D(1), "crf_fgts"),
+    doc(D(2), "contrato_social", { nome: "1ª alteração", numero: "111" }),
+    doc(D(3), "contrato_social", { nome: "Consolidado", validade: "2026-10-20" }),
+    doc(D(4), "alvara"),
+    doc(D(5), "outro", { nome: "Documento pessoal" }),
+  ];
+  const m = cenario(docs);
+  const s = await chamarHabilitacao(m);
+  assert.deepEqual(
+    m.gravados.map((g) => g.p_origem),
+    [`biblioteca:${D(1)}`]
+  );
+  assert.deepEqual(s.escolher, [
+    {
+      tipo: "contrato_social",
+      rotulo: "Contrato social e alterações",
+      exigido_no_edital: false,
+      documentos: [
+        {
+          documento_id: D(2),
+          nome: "1ª alteração",
+          numero: "111",
+          validade: null,
+          vence_antes_da_sessao: false,
+          ja_anexado: false,
+        },
+        {
+          documento_id: D(3),
+          nome: "Consolidado",
+          numero: null,
+          validade: "2026-10-20",
+          vence_antes_da_sessao: true,
+          ja_anexado: false,
+        },
+      ],
+    },
+  ]);
+  assert.ok(avisosDe(s).some((a) => /^Não copiei 1 tipo em que é preciso escolher/.test(a)));
+  // nem o alvará (o edital não pediu) nem o documento pessoal aparecem
+  assert.ok(!JSON.stringify(s).includes("Documento pessoal") && !JSON.stringify(s).includes(D(4)));
+  // o balanço que o edital exige falta de verdade; a CND que ele não pediu é só recomendada
+  const faltam = s.faltam as { tipo: string; exigido_no_edital: boolean }[];
+  assert.equal(faltam.find((f) => f.tipo === "balanco_dre")?.exigido_no_edital, true);
+  assert.equal(faltam.find((f) => f.tipo === "cnd_federal")?.exigido_no_edital, false);
+});
+
+test("anexar_habilitacao: 'outro' volta para escolher mesmo pedido em tipos; documento_ids copia o escolhido", async () => {
+  const docs = [doc(D(1), "outro", { nome: "Licença" }), doc(D(2), "outro", { nome: "Pessoal" })];
+  const pedido = cenario(docs);
+  const s = await chamarHabilitacao(pedido, { tipos: ["outro"] });
+  assert.equal(pedido.gravados.length, 0);
+  assert.deepEqual(
+    (s.escolher as { tipo: string; documentos: unknown[] }[]).map((e) => [
+      e.tipo,
+      e.documentos.length,
+    ]),
+    [["outro", 2]]
+  );
+  const escolhido = cenario(docs);
+  const c = await chamarHabilitacao(escolhido, { documento_ids: [D(1).toUpperCase(), D(1)] });
+  assert.deepEqual(idsDe(c.anexados), [D(1)]);
+  assert.deepEqual([c.escolher, c.faltam], [[], []]);
+});
+
+test("anexar_habilitacao: documento_ids inválidos, demais ou junto com tipos → validacao, nada lido", async () => {
+  for (const args of [
+    { documento_ids: [] },
+    { documento_ids: "x" },
+    { documento_ids: ["d1"] },
+    { documento_ids: Array.from({ length: 61 }, () => D(1)) },
+    { documento_ids: [D(1)], tipos: ["crf_fgts"] },
+  ]) {
+    const { deps, fake } = cenario();
+    const r = await ferramenta("anexar_habilitacao").executar(
+      { oportunidade_id: OP, ...args },
+      deps
+    );
+    assert.equal(sc(r).motivo, "validacao", JSON.stringify(args).slice(0, 60));
+    assert.equal(fake.chamadas.length, 0);
+  }
+});
+
+test("anexar_habilitacao: sem a análise do edital, usa só os essenciais e avisa; exigido_no_edital fica nulo", async () => {
+  const docs = [doc(D(1), "crf_fgts"), doc(D(2), "balanco_dre")];
+  const m = cenario(docs, null);
+  const s = await chamarHabilitacao(m);
+  assert.deepEqual(idsDe(s.anexados), [D(1)]);
+  assert.ok(avisosDe(s).includes(SEM_EXIGENCIAS));
+  assert.ok(
+    (s.faltam as { exigido_no_edital: unknown }[]).every((f) => f.exigido_no_edital === null)
+  );
+  // quem escolheu os documentos não precisa da análise
+  const escolhido = await chamarHabilitacao(cenario(docs, null), { documento_ids: [D(2)] });
+  assert.ok(!avisosDe(escolhido).includes(SEM_EXIGENCIAS));
+});
+
+test("anexar_habilitacao: o que já está na pasta e não mudou não é copiado de novo; o que mudou na biblioteca, sim", async () => {
+  const docs = [
+    // copiado em 01/10; o documento não mudou desde setembro
+    doc(D(1), "crf_fgts", { updated_at: "2026-09-01T12:00:00+00:00", validade: "2026-10-20" }),
+    // a certidão foi trocada na biblioteca depois da cópia
+    doc(D(2), "cnd_federal", { updated_at: "2026-10-05T12:00:00+00:00" }),
+    // sem data de mudança: na dúvida, copia
+    doc(D(3), "cartao_cnpj"),
+  ];
+  const criada = { created_at: "2026-10-01T12:00:00+00:00" };
+  const m = cenarioCopias({
+    docs,
+    arquivos: [
+      copia(1, `biblioteca:${D(1)}`, criada),
+      // movida de pasta hoje: não prova que a cópia é a versão nova
+      copia(2, `biblioteca:${D(2)}`, { ...criada, pasta: "Credenciamento" }),
+      copia(3, `biblioteca:${D(3)}`, criada),
+    ],
+  });
+  const s = await chamarHabilitacao(m);
+  assert.deepEqual(
+    m.gravados.map((g) => g.p_origem),
+    [`biblioteca:${D(2)}`, `biblioteca:${D(3)}`]
+  );
+  assert.deepEqual(s.ja_anexados, [
+    {
+      documento_id: D(1),
+      tipo: "crf_fgts",
+      rotulo: "CRF do FGTS",
+      nome: "Cópia 1.pdf",
+      validade: "2026-10-20",
+      arquivo_id: copia(1, null).id,
+      vence_antes_da_sessao: true,
+    },
+  ]);
+  // o que já estava lá também conta no aviso de vencimento antes da sessão
+  assert.match(avisosDe(s)[0], /^1 documento vence antes da sessão/);
+});
+
+test("anexar_habilitacao: num tipo com vários, a escolha que já está na pasta vale: não pergunta de novo", async () => {
+  const m = cenarioCopias({
+    docs: [
+      doc(D(1), "contrato_social", { updated_at: "2026-09-01T12:00:00Z" }),
+      doc(D(2), "contrato_social", { updated_at: "2026-09-01T12:00:00Z" }),
+    ],
+    arquivos: [copia(2, `biblioteca:${D(2)}`, { created_at: "2026-10-01T12:00:00Z" })],
+  });
+  const s = await chamarHabilitacao(m);
+  assert.deepEqual([s.anexados, s.escolher], [[], []]);
+  assert.deepEqual(idsDe(s.ja_anexados), [D(2)]);
+  assert.equal(m.gravados.length, 0);
 });
 
 test("anexar_habilitacao: tipo fora da lista → validacao, nada lido", async () => {
@@ -426,7 +524,10 @@ test("anexar_habilitacao: mais de 60 documentos válidos → muitos_documentos, 
     doc(`d${i}`, "balanco_dre")
   );
   const { deps, gravados } = cenario(docs);
-  const r = await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, deps);
+  const r = await ferramenta("anexar_habilitacao").executar(
+    { oportunidade_id: OP, tipos: ["balanco_dre"] },
+    deps
+  );
   assert.equal(sc(r).motivo, "muitos_documentos");
   assert.equal(sc(r).total, 61);
   assert.equal(gravados.length, 0);
@@ -587,8 +688,8 @@ test("anexar_habilitacao: tipo repetido no pedido conta uma vez só, na ordem do
     )
   );
   assert.deepEqual(s.faltam, [
-    { tipo: "procuracao", rotulo: "Procuração" },
-    { tipo: "alvara", rotulo: "Alvará de funcionamento" },
+    { tipo: "procuracao", rotulo: "Procuração", exigido_no_edital: false },
+    { tipo: "alvara", rotulo: "Alvará de funcionamento", exigido_no_edital: false },
   ]);
   assert.deepEqual(
     gravados.map((g) => g.p_origem),
@@ -628,10 +729,13 @@ test("anexar_habilitacao: ref de outra empresa, de outro bucket ou com .. → fa
     doc("d2", "cndt_trabalhista", { arquivo_ref: `certificados/${E}/2026/10/d2.pdf` }),
     doc("d3", "cartao_cnpj", { arquivo_ref: `habilitacao/${E}/../${OUTRA}/d3.pdf` }),
     doc("d4", "alvara", { arquivo_ref: `anexos-oportunidade/${E}/2026/10/d4.pdf` }),
-    doc("d5", "outro", { arquivo_ref: "" }),
+    doc("d5", "procuracao", { arquivo_ref: "" }),
   ];
   const { deps, fake, gravados } = cenario(docs);
-  const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, deps));
+  const tipos = docs.map((d) => d.tipo);
+  const s = sc(
+    await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP, tipos }, deps)
+  );
   assert.deepEqual(
     (s.falhas as { documento_id: string; motivo: string }[]).map((f) => [f.documento_id, f.motivo]),
     ["d1", "d2", "d3", "d4", "d5"].map((id) => [id, "arquivo_fora_da_empresa"])
@@ -657,7 +761,10 @@ test("anexar_habilitacao: ZIP com nome .pdf, arquivo vazio e arquivo sumido vira
   fake.objetos.delete(docs[2].arquivo_ref);
   fake.objetos.set(docs[3].arquivo_ref, PNG);
   fake.objetos.set(docs[4].arquivo_ref, JPG);
-  const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, deps));
+  const tipos = docs.map((d) => d.tipo);
+  const s = sc(
+    await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP, tipos }, deps)
+  );
   assert.deepEqual(
     (s.falhas as { documento_id: string; motivo: string }[]).map((f) => [f.documento_id, f.motivo]),
     [
@@ -707,13 +814,14 @@ test("anexar_habilitacao: 60 documentos válidos passam e vencido não conta no 
     doc(`d${i}`, "balanco_dre")
   );
   const ok = cenario([...sessenta, doc("v1", "alvara", { validade: "2026-01-01" })]);
-  const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, ok.deps));
+  const args = { oportunidade_id: OP, tipos: ["balanco_dre", "alvara"] };
+  const s = sc(await ferramenta("anexar_habilitacao").executar(args, ok.deps));
   assert.equal((s.anexados as unknown[]).length, 60);
   assert.equal((s.vencidos as unknown[]).length, 1);
   assert.equal(ok.gravados.length, 60);
 
   const demais = cenario([...sessenta, doc("d60", "balanco_dre")]);
-  const r = await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, demais.deps);
+  const r = await ferramenta("anexar_habilitacao").executar(args, demais.deps);
   assert.equal(r.resultado.isError, true);
   assert.deepEqual(
     [sc(r).motivo, sc(r).total, sc(r).limite],
@@ -725,28 +833,30 @@ test("anexar_habilitacao: 60 documentos válidos passam e vencido não conta no 
 
 test("anexar_habilitacao: nome que ficaria vazio usa o rótulo do tipo, e a gravação é aceita", async () => {
   const docs = [
-    doc("d1", "outro", { nome: "  ​ " }),
-    doc("d2", "cnd_federal", { nome: "‮" }),
-    doc("d3", "contrato_social", { nome: null }),
+    doc(D(1), "outro", { nome: "  ​ " }),
+    doc(D(2), "cnd_federal", { nome: "‮" }),
+    doc(D(3), "contrato_social", { nome: null }),
   ];
   const { deps, gravados } = cenario(docs);
-  const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, deps));
+  const documento_ids = docs.map((d) => d.id);
+  const s = sc(
+    await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP, documento_ids }, deps)
+  );
   assert.deepEqual(s.falhas, []);
   assert.deepEqual(
     (s.anexados as { documento_id: string; nome: string }[]).map((a) => [a.documento_id, a.nome]),
     [
-      ["d2", "CND Federal (Receita-PGFN).pdf"],
-      ["d3", "Contrato social e alterações.pdf"],
-      ["d1", "Outro.pdf"],
+      [D(2), "CND Federal (Receita-PGFN).pdf"],
+      [D(3), "Contrato social e alterações.pdf"],
+      [D(1), "Outro.pdf"],
     ]
   );
   assert.equal(gravados.length, 3);
 });
 
 test("anexar_habilitacao: documento do tipo 'outro' usa só o nome; nome com barra e caracteres proibidos é saneado", async () => {
-  const docs = [doc("d1", "outro", { nome: 'Atestado: A/B "teste"' })];
-  const { deps } = cenario(docs);
-  const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, deps));
+  const docs = [doc(D(1), "outro", { nome: 'Atestado: A/B "teste"' })];
+  const s = await chamarHabilitacao(cenario(docs), { documento_ids: [D(1)] });
   assert.deepEqual(
     (s.anexados as { nome: string }[]).map((a) => a.nome),
     ["Atestado- A-B -teste-.pdf"]
@@ -813,13 +923,17 @@ test("anexar_habilitacao: oportunidade some entre a leitura e a gravação → n
 
 const SEM_DATA =
   "A oportunidade não tem data de sessão futura: não conferi se algum documento vence antes dela.";
-const edital = (data: unknown) => ({ extraido: { datas: { sessao: { data } } } });
+const edital = (data: unknown) => ({
+  extraido: { datas: { sessao: { data } }, habilitacao: HABILITACAO_EDITAL },
+});
 const venceAntes = (s: Record<string, unknown>) =>
   (s.anexados as { documento_id: string; vence_antes_da_sessao: boolean }[]).map((a) => [
     a.documento_id,
     a.vence_antes_da_sessao,
   ]);
 const avisosDe = (s: Record<string, unknown>) => s.avisos as string[];
+const SEM_EXIGENCIAS =
+  "A oportunidade não tem as exigências de habilitação do edital gravadas: usei só as certidões essenciais. Grave a análise com criar_ou_atualizar_oportunidade e chame de novo.";
 const chamarHabilitacao = async (m: { deps: DepsFerramenta }, args: Record<string, unknown> = {}) =>
   sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP, ...args }, m.deps));
 
@@ -862,14 +976,30 @@ test("anexar_habilitacao: sem nenhuma data de sessão, avisa (uma vez) que não 
     doc("d2", "cndt_trabalhista", { validade: "2026-10-14" }),
     doc("d3", "cartao_cnpj"),
   ];
-  for (const analise of [null, {}, edital(null), edital("05/11/2026"), JSON.stringify({})]) {
+  for (const analise of [
+    null,
+    {},
+    edital(null),
+    edital("05/11/2026"),
+    JSON.stringify({}),
+    JSON.stringify(edital(null)),
+  ]) {
     const s = await chamarHabilitacao(cenario(docs, analise, null));
     assert.deepEqual(venceAntes(s), [
       ["d1", false],
       ["d2", false],
       ["d3", false],
     ]);
-    assert.deepEqual(avisosDe(s), [SEM_DATA], JSON.stringify(analise));
+    // sem as exigências do edital gravadas há também o aviso de que só os essenciais foram usados
+    assert.deepEqual(
+      avisosDe(s).filter((a) => a !== SEM_EXIGENCIAS),
+      [SEM_DATA],
+      JSON.stringify(analise)
+    );
+    assert.equal(
+      avisosDe(s).includes(SEM_EXIGENCIAS),
+      !JSON.stringify(analise ?? "").includes("patrimonio_liquido")
+    );
   }
 });
 
@@ -894,7 +1024,10 @@ test("anexar_habilitacao: validade igual à data da sessão NÃO vence antes del
     doc("d2", "cndt_trabalhista", { validade: "2026-11-04" }),
     doc("d3", "cartao_cnpj", { validade: "2026-11-06" }),
   ];
-  for (const m of [cenario(docs, edital("2026-11-05"), null), cenario(docs, null, "2026-11-05")]) {
+  for (const m of [
+    cenario(docs, edital("2026-11-05"), null),
+    cenario(docs, edital(null), "2026-11-05"),
+  ]) {
     const s = await chamarHabilitacao(m);
     assert.deepEqual(venceAntes(s), [
       ["d1", false],
@@ -1775,6 +1908,8 @@ test("anexar_acervo: erro inesperado num atestado vira erro_interno e os seguint
 test("MENSAGEM_DA_FALHA: um texto curto em português para cada motivo possível", () => {
   assert.deepEqual(MENSAGEM_DA_FALHA, {
     arquivo_fora_da_empresa: "O arquivo deste documento não está na pasta da empresa.",
+    fora_da_biblioteca:
+      "Este documento não está em vigor na biblioteca da empresa: foi substituído, removido ou o id está errado.",
     nao_encontrado: "O arquivo deste documento não foi encontrado no armazenamento.",
     tipo_nao_aceito: "O arquivo não é PDF, JPG ou PNG.",
     grande_demais: "O arquivo passa do limite de 50 MB.",
@@ -1815,7 +1950,9 @@ test("anexar_habilitacao: todo motivo de falha que a ferramenta produz traz a su
   m.fake.objetos.set(String(docs[3].arquivo_ref), new Uint8Array()); // m4: vazio
   const log = mock.method(console, "error", () => {});
   try {
-    const s = sc(await ferramenta("anexar_habilitacao").executar({ oportunidade_id: OP }, m.deps));
+    const FORA = "00000000-0000-4000-8000-0000000000e1"; // não está na biblioteca
+    const documento_ids = [...docs.map((d) => String(d.id)), FORA];
+    const s = await chamarHabilitacao(m, { documento_ids });
     const porId = Object.fromEntries(
       (s.falhas as { documento_id: string; motivo: string; mensagem: string }[]).map((f) => [
         f.documento_id,
@@ -1825,6 +1962,7 @@ test("anexar_habilitacao: todo motivo de falha que a ferramenta produz traz a su
     assert.deepEqual(
       Object.entries(porId).map(([id, f]) => [id, f.motivo]),
       [
+        [FORA, "fora_da_biblioteca"],
         [D(4), "vazio"],
         [D(5), "grande_demais"],
         [D(6), "storage"],
@@ -1850,8 +1988,8 @@ test("anexar_habilitacao: todo motivo de falha que a ferramenta produz traz a su
       (s.anexados as { documento_id: string }[]).map((a) => a.documento_id),
       [D(9)]
     );
-    // o resumo conta os 7 que não puderam ser copiados; o já assinado tem aviso próprio
-    assert.ok(avisosDe(s).includes("7 documentos não puderam ser copiados: veja falhas."));
+    // o resumo conta os 8 que não puderam ser copiados; o já assinado tem aviso próprio
+    assert.ok(avisosDe(s).includes("8 documentos não puderam ser copiados: veja falhas."));
     assert.ok(avisosDe(s).some((a) => /versão assinada/.test(a)));
   } finally {
     log.mock.restore();
@@ -3618,6 +3756,7 @@ test("checklist_habilitacao: análise gravada porém vazia (forma real do sanear
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 0,
+    no_portal: 0,
     sem_pendencia_do_sigo: true,
     pronto: true,
   });

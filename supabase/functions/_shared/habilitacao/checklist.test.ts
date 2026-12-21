@@ -218,6 +218,7 @@ test("montarChecklist: oportunidade vazia — tudo o que falta e os próximos pa
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 1,
+    no_portal: 0,
     sem_pendencia_do_sigo: false,
     pronto: false,
   });
@@ -286,6 +287,7 @@ test("montarChecklist: tudo anexado e assinado → pronto", () => {
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 0,
+    no_portal: 0,
     sem_pendencia_do_sigo: true,
     pronto: true,
   });
@@ -972,6 +974,7 @@ test("montarChecklist: só uma cópia antiga na pasta já basta para não estar 
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 0,
+    no_portal: 0,
     sem_pendencia_do_sigo: false,
     pronto: false,
   });
@@ -987,6 +990,7 @@ test("montarChecklist: só uma cópia antiga na pasta já basta para não estar 
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 0,
+    no_portal: 0,
     sem_pendencia_do_sigo: true,
     pronto: true,
   });
@@ -1010,6 +1014,7 @@ test("montarChecklist: só uma cópia antiga na pasta já basta para não estar 
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 0,
+    no_portal: 0,
     sem_pendencia_do_sigo: false,
     pronto: false,
   });
@@ -1802,6 +1807,7 @@ test("montarChecklist: qualquer exigência de habilitação faz a análise valer
     sem_atende: 0,
     atende_negativo: 0,
     conferir_a_mao: 0,
+    no_portal: 0,
     sem_pendencia_do_sigo: true,
     pronto: true,
   });

@@ -2,14 +2,16 @@
  * Checklist da habilitação de uma licitação (spec 2026-10-09 §4): cruza o que o edital exige com
  * os Arquivos da oportunidade e a biblioteca de documentos, e diz o que falta, o que está vencido e
  * o que falta assinar. O edital lido não tem lista estruturada de certidões e declarações: elas
- * ficam em habilitacao.outros_documentos (texto livre), que aqui é classificado por palavras-chave;
- * o que não for reconhecido volta como "verificar". Puro: sem Deno e sem import de URL.
+ * ficam em habilitacao.outros_documentos. Vale a marcação que o Claude mandou em cada item
+ * (marcacao-exigencia.ts); sem ela, o texto é classificado por palavras-chave, e o que não for
+ * reconhecido volta como "verificar". Puro: sem Deno e sem import de URL.
  *
  * Também guarda o núcleo da conferência das cópias da biblioteca que ficaram na pasta do envelope
  * (`copiasDaBiblioteca` e `conferirCopiasComOsAtivos`), usado por este checklist e pela ferramenta
  * `anexar_habilitacao`.
  */
 import { CATEGORIAS_EDITAL } from "../conector/envio-regras.ts";
+import { chaveDoItem } from "../documentos/declaracoes.ts";
 import { dataDaSessao } from "./data-sessao.ts";
 import {
   diasAte,
@@ -19,6 +21,7 @@ import {
   TIPOS_ESSENCIAIS,
   type DocumentoBiblioteca,
 } from "./documentos-regras.ts";
+import { lerMarcacao } from "./marcacao-exigencia.ts";
 
 const CATEGORIAS_DO_EDITAL = new Set<string>(CATEGORIAS_EDITAL);
 
@@ -253,6 +256,160 @@ export function classificarExigencia(descricao: unknown): {
   return { tipos: naOrdemDosTipos(tipos), declaracoes };
 }
 
+// ─── o que o edital exige ──────────────────────────────────────────────────────────────────────
+
+const TEM_DECLARACAO = /declarac/g;
+/** Palavras que não dizem QUAL é a declaração: não contam na comparação do título com a exigência. */
+const PALAVRAS_VAGAS = new Set(
+  "para pela pelo pelas pelos como conforme modelo anexo edital empresa licitante esta este desta deste sobre".split(
+    " "
+  )
+);
+/** A exigência que fala em dispensa ou renúncia pede outra declaração: o título tem de falar também. */
+const PALAVRAS_QUE_MUDAM_O_SENTIDO = ["dispensa", "renuncia"];
+
+const palavrasSignificativas = (texto: unknown): Set<string> =>
+  new Set(
+    semAcento(texto)
+      .split(/[^a-z0-9]+/)
+      .filter((p) => p.length >= 4 && !p.startsWith("declara") && !PALAVRAS_VAGAS.has(p))
+  );
+
+/**
+ * O título de uma declaração feita com o modelo do edital é o desta exigência? Na dúvida, não: a linha continua em
+ * "verificar", que é o lado seguro. O título precisa de ao menos duas palavras significativas, todas no texto da
+ * exigência.
+ */
+function tituloCobreTexto(titulo: string, exigencia: string): boolean {
+  const doTitulo = palavrasSignificativas(titulo);
+  if (doTitulo.size < 2) return false;
+  const daExigencia = palavrasSignificativas(exigencia);
+  return (
+    [...doTitulo].every((p) => daExigencia.has(p)) &&
+    PALAVRAS_QUE_MUDAM_O_SENTIDO.every((p) => !daExigencia.has(p) || doTitulo.has(p))
+  );
+}
+
+/** Um PDF de declaração que já está na oportunidade: a chave da origem e o título lido do nome do arquivo. */
+interface DeclaracaoNaPasta {
+  chave: string;
+  titulo: string;
+}
+
+interface LinhaExigida {
+  descricao: string;
+  pagina: number | null;
+  classificado_como: string[];
+  situacao: "coberto" | "verificar" | "no_portal";
+}
+
+interface ExigenciasDoEdital {
+  tipos: Set<string>;
+  declaracoes: Set<string>;
+  /** Título de cada declaração do modelo do edital que ainda não está na pasta (chave → título). */
+  titulosDoEdital: Map<string, string>;
+  linhas: LinhaExigida[];
+}
+
+/**
+ * O que a análise gravada do edital exige. Em cada linha de `outros_documentos` vale a marcação do Claude; o que ela
+ * não disse sai do reconhecimento por palavras. Regras de segurança:
+ *  - marcação com modelo que a empresa não tem é ignorada (`modelos` nulo = não confere);
+ *  - no portal só se marca declaração: `no_portal` em linha sem "declaração" é ignorado, e o documento reconhecido
+ *    na mesma linha continua exigido (o roteiro manda gravar uma exigência por linha);
+ *  - linha com documentos marcados que também cita uma declaração não reconhecida continua em "verificar".
+ */
+function lerExigencias(
+  extraidoBruto: unknown,
+  modelos: ReadonlySet<string> | null = null,
+  naPasta: readonly DeclaracaoNaPasta[] = []
+): ExigenciasDoEdital {
+  const extraido = obj(extraidoBruto);
+  const habilitacao = obj(extraido.habilitacao);
+  const tipos = new Set<string>();
+  const declaracoes = new Set<string>();
+  const titulosDoEdital = new Map<string, string>();
+  const linhas: LinhaExigida[] = [];
+  const noPortal = new Set<string>();
+  const doEdital = naPasta.filter((d) => d.chave.startsWith("edital_"));
+
+  /** A chave que cobre a declaração do modelo do edital: a do PDF que já está na pasta ou a do próprio título. */
+  const chaveDoTituloDoEdital = (titulo: string): string => {
+    const propria = chaveDoItem({ tipo: "texto", titulo, texto: "" });
+    if (naPasta.some((d) => d.chave === propria)) return propria;
+    const parecida = doEdital.find((d) => tituloCobreTexto(d.titulo, titulo));
+    if (parecida) return parecida.chave;
+    const modelo = classificarExigencia(titulo).declaracoes.find((c) =>
+      naPasta.some((d) => d.chave === c)
+    );
+    if (modelo) return modelo;
+    titulosDoEdital.set(propria, titulo);
+    return propria;
+  };
+
+  for (const item of lista(habilitacao.outros_documentos)) {
+    const descricao = descricaoDaLinha(item);
+    if (descricao === null) continue;
+    const marcacao = lerMarcacao(item);
+    const palavras = classificarExigencia(descricao);
+    const citadas = semAcento(descricao).match(TEM_DECLARACAO)?.length ?? 0;
+    const marcadaNoPortal = marcacao.no_portal === true && citadas > 0;
+    const modelo =
+      marcacao.declaracao_modelo && (modelos === null || modelos.has(marcacao.declaracao_modelo))
+        ? marcacao.declaracao_modelo
+        : null;
+
+    const tiposDaLinha = marcacao.tipos_documento ?? palavras.tipos;
+    let declaracoesDaLinha: string[];
+    if (marcadaNoPortal) {
+      declaracoesDaLinha = [];
+      palavras.declaracoes.forEach((d) => noPortal.add(d));
+      if (modelo) noPortal.add(modelo);
+    } else if (modelo) {
+      declaracoesDaLinha = [modelo];
+    } else if (marcacao.declaracao_titulo) {
+      declaracoesDaLinha = [chaveDoTituloDoEdital(marcacao.declaracao_titulo)];
+    } else if (palavras.declaracoes.length > 0 || citadas !== 1) {
+      declaracoesDaLinha = palavras.declaracoes;
+    } else {
+      const pdf = doEdital.find((d) => tituloCobreTexto(d.titulo, descricao));
+      declaracoesDaLinha = pdf ? [pdf.chave] : [];
+    }
+    tiposDaLinha.forEach((t) => tipos.add(t));
+    declaracoesDaLinha.forEach((d) => declaracoes.add(d));
+
+    const classificado = [...tiposDaLinha, ...declaracoesDaLinha.map((d) => `declaracao:${d}`)];
+    const declaracaoSolta = citadas > 0 && declaracoesDaLinha.length === 0;
+    const pagina = typeof item === "string" ? null : obj(item).pagina;
+    linhas.push({
+      descricao: descricao.trim().slice(0, LIMITE_DESCRICAO),
+      pagina: typeof pagina === "number" && Number.isFinite(pagina) ? pagina : null,
+      classificado_como: classificado,
+      situacao: marcadaNoPortal
+        ? "no_portal"
+        : classificado.length > 0 && !declaracaoSolta
+          ? "coberto"
+          : "verificar",
+    });
+  }
+
+  for (const item of lista(habilitacao.economica)) {
+    // "outro" que o texto identifica como outro documento (certidão de falência) pede esse documento, não o balanço
+    const e = obj(item);
+    const doTexto = e.tipo === "outro" ? classificarExigencia(e.descricao).tipos : [];
+    (doTexto.length > 0 ? doTexto : ["balanco_dre"]).forEach((t) => tipos.add(t));
+  }
+  if (lista(habilitacao.registros).some((r) => TIPOS_REGISTRO_CREA.includes(String(obj(r).tipo)))) {
+    tipos.add("certidao_crea_pj");
+  }
+  if (extraido.exclusiva_me_epp === true && !noPortal.has("me_epp")) declaracoes.add("me_epp");
+  return { tipos, declaracoes, titulosDoEdital, linhas };
+}
+
+/** Os tipos de documento da biblioteca que a análise gravada do edital exige (sem os essenciais). */
+export const tiposExigidosNoEdital = (extraido: unknown): ReadonlySet<string> =>
+  lerExigencias(extraido).tipos;
+
 // ─── cópias da biblioteca que ficaram na pasta do envelope ─────────────────────────────────────
 
 /** Um arquivo da oportunidade copiado da biblioteca (origem `biblioteca:<documento_id>`). */
@@ -381,7 +538,8 @@ export interface Checklist {
     descricao: string;
     pagina: number | null;
     classificado_como: string[];
-    situacao: "coberto" | "verificar";
+    /** `no_portal`: declaração marcada no portal da licitação; é lembrete, não pendência. */
+    situacao: "coberto" | "verificar" | "no_portal";
   }[];
   falta_assinar: { arquivo_id: string; nome: string; pasta: string | null }[];
   copias_desatualizadas: CopiaDesatualizadaChecklist[];
@@ -399,6 +557,8 @@ export interface Checklist {
     atende_negativo: number;
     /** Quantas exigências do edital o SIGO não reconheceu e o usuário confere à mão (= `verificar`). */
     conferir_a_mao: number;
+    /** Declarações que o usuário marca no portal da licitação (lembrete: não trava o `pronto`). */
+    no_portal: number;
     /**
      * Todos os contadores do SIGO em zero, EXCETO `verificar`: o SIGO não achou pendência; só restam as exigências a
      * conferir à mão (`conferir_a_mao`). `pronto` continua estrito: exige também `verificar` = 0.
@@ -443,30 +603,41 @@ export function montarChecklist(p: EntradaChecklist): Checklist {
   const sessao = sessaoLida.data;
   const sessaoFutura = sessaoLida.futura;
 
+  // ── declarações que já estão na pasta (só o PDF vale como a declaração) ──
+  const pdfsDeDeclaracao = new Map<string, ArquivoChecklist>();
+  for (const a of arquivos) {
+    const m = typeof a.origem === "string" ? /^declaracao:([^:]+):pdf$/.exec(a.origem) : null;
+    if (m && !pdfsDeDeclaracao.has(m[1])) pdfsDeDeclaracao.set(m[1], a);
+  }
+  const nomeSemExtensao = (a: ArquivoChecklist) =>
+    String(a.nome ?? "")
+      .replace(/\.[A-Za-z0-9]{1,5}$/, "")
+      .trim();
+  // O título é o nome do arquivo; o servidor só acrescenta o prefixo "Declaração - " quando o título NÃO começa com
+  // "Declaração" (nomeArquivoDeclaracao), e a chave mostra qual foi o caso: "edital_declaracao…" = título puro.
+  const naPasta: DeclaracaoNaPasta[] = [...pdfsDeDeclaracao].map(([chave, pdf]) => {
+    const titulo = semAcento(nomeSemExtensao(pdf));
+    return {
+      chave,
+      titulo:
+        chave.startsWith("edital_") && !chave.startsWith("edital_declaracao")
+          ? titulo.replace(/^declaracao\s*-\s*/, "")
+          : titulo,
+    };
+  });
+  const modelosPorChave = new Map(
+    lista(p.modelos)
+      .filter((m): m is EntradaChecklist["modelos"][number] => !!m && typeof m === "object")
+      .map((m) => [m.chave, m.titulo])
+  );
+
   // ── o que o edital exige ──
-  const exigidos = new Set<string>();
-  const declExigidas = new Set<string>();
-  const outros: Checklist["outros_documentos"] = [];
-  for (const item of lista(habilitacao.outros_documentos)) {
-    const descricao = descricaoDaLinha(item);
-    if (descricao === null) continue;
-    const c = classificarExigencia(descricao);
-    c.tipos.forEach((t) => exigidos.add(t));
-    c.declaracoes.forEach((d) => declExigidas.add(d));
-    const pagina = typeof item === "string" ? null : obj(item).pagina;
-    const classificado = [...c.tipos, ...c.declaracoes.map((d) => `declaracao:${d}`)];
-    outros.push({
-      descricao: descricao.trim().slice(0, LIMITE_DESCRICAO),
-      pagina: typeof pagina === "number" && Number.isFinite(pagina) ? pagina : null,
-      classificado_como: classificado,
-      situacao: classificado.length ? "coberto" : "verificar",
-    });
-  }
-  if (lista(habilitacao.economica).length > 0) exigidos.add("balanco_dre");
-  if (lista(habilitacao.registros).some((r) => TIPOS_REGISTRO_CREA.includes(String(obj(r).tipo)))) {
-    exigidos.add("certidao_crea_pj");
-  }
-  if (extraido.exclusiva_me_epp === true) declExigidas.add("me_epp");
+  const {
+    tipos: exigidos,
+    declaracoes: declExigidas,
+    titulosDoEdital,
+    linhas: outros,
+  } = lerExigencias(extraido, new Set(modelosPorChave.keys()), naPasta);
 
   // ── edital: a categoria do edital (arquivo do conector) ou a pasta "Edital" (upload da tela, sem categoria) ──
   const doEdital = arquivos.filter(
@@ -597,34 +768,15 @@ export function montarChecklist(p: EntradaChecklist): Checklist {
     acervo.push({ atestado_id: id, numero, situacao });
   }
 
-  // ── declarações: as que o edital pede e as que já estão na pasta (só o PDF vale como a declaração) ──
-  const pdfsDeDeclaracao = new Map<string, ArquivoChecklist>();
-  for (const a of arquivos) {
-    const m = typeof a.origem === "string" ? /^declaracao:([^:]+):pdf$/.exec(a.origem) : null;
-    if (m && !pdfsDeDeclaracao.has(m[1])) pdfsDeDeclaracao.set(m[1], a);
-  }
-  const modelosPorChave = new Map(
-    lista(p.modelos)
-      .filter((m): m is EntradaChecklist["modelos"][number] => !!m && typeof m === "object")
-      .map((m) => [m.chave, m.titulo])
-  );
-  const nomeSemExtensao = (a: ArquivoChecklist) =>
-    String(a.nome ?? "")
-      .replace(/\.[A-Za-z0-9]{1,5}$/, "")
-      .trim();
+  // ── declarações: as que o edital pede e as que já estão na pasta ──
   // A declaração gerada com o texto do edital (`declaracao:edital_<título>:pdf`) tem a chave do TÍTULO, não a do
   // modelo. Se o título é uma declaração que o SIGO reconhece (a mesma classificação das exigências do edital), o PDF
   // cobre essa chave também, com o estado de assinatura dele; sem isso o edital exigiria "nao_emprega_menor", o PDF
   // "edital_declaracao_de_que_nao_emprega_menor" estaria na pasta, e o checklist mandaria gerar a declaração de novo.
   const coberturaDoEdital = new Map<string, ArquivoChecklist>();
-  for (const [chavePdf, pdf] of pdfsDeDeclaracao) {
+  for (const { chave: chavePdf, titulo } of naPasta) {
     if (!chavePdf.startsWith("edital_")) continue;
-    // O título é o nome do arquivo; o servidor só acrescenta o prefixo "Declaração - " quando o título NÃO começa com
-    // "Declaração" (nomeArquivoDeclaracao), e a chave mostra qual foi o caso: "edital_declaracao…" = título puro.
-    let titulo = semAcento(nomeSemExtensao(pdf));
-    if (!chavePdf.startsWith("edital_declaracao")) {
-      titulo = titulo.replace(/^declaracao\s*-\s*/, "");
-    }
+    const pdf = pdfsDeDeclaracao.get(chavePdf)!;
     for (const chave of classificarExigencia(titulo).declaracoes) {
       const atual = coberturaDoEdital.get(chave);
       // com dois PDFs do edital para a mesma chave, o que já está assinado resolve
@@ -641,7 +793,7 @@ export function montarChecklist(p: EntradaChecklist): Checklist {
     const doNome = pdfsDeDeclaracao.has(chave) ? nomeSemExtensao(pdfsDeDeclaracao.get(chave)!) : "";
     return {
       chave,
-      titulo: modelosPorChave.get(chave) || doNome || chave,
+      titulo: modelosPorChave.get(chave) || doNome || titulosDoEdital.get(chave) || chave,
       exigida_no_edital: declExigidas.has(chave),
       situacao: !pdf ? "falta" : pdf.assinatura === "pendente" ? "falta_assinar" : "ok",
     };
@@ -701,6 +853,7 @@ export function montarChecklist(p: EntradaChecklist): Checklist {
     semAtende;
   const vencidos = doc("vencido") + doc("vence_antes_da_sessao");
   const verificar = outros.filter((o) => o.situacao === "verificar").length;
+  const noPortal = outros.filter((o) => o.situacao === "no_portal").length;
   // o que é pendência do SIGO (tudo, menos as exigências em "verificar", que só o usuário confere)
   const semPendenciaDoSigo =
     faltam === 0 &&
@@ -720,6 +873,7 @@ export function montarChecklist(p: EntradaChecklist): Checklist {
     sem_atende: semAtende,
     atende_negativo: atendeNegativo,
     conferir_a_mao: verificar,
+    no_portal: noPortal,
     sem_pendencia_do_sigo: semPendenciaDoSigo,
     pronto: semPendenciaDoSigo && verificar === 0,
   };
@@ -799,13 +953,21 @@ export function montarChecklist(p: EntradaChecklist): Checklist {
   }
   const declaracoesEmFalta = declaracoes.filter((d) => d.situacao === "falta");
   if (declaracoesEmFalta.length > 0) {
+    // a do modelo do edital não tem chave para pedir: vai o título, que tem de ser repetido igual
+    const comoPedir = (d: Checklist["declaracoes"][number]) =>
+      titulosDoEdital.has(d.chave) ? `texto do edital com o título "${d.titulo}"` : d.chave;
     passos.push(
-      `Gere as declarações: gerar_declaracoes (${declaracoesEmFalta.map((d) => d.chave).join(", ")}).`
+      `Gere as declarações: gerar_declaracoes (${declaracoesEmFalta.map(comoPedir).join(", ")}).`
     );
   }
   if (faltaAssinar.length > 0) {
     passos.push(
       `Assine no gov.br e use "Enviar assinado" na aba Arquivos: ${faltaAssinar.length} arquivo(s).`
+    );
+  }
+  if (noPortal > 0) {
+    passos.push(
+      `Marque no portal da licitação ${noPortal} declaração(ões) que o edital pede por lá (outros_documentos em "no_portal").`
     );
   }
   if (verificar > 0) {

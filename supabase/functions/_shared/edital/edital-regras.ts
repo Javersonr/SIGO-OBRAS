@@ -26,6 +26,7 @@ import {
   type RespostaTecnica,
   type StatusAtende,
 } from "./edital-schemas.ts";
+import { lerMarcacao } from "../habilitacao/marcacao-exigencia.ts";
 
 // ─── Utilitários ────────────────────────────────────────────────────────────
 
@@ -312,7 +313,11 @@ export function sanearEdital(x: unknown): EditalConsolidado {
       outros_documentos: arr(h.outros_documentos)
         .map((y) => {
           const e = obj(y);
-          return { descricao: texto(e.descricao, 800) ?? "", pagina: inteiroPositivo(e.pagina) };
+          return {
+            descricao: texto(e.descricao, 800) ?? "",
+            pagina: inteiroPositivo(e.pagina),
+            ...lerMarcacao(e),
+          };
         })
         .filter((e) => e.descricao),
     },
