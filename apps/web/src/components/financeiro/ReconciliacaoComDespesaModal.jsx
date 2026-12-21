@@ -9,6 +9,7 @@ import {
   ehImagem,
   ehPdf,
 } from "@/lib/anexo-ref";
+import { classificacaoDosDados, contaDoPreLancamento } from "@/lib/pre-lancamento-classificacao";
 import DespesaModal from "./DespesaModal";
 
 /** Mime do comprovante pela extensão da ref; sem extensão, costuma ser foto. */
@@ -83,18 +84,16 @@ export default function ReconciliacaoComDespesaModal({
       }
 
       // Conta pré-selecionada do pré-lançamento
-      const contaId = preLancamento.conta_financeira_id || contsData[0]?.id || "";
+      const contaId = contaDoPreLancamento(preLancamento, contsData);
 
       // Pré-preencher form com dados do pré-lançamento
       setForm({
         conta_id: contaId,
-        categoria_id: "",
+        ...classificacaoDosDados(dados, catsData),
         projeto_id: preLancamento.projeto_id || "",
         oportunidade_id: "",
         fornecedor_id: fornecedorId,
         fornecedor_nome: fornecedorNome,
-        centro_custo_id: "",
-        centro_custo_nome: "",
         valor: dados.valor ? String(dados.valor) : "",
         data_competencia: new Date().toLocaleDateString("en-CA"),
         data_vencimento: new Date().toLocaleDateString("en-CA"),

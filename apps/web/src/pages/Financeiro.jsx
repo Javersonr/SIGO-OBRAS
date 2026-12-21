@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
 import { useEmpresa } from "../Layout";
 import { useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import { safeParseJSON } from "@/lib/json-utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
@@ -170,6 +171,9 @@ export default function Financeiro() {
       setClientes(clis);
     } catch (error) {
       console.error("Erro ao carregar dados do Financeiro:", error);
+      toast.error(
+        "Não foi possível atualizar os dados do Financeiro. Recarregue a página para ver o que foi salvo."
+      );
     } finally {
       setLoading(false);
     }

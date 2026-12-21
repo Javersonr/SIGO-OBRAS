@@ -571,7 +571,7 @@ export default function DetalheDespesaModal({
             <Button variant="outline" onClick={() => onOpenChange(false)} className="flex-1">
               Fechar
             </Button>
-            {podeEditar && (
+            {podeEditar && onEditar && (
               <Button
                 onClick={() => {
                   onOpenChange(false);

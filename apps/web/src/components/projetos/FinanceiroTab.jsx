@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "sonner";
 import { sigo } from "@/api/sigoClient";
 import ReceitasTabFinanceiro from "../financeiro/ReceitasTab";
 import DespesasTabFinanceiro from "../financeiro/DespesasTab";
@@ -59,6 +60,9 @@ export default function FinanceiroTab({
       setProjetos(projs);
     } catch (error) {
       console.error("Erro ao carregar dados financeiros:", error);
+      toast.error(
+        "Não foi possível atualizar os dados do Financeiro. Recarregue a página para ver o que foi salvo."
+      );
     } finally {
       setLoading(false);
     }

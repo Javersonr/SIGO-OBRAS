@@ -9,6 +9,11 @@ import {
   ehImagem,
   ehPdf,
 } from "@/lib/anexo-ref";
+import {
+  classificacaoDosDados,
+  classificacaoParaGravar,
+  contaDoPreLancamento,
+} from "@/lib/pre-lancamento-classificacao";
 import DespesaModal from "./DespesaModal";
 
 /** Mime do comprovante pela extensão da ref; sem extensão, costuma ser foto. */
@@ -61,14 +66,12 @@ export default function EditarPreLancamentoComDespesaModal({
       descricao:
         preLancamento.descricao_caixa || dados.descricao || dados.fornecedor || "Comprovante",
       valor: String(dados.valor || 0),
-      conta_id: preLancamento.conta_financeira_id || contas[0]?.id || "",
-      categoria_id: "",
+      conta_id: contaDoPreLancamento(preLancamento, contas),
+      ...classificacaoDosDados(dados, categorias),
       projeto_id: preLancamento.projeto_id || "",
       projeto_nome: preLancamento.projeto_nome || "",
       fornecedor_id: "",
       fornecedor_nome: dados.fornecedor || "",
-      centro_custo_id: "",
-      centro_custo_nome: "",
       data_competencia:
         preLancamento.data_competencia || dados.data || new Date().toLocaleDateString("en-CA"),
       data_vencimento: dados.data || new Date().toLocaleDateString("en-CA"),
@@ -124,8 +127,6 @@ export default function EditarPreLancamentoComDespesaModal({
       return;
     }
 
-    const conta = contas.find((c) => c.id === form.conta_id);
-    const categoria = categorias.find((c) => c.id === form.categoria_id);
     const projeto = projetos.find((p) => p.id === form.projeto_id);
 
     // Atualizar dados_extraidos do pré-lançamento com os novos valores
@@ -135,6 +136,7 @@ export default function EditarPreLancamentoComDespesaModal({
       fornecedor: form.fornecedor_nome || "",
       data: form.data_competencia || form.data_vencimento,
       forma_pagamento: form.forma_pagamento || "",
+      ...classificacaoParaGravar(form, categorias),
     };
 
     await sigo.entities.PreLancamento.update(preLancamento.id, {

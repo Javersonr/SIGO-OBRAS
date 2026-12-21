@@ -48,6 +48,8 @@ import {
   montarPreenchimento,
 } from "@/lib/documento-financeiro";
 import { dadosIniciaisCadastro } from "@/lib/ler-documento";
+import { comContaGravada, rotuloGravado } from "@/lib/referencia-gravada";
+import { formularioAlterado } from "@/lib/alteracao-nao-salva";
 import AssociarMateriaisModal from "./AssociarMateriaisModal";
 import LerDocumentoButton, { ConferirLeitura, PessoaNaoCadastrada } from "./LerDocumentoButton";
 import NovoFornecedorConfigSheet from "../fornecedores/NovoFornecedorConfigSheet";
@@ -152,6 +154,26 @@ export default function DespesaModal({
     if (novo === (dadosBancariosOriginal || "").trim()) return;
     await sigo.entities.Fornecedor.update(form.fornecedor_id, { dados_bancarios: novo || null });
     setDadosBancariosOriginal(novo);
+  };
+
+  // Formulário como abriu, para saber se há troca ainda não salva. Muda junto com a despesa aberta.
+  const [aoAbrir, setAoAbrir] = useState({ item: selectedItem, form });
+  if (aoAbrir.item !== selectedItem) setAoAbrir({ item: selectedItem, form });
+
+  // Pagar, estornar, duplicar e desfazer conciliação usam a despesa GRAVADA e fecham o formulário:
+  // sem este aviso, a conta/categoria/centro trocados se perdiam (e o pagamento saía da conta antiga).
+  const semAlteracaoPendente = (acao) => {
+    const pendente =
+      formularioAlterado(aoAbrir.form, form) ||
+      anexos.some((a) => !a.id) ||
+      // parcelamento ligado agora (a despesa gravada não é parcelada)
+      (selectedItem?.parcelado !== true && parcelas.length > 0) ||
+      dadosBancarios.trim() !== (dadosBancariosOriginal || "").trim();
+    if (!pendente) return true;
+    alert(
+      `Você alterou esta despesa e ainda não salvou.\n\nClique em "Salvar Despesa" antes de ${acao}, senão a alteração se perde.`
+    );
+    return false;
   };
   const [fornecedoresLocais, setFornecedoresLocais] = useState(fornecedores);
 
@@ -333,7 +355,9 @@ export default function DespesaModal({
     try {
       const centroCusto = await sigo.entities.CentroCusto.create({
         empresa_id: empresaAtiva.id,
-        ...novoCentroCusto,
+        nome: novoCentroCusto.nome.trim(),
+        // null e não "": o código é único por empresa e o 2º centro sem código era recusado
+        codigo: novoCentroCusto.codigo.trim() || null,
         ativo: true,
       });
 
@@ -360,8 +384,11 @@ export default function DespesaModal({
   }, [centrosCusto]);
 
   const contasOrdenadas = useMemo(() => {
-    return [...contas].sort((a, b) => (a.nome || "").localeCompare(b.nome || ""));
-  }, [contas]);
+    return comContaGravada(
+      [...contas].sort((a, b) => (a.nome || "").localeCompare(b.nome || "")),
+      selectedItem
+    );
+  }, [contas, selectedItem]);
 
   const projetosOrdenados = useMemo(() => {
     return [...projetos].sort((a, b) => (a.nome || "").localeCompare(b.nome || ""));
@@ -479,6 +506,7 @@ export default function DespesaModal({
                             })
                           }
                           getLabel={(c) => c.nome}
+                          rotuloGravado={rotuloGravado(selectedItem, form, "categoria", categorias)}
                           placeholder="Selecione a categoria"
                           searchPlaceholder="Buscar categoria..."
                           emptyText="Nenhuma categoria encontrada"
@@ -578,6 +606,12 @@ export default function DespesaModal({
                             {c.codigo && <span className="text-xs text-slate-500">{c.codigo}</span>}
                           </div>
                         )}
+                        rotuloGravado={rotuloGravado(
+                          selectedItem,
+                          form,
+                          "centro_custo",
+                          centrosCusto
+                        )}
                         placeholder="Selecione o centro de custo"
                         searchPlaceholder="Buscar centro de custo..."
                         emptyText="Nenhum centro de custo encontrado"
@@ -607,6 +641,7 @@ export default function DespesaModal({
                           })
                         }
                         getLabel={(p) => p.nome || "(sem nome)"}
+                        rotuloGravado={rotuloGravado(selectedItem, form, "projeto", projetos)}
                         placeholder="Selecione o projeto"
                         searchPlaceholder="Buscar projeto..."
                         emptyText="Nenhum projeto encontrado"
@@ -1281,7 +1316,7 @@ export default function DespesaModal({
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    if (onDuplicar) {
+                    if (onDuplicar && semAlteracaoPendente("duplicar")) {
                       setShowModal(false);
                       onDuplicar(selectedItem);
                     }
@@ -1296,7 +1331,7 @@ export default function DespesaModal({
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      if (onDesfazerConciliacao) {
+                      if (onDesfazerConciliacao && semAlteracaoPendente("desfazer a conciliação")) {
                         setShowModal(false);
                         onDesfazerConciliacao(selectedItem);
                       }
@@ -1319,6 +1354,11 @@ export default function DespesaModal({
                 <Button
                   onClick={async () => {
                     const isPago = isStatusPago(selectedItem.status);
+                    if (
+                      !semAlteracaoPendente(isPago ? "marcar como pendente" : "marcar como pago")
+                    ) {
+                      return;
+                    }
 
                     if (isPago) {
                       // parcelada: quem move o extrato são as parcelas (JSON), não o status

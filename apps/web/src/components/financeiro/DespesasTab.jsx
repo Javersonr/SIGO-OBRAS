@@ -44,6 +44,7 @@ import { acharPessoa } from "@/lib/documento-financeiro";
 import { cadastroDoXml, lancamentoDoXml } from "@/lib/importacao-xml";
 import { baixarReciboQuitado } from "@/lib/recibo-quitado";
 import { isStatusPago } from "@/lib/financeiro-utils";
+import { nomeParaGravar } from "@/lib/referencia-gravada";
 import {
   PERGUNTA_DESCONCILIAR,
   camposDaBaixa,
@@ -315,7 +316,7 @@ export default function DespesasTab({
         t.categoria_nome || "",
         t.conta_nome || "",
         t.projeto_nome || "",
-        t.centro_custo || "",
+        t.centro_custo_nome || t.centro_custo || "",
         t.valor || 0,
         isStatusPago(t.status) ? "Pago" : t.status === "em_aberto" ? "Pendente" : "Atrasado",
         t.forma_pagamento || "",
@@ -985,23 +986,26 @@ export default function DespesasTab({
       }
     }
 
-    const conta = contas.find((c) => c.id === form.conta_id);
-    const categoria = categorias.find((c) => c.id === form.categoria_id);
-    const projeto = projetos.find((p) => p.id === form.projeto_id);
-    const oportunidade = oportunidades.find((o) => o.id === form.oportunidade_id);
+    // um id só para os dois campos: o nome tem de ser o do projeto que vai gravado
+    const projetoId = form.projeto_id || filtroProjetoInicial || null;
     const fornecedor = fornecedores.find((f) => f.id === form.fornecedor_id);
 
     const dataBase = {
       empresa_id: empresaAtiva.id,
       tipo: "Despesa",
       conta_id: form.conta_id,
-      conta_nome: conta?.nome,
+      conta_nome: nomeParaGravar(contas, form.conta_id, selectedItem, "conta") ?? undefined,
       categoria_id: form.categoria_id || null,
-      categoria_nome: categoria?.nome || null,
-      projeto_id: form.projeto_id || filtroProjetoInicial || null,
-      projeto_nome: projeto?.nome || null,
+      categoria_nome: nomeParaGravar(categorias, form.categoria_id, selectedItem, "categoria"),
+      projeto_id: projetoId,
+      projeto_nome: nomeParaGravar(projetos, projetoId, selectedItem, "projeto"),
       oportunidade_id: form.oportunidade_id || null,
-      oportunidade_nome: oportunidade?.nome || null,
+      oportunidade_nome: nomeParaGravar(
+        oportunidades,
+        form.oportunidade_id,
+        selectedItem,
+        "oportunidade"
+      ),
       fornecedor_id: form.fornecedor_id || null,
       fornecedor_nome: form.fornecedor_nome || fornecedor?.nome_razao || null,
       centro_custo_id: form.centro_custo_id || null,
@@ -1054,6 +1058,31 @@ export default function DespesasTab({
       }
     };
 
+    // A despesa já está gravada quando os anexos vão para o banco: se eles falharem, avisa e segue
+    // (fecha e recarrega). Antes o erro subia, a tela dizia "Nada foi gravado" e ficava aberta —
+    // a lista mostrava o valor antigo e, na criação, salvar de novo duplicava a despesa.
+    const gravarAnexos = async (gravar) => {
+      try {
+        await gravar();
+      } catch (err) {
+        console.error("[DespesasTab] despesa salva, mas os anexos falharam:", err);
+        toast.error(
+          "A despesa foi salva, mas houve falha ao gravar os anexos. Abra a despesa e confira."
+        );
+      }
+    };
+    const criarAnexos = async (transacaoId) => {
+      for (const anexo of anexos) {
+        await sigo.entities.TransacaoAnexo.create({
+          empresa_id: empresaAtiva.id,
+          transacao_id: transacaoId,
+          nome: anexo.nome,
+          url: anexo.url,
+          tipo: anexo.tipo || "comprovante",
+        });
+      }
+    };
+
     // CENÁRIO 1: Nova despesa com parcelamento
     if (temParcelamento && !selectedItem) {
       // Criar uma única despesa com as parcelas dentro
@@ -1067,16 +1096,7 @@ export default function DespesasTab({
       });
       transacaoSalva = transacao;
 
-      // Salvar anexos
-      for (const anexo of anexos) {
-        await sigo.entities.TransacaoAnexo.create({
-          empresa_id: empresaAtiva.id,
-          transacao_id: transacao.id,
-          nome: anexo.nome,
-          url: anexo.url,
-          tipo: anexo.tipo || "comprovante",
-        });
-      }
+      await gravarAnexos(() => criarAnexos(transacao.id));
 
       // Extrato: NÃO lançar aqui. O banco (0155) lança cada parcela quando ela
       // é paga — antes as parcelas futuras saíam do saldo já na criação.
@@ -1127,7 +1147,7 @@ export default function DespesasTab({
       transacaoSalva = { ...selectedItem, ...dataBase, id: selectedItem.id };
 
       // Anexos: os novos (ex.: o documento do "Ler documento") e os retirados, como no cenário 3
-      await sincronizarAnexos(selectedItem.id);
+      await gravarAnexos(() => sincronizarAnexos(selectedItem.id));
     }
     // CENÁRIO 3: Edição simples (sem parcelamento)
     // O extrato acompanha sozinho (0155): pago → lança; em aberto → retira;
@@ -1137,23 +1157,14 @@ export default function DespesasTab({
       transacaoSalva = { ...selectedItem, ...dataBase, id: selectedItem.id };
 
       // Gerenciar anexos - remover os retirados e criar os novos
-      await sincronizarAnexos(selectedItem.id);
+      await gravarAnexos(() => sincronizarAnexos(selectedItem.id));
     }
     // CENÁRIO 4: Nova despesa simples (sem parcelamento)
     else {
       const transacao = await sigo.entities.TransacaoFinanceira.create(dataBase);
       transacaoSalva = transacao;
 
-      // Salvar anexos
-      for (const anexo of anexos) {
-        await sigo.entities.TransacaoAnexo.create({
-          empresa_id: empresaAtiva.id,
-          transacao_id: transacao.id,
-          nome: anexo.nome,
-          url: anexo.url,
-          tipo: anexo.tipo || "comprovante",
-        });
-      }
+      await gravarAnexos(() => criarAnexos(transacao.id));
 
       // já paga: o banco (0155) lança no extrato na mesma gravação
     }

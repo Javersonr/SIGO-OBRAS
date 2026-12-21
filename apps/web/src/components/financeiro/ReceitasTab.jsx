@@ -51,6 +51,8 @@ import { lerXmlFiscal, textoDoXml } from "@/lib/nfe-xml";
 import { acharPessoa, montarPreenchimento } from "@/lib/documento-financeiro";
 import { cadastroDoXml, lancamentoDoXml } from "@/lib/importacao-xml";
 import { dadosIniciaisCadastro } from "@/lib/ler-documento";
+import { centroCustoDoItem, centroCustoParaGravar } from "@/lib/receita-centro-custo";
+import { comContaGravada, nomeParaGravar, rotuloGravado } from "@/lib/referencia-gravada";
 import * as XLSX from "xlsx";
 import { createPortal } from "react-dom";
 import NovoClienteModal from "../clientes/NovoClienteModal";
@@ -120,6 +122,8 @@ export default function ReceitasTab({
     oportunidade_id: "",
     cliente_id: "",
     cliente_nome: "",
+    centro_custo_id: "",
+    centro_custo_nome: "",
     valor: "",
     data_competencia: new Date().toLocaleDateString("en-CA"),
     data_vencimento: "",
@@ -204,16 +208,32 @@ export default function ReceitasTab({
   }, [empresaAtiva?.id]);
 
   const handleSalvarCentroCusto = async () => {
-    if (!novoCentroCusto.nome) return;
-    await sigo.entities.CentroCusto.create({
-      empresa_id: empresaAtiva.id,
-      ...novoCentroCusto,
-      ativo: true,
-    });
-    const centros = await sigo.entities.CentroCusto.filter({ empresa_id: empresaAtiva.id });
-    setCentrosCusto(centros);
-    setShowNovoCentroCusto(false);
-    setNovoCentroCusto({ nome: "", codigo: "" });
+    if (!novoCentroCusto.nome.trim()) {
+      alert("Por favor, preencha o nome do centro de custo");
+      return;
+    }
+    try {
+      const centroCusto = await sigo.entities.CentroCusto.create({
+        empresa_id: empresaAtiva.id,
+        nome: novoCentroCusto.nome.trim(),
+        // null e não "": o código é único por empresa e o 2º centro sem código era recusado
+        codigo: novoCentroCusto.codigo.trim() || null,
+        ativo: true,
+      });
+      const centros = await sigo.entities.CentroCusto.filter({ empresa_id: empresaAtiva.id });
+      setCentrosCusto(centros);
+      // O centro recém-criado já fica selecionado na receita (como na Despesa)
+      setForm((prev) => ({
+        ...prev,
+        centro_custo_id: centroCusto.id,
+        centro_custo_nome: centroCusto.nome,
+      }));
+      setShowNovoCentroCusto(false);
+      setNovoCentroCusto({ nome: "", codigo: "" });
+    } catch (err) {
+      console.error("[ReceitasTab] erro ao criar centro de custo:", err);
+      alert("Erro ao criar centro de custo: " + (err?.message || err));
+    }
   };
 
   const [clientesLocais, setClientesLocais] = useState(clientes || []);
@@ -777,6 +797,7 @@ export default function ReceitasTab({
         oportunidade_id: item.oportunidade_id || "",
         cliente_id: item.cliente_id || "",
         cliente_nome: item.cliente_nome || "",
+        ...centroCustoDoItem(item),
         valor: item.valor?.toString() || "",
         data_competencia: item.data || new Date().toLocaleDateString("en-CA"),
         data_vencimento: item.data_vencimento || "",
@@ -804,6 +825,8 @@ export default function ReceitasTab({
         oportunidade_id: "",
         cliente_id: "",
         cliente_nome: "",
+        centro_custo_id: "",
+        centro_custo_nome: "",
         valor: "",
         data_competencia: new Date().toLocaleDateString("en-CA"),
         data_vencimento: "",
@@ -844,25 +867,31 @@ export default function ReceitasTab({
     }
 
     setSaving(true);
-    const conta = contas.find((c) => c.id === form.conta_id);
-    const categoria = categorias.find((c) => c.id === form.categoria_id);
-    const projeto = projetos.find((p) => p.id === form.projeto_id);
-    const oportunidade = oportunidades.find((o) => o.id === form.oportunidade_id);
+    // Um id só para os dois campos. O projeto da página só completa a receita NOVA: ao editar, o
+    // campo já abre preenchido e "Nenhum" é escolha do usuário (antes ficava o id sem o nome).
+    const projetoId = form.projeto_id || (selectedItem ? null : filtroProjetoInicial) || null;
     const cliente = clientes.find((c) => c.id === form.cliente_id);
 
     const dataBase = {
       empresa_id: empresaAtiva.id,
       tipo: "receita",
       conta_id: form.conta_id,
-      conta_nome: conta?.nome,
+      conta_nome: nomeParaGravar(contas, form.conta_id, selectedItem, "conta") ?? undefined,
       categoria_id: form.categoria_id || null,
-      categoria_nome: categoria?.nome || null,
-      projeto_id: form.projeto_id || filtroProjetoInicial || null,
-      projeto_nome: projeto?.nome || null,
+      categoria_nome: nomeParaGravar(categorias, form.categoria_id, selectedItem, "categoria"),
+      projeto_id: projetoId,
+      projeto_nome: nomeParaGravar(projetos, projetoId, selectedItem, "projeto"),
       oportunidade_id: form.oportunidade_id || null,
-      oportunidade_nome: oportunidade?.nome || null,
+      oportunidade_nome: nomeParaGravar(
+        oportunidades,
+        form.oportunidade_id,
+        selectedItem,
+        "oportunidade"
+      ),
       cliente_id: form.cliente_id || null,
       cliente_nome: form.cliente_nome || cliente?.nome_razao || null,
+      // vale para criar, editar e cada parcela (todas partem de dataBase)
+      ...centroCustoParaGravar(form),
       valor: parseFloat(form.valor) || 0,
       data_vencimento: form.data_vencimento,
       data: form.data_competencia || form.data_vencimento,
@@ -1398,7 +1427,7 @@ export default function ReceitasTab({
                         <SelectValue placeholder="Digite para buscar conta..." />
                       </SelectTrigger>
                       <SelectContent>
-                        {contas.map((c) => (
+                        {comContaGravada(contas, selectedItem).map((c) => (
                           <SelectItem key={c.id} value={c.id}>
                             {c.nome}
                           </SelectItem>
@@ -1423,6 +1452,7 @@ export default function ReceitasTab({
                         })
                       }
                       getLabel={(c) => c.nome}
+                      rotuloGravado={rotuloGravado(selectedItem, form, "categoria", categorias)}
                       placeholder="Selecione a categoria"
                       searchPlaceholder="Buscar categoria..."
                       emptyText="Nenhuma categoria encontrada"
@@ -1435,7 +1465,13 @@ export default function ReceitasTab({
                       <EntityCombobox
                         items={centrosCustoOrdenados}
                         value={form.centro_custo_id}
-                        onValueChange={(id) => setForm({ ...form, centro_custo_id: id || null })}
+                        onValueChange={(id, c) =>
+                          setForm({
+                            ...form,
+                            centro_custo_id: id || null,
+                            centro_custo_nome: c?.nome || null,
+                          })
+                        }
                         getLabel={(c) => c.nome}
                         getSearchText={(c) => c.codigo}
                         renderItem={(c) => (
@@ -1443,6 +1479,12 @@ export default function ReceitasTab({
                             <span className="font-medium">{c.nome}</span>
                             {c.codigo && <span className="text-xs text-slate-500">{c.codigo}</span>}
                           </div>
+                        )}
+                        rotuloGravado={rotuloGravado(
+                          selectedItem,
+                          form,
+                          "centro_custo",
+                          centrosCusto
                         )}
                         placeholder="Selecione o centro de custo"
                         searchPlaceholder="Buscar centro de custo..."

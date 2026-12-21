@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
  *   getSearchText  texto extra pra busca (ex.: cnpj)
  *   renderItem     JSX custom por item (ex.: nome + subtítulo)
  *   noneLabel      se definido, mostra opção "nenhum" no topo
+ *   rotuloGravado  texto exibido quando o valor salvo não está em `items` (ex.: item apagado)
  */
 export default function EntityCombobox({
   items = [],
@@ -44,6 +45,7 @@ export default function EntityCombobox({
   searchPlaceholder = "Buscar...",
   emptyText = "Nenhum resultado",
   noneLabel,
+  rotuloGravado,
   disabled = false,
   className,
   contentClassName = "w-[320px]",
@@ -84,7 +86,9 @@ export default function EntityCombobox({
           disabled={disabled}
           className={cn("w-full justify-between font-normal", className)}
         >
-          <span className="truncate">{selected ? getLabel(selected) : placeholder}</span>
+          <span className="truncate">
+            {selected ? getLabel(selected) : rotuloGravado || placeholder}
+          </span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
