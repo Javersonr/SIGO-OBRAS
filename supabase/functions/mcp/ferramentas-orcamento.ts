@@ -46,6 +46,7 @@ import {
   type Ferramenta,
   type ResultadoFerramenta,
 } from "./registro.ts";
+import { assistenteDo } from "./ferramentas-comum.ts";
 
 const GRAVACAO = (idempotente: boolean) => ({
   readOnlyHint: false,
@@ -129,7 +130,8 @@ function erroValidacao(
   );
 }
 
-const nomeDoUsuario = (deps: DepsFerramenta) => `${deps.ctx.usuario.nome} (via Claude)`;
+const nomeDoUsuario = (deps: DepsFerramenta) =>
+  `${deps.ctx.usuario.nome} (via ${assistenteDo(deps.ctx)})`;
 
 /** Resumo curto (ok e motivo, nunca o corpo todo) de uma resposta de RPC fora do contrato, para o log. */
 const respostaFora = (r: { ok?: unknown; motivo?: unknown } | null | undefined) =>
@@ -159,7 +161,7 @@ const IMPORTAR_ORCAMENTO: Ferramenta = {
         arquivo_nome: {
           type: "string",
           maxLength: 200,
-          description: "nome da planilha de origem (padrão: via Claude)",
+          description: "nome da planilha de origem (padrão: via Claude ou via ChatGPT)",
         },
       },
       required: ["oportunidade_id", "linhas"],
@@ -218,7 +220,7 @@ const IMPORTAR_ORCAMENTO: Ferramenta = {
       return erroValidacao(`Não foi possível importar: ${e.message}.`, [e.message], r.avisos, id);
     }
     const info = montarInfoOrcamento(r.info, {
-      arquivoNome: textoCurto(args.arquivo_nome, 200) ?? "via Claude",
+      arquivoNome: textoCurto(args.arquivo_nome, 200) ?? `via ${assistenteDo(deps.ctx)}`,
       importadoEm: deps.agora.toISOString(),
     });
 
@@ -231,7 +233,7 @@ const IMPORTAR_ORCAMENTO: Ferramenta = {
         p_info: info,
         p_substituir: args.substituir === true,
         p_usuario_nome: nomeDoUsuario(deps),
-        p_descricao: `Orçamento importado pelo Claude: ${r.totais.qtdEtapas} etapas e ${r.totais.qtdItens} itens`,
+        p_descricao: `Orçamento importado pelo ${assistenteDo(deps.ctx)}: ${r.totais.qtdEtapas} etapas e ${r.totais.qtdItens} itens`,
       }
     );
     if (gravado?.ok !== true) {
@@ -487,7 +489,7 @@ const IMPORTAR_CRONOGRAMA: Ferramenta = {
       meses: v.cronograma.meses,
       pct: v.cronograma.pct,
       origem: "importado" as const,
-      arquivo_nome: "via Claude",
+      arquivo_nome: `via ${assistenteDo(deps.ctx)}`,
       atualizado_em: deps.agora.toISOString(),
     };
     const gravado = await deps.db.atualizar("oportunidade", id, { cronograma_ff: cronograma });
@@ -499,7 +501,7 @@ const IMPORTAR_CRONOGRAMA: Ferramenta = {
           oportunidade_id: id,
           usuario_nome: nomeDoUsuario(deps),
           tipo: "Sistema",
-          descricao: `Cronograma importado pelo Claude: ${cronograma.meses} meses e ${v.resumo.linhas} etapas`,
+          descricao: `Cronograma importado pelo ${assistenteDo(deps.ctx)}: ${cronograma.meses} meses e ${v.resumo.linhas} etapas`,
           dados_novos: { meses: cronograma.meses, etapas: v.resumo.linhas },
         },
       ]);

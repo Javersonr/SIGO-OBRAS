@@ -11,10 +11,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AlertTriangle, Check, Loader2, ShieldCheck, X } from "lucide-react";
-import { erroDeSessao, lerPedidoAutorizacao, sessaoCustomConfere } from "@/lib/conector";
+import {
+  assistenteDaTela,
+  erroDeSessao,
+  lerPedidoAutorizacao,
+  sessaoCustomConfere,
+} from "@/lib/conector";
 
 /**
- * Tela de autorização do conector do Claude (authorization_endpoint do
+ * Tela de autorização do conector do Claude e do ChatGPT (authorization_endpoint do
  * servidor OAuth do SIGO). Pública no Layout: confere sozinha a sessão —
  * a do Supabase E o custom_auth desta aba, do mesmo usuário (sessão "zumbi"
  * do Supabase no localStorage não basta); sem isso, vai ao login com ?voltar=
@@ -23,7 +28,7 @@ import { erroDeSessao, lerPedidoAutorizacao, sessaoCustomConfere } from "@/lib/c
  *
  * Erros: só o de sessão (401 `codigo: "sessao_invalida"`) oferece "Entrar no
  * SIGO de novo"; os outros (pedido inválido, senha provisória, serviço fora
- * do ar) mandam voltar ao Claude e conectar de novo.
+ * do ar) mandam voltar ao assistente (Claude ou ChatGPT) e conectar de novo.
  */
 
 const PODE = [
@@ -67,7 +72,7 @@ export default function AutorizarConector() {
     (async () => {
       if (faltando.length) {
         setErro(
-          `Pedido de autorização incompleto (faltam: ${faltando.join(", ")}). Volte ao Claude e tente conectar de novo.`
+          `Pedido de autorização incompleto (faltam: ${faltando.join(", ")}). Volte ao Claude ou ao ChatGPT e tente conectar de novo.`
         );
         setErroSessao(false);
         setEstado("erro");
@@ -124,12 +129,16 @@ export default function AutorizarConector() {
     window.location.assign(data.redirect_url);
   };
 
-  // A tela costuma abrir numa aba/janela do Claude: fechar devolve a pessoa a
-  // ele. O navegador só deixa fechar a aba aberta por script — senão, avisa.
-  const voltarAoClaude = () => {
+  // A tela costuma abrir numa aba/janela do assistente: fechar devolve a pessoa
+  // a ele. O navegador só deixa fechar a aba aberta por script — senão, avisa.
+  const voltarAoAssistente = () => {
     window.close();
     setTimeout(() => setNaoFechou(true), 300);
   };
+
+  // Nome do assistente nos textos; sem o contexto (erro antes dele), os dois.
+  const app = ctx ? assistenteDaTela(ctx.cliente?.nome) : null;
+  const voltarA = app ? `ao ${app}` : "ao Claude ou ao ChatGPT";
 
   const trocarUsuario = async () => {
     await encerrarSessao();
@@ -168,13 +177,13 @@ export default function AutorizarConector() {
                   Entrar no SIGO de novo
                 </Button>
               ) : (
-                <Button variant="outline" onClick={voltarAoClaude}>
-                  Volte ao Claude e conecte de novo
+                <Button variant="outline" onClick={voltarAoAssistente}>
+                  Volte {voltarA} e conecte de novo
                 </Button>
               )}
               {!erroSessao && naoFechou && (
                 <p className="text-xs text-slate-500">
-                  Feche esta aba e peça a conexão de novo no seu Claude.
+                  Feche esta aba e peça a conexão de novo no seu {app ?? "assistente"}.
                 </p>
               )}
             </div>
@@ -194,18 +203,18 @@ export default function AutorizarConector() {
                 className="flex gap-2 text-sm font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded p-3"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                Só clique em Permitir se você acabou de pedir a conexão no seu Claude. Se recebeu
+                Só clique em Permitir se você acabou de pedir a conexão no seu {app}. Se recebeu
                 este link de outra pessoa, clique em Negar.
               </p>
 
               {ctx.empresas.length === 0 ? (
                 <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded p-3">
-                  Nenhuma das suas empresas tem o conector do Claude liberado, ou você não tem
-                  acesso a Oportunidades. Fale com o administrador.
+                  Nenhuma das suas empresas tem o conector liberado, ou você não tem acesso a
+                  Oportunidades. Fale com o administrador.
                 </p>
               ) : (
                 <div>
-                  <Label>Empresa que o Claude vai usar</Label>
+                  <Label>Empresa que o {app} vai usar</Label>
                   <Select value={empresaId} onValueChange={setEmpresaId}>
                     <SelectTrigger className="mt-1.5">
                       <SelectValue placeholder="Escolha a empresa" />
@@ -223,7 +232,7 @@ export default function AutorizarConector() {
 
               <div className="grid sm:grid-cols-2 gap-3 text-sm">
                 <div>
-                  <p className="font-medium mb-1">O Claude poderá</p>
+                  <p className="font-medium mb-1">O {app} poderá</p>
                   <ul className="space-y-1">
                     {PODE.map((t) => (
                       <li key={t} className="flex gap-1.5">
@@ -234,7 +243,7 @@ export default function AutorizarConector() {
                   </ul>
                 </div>
                 <div>
-                  <p className="font-medium mb-1">O Claude nunca vai</p>
+                  <p className="font-medium mb-1">O {app} nunca vai</p>
                   <ul className="space-y-1">
                     {NUNCA.map((t) => (
                       <li key={t} className="flex gap-1.5">

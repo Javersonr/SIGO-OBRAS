@@ -23,6 +23,46 @@ test("classificarRedirect: só os callbacks do Claude e loopback /callback", () 
   assert.equal(classificarRedirect(42), null);
 });
 
+test("classificarRedirect: callbacks do ChatGPT (estável e por conexão)", () => {
+  assert.equal(
+    classificarRedirect("https://chatgpt.com/connector_platform_oauth_redirect"),
+    "chatgpt"
+  );
+  assert.equal(classificarRedirect("https://chatgpt.com/connector/oauth/abc_123-XY"), "chatgpt");
+  // fora do formato do ChatGPT: id vazio, subpasta, query, fragmento, http, porta, outro host
+  assert.equal(classificarRedirect("https://chatgpt.com/connector/oauth/"), null);
+  assert.equal(classificarRedirect("https://chatgpt.com/connector/oauth/a/b"), null);
+  assert.equal(classificarRedirect("https://chatgpt.com/connector/oauth/%2e%2e"), null);
+  assert.equal(classificarRedirect("https://chatgpt.com/connector/oauth/abc?x=1"), null);
+  assert.equal(
+    classificarRedirect("https://chatgpt.com/connector_platform_oauth_redirect#x"),
+    null
+  );
+  assert.equal(classificarRedirect("http://chatgpt.com/connector_platform_oauth_redirect"), null);
+  assert.equal(
+    classificarRedirect("https://chatgpt.com:8443/connector_platform_oauth_redirect"),
+    null
+  );
+  assert.equal(
+    classificarRedirect("https://chatgpt.com.evil.example/connector_platform_oauth_redirect"),
+    null
+  );
+  assert.equal(
+    classificarRedirect("https://evil.example/https://chatgpt.com/connector/oauth/abc"),
+    null
+  );
+  assert.equal(classificarRedirect("https://chatgpt.com/connector/oauth/" + "a".repeat(129)), null);
+});
+
+test("redirectConfere: ChatGPT é exato, como o Claude", () => {
+  const est = ["https://chatgpt.com/connector_platform_oauth_redirect"];
+  assert.equal(redirectConfere(est, "https://chatgpt.com/connector_platform_oauth_redirect"), true);
+  assert.equal(redirectConfere(est, "https://chatgpt.com/connector/oauth/abc"), false);
+  const con = ["https://chatgpt.com/connector/oauth/abc"];
+  assert.equal(redirectConfere(con, "https://chatgpt.com/connector/oauth/abc"), true);
+  assert.equal(redirectConfere(con, "https://chatgpt.com/connector/oauth/abd"), false);
+});
+
 test("redirectConfere: loopback ignora a porta; Claude é exato", () => {
   const loop = ["http://localhost:1111/callback"];
   assert.equal(redirectConfere(loop, "http://localhost:2222/callback"), true);
@@ -49,4 +89,8 @@ test("recursoCanonico: minúsculas, sem barra final, sem fragmento", () => {
 test("destinoDoRedirect: rótulo para a tela", () => {
   assert.equal(destinoDoRedirect("https://claude.ai/api/mcp/auth_callback"), "claude.ai");
   assert.equal(destinoDoRedirect("http://localhost:5/callback"), "Programa neste computador");
+  assert.equal(
+    destinoDoRedirect("https://chatgpt.com/connector_platform_oauth_redirect"),
+    "chatgpt.com"
+  );
 });

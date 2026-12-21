@@ -121,6 +121,7 @@ export function analiseNova(p: {
   extraido: EditalConsolidado;
   email: string;
   agoraIso: string;
+  assistente?: string; // "Claude" (padrão) ou "ChatGPT"
 }): Record<string, unknown> {
   return {
     versao: 1,
@@ -128,7 +129,7 @@ export function analiseNova(p: {
     atende: null,
     arquivos: [],
     analisado_em: p.agoraIso,
-    analisado_por: `${p.email} via Claude`,
+    analisado_por: `${p.email} via ${p.assistente ?? "Claude"}`,
   };
 }
 
@@ -137,12 +138,13 @@ export function patchDaAnalise(p: {
   extraido: EditalConsolidado;
   email: string;
   agoraIso: string;
+  assistente?: string; // "Claude" (padrão) ou "ChatGPT"
 }): Record<string, unknown> {
   return {
     versao: 1,
     extraido: p.extraido,
     analisado_em: p.agoraIso,
-    analisado_por: `${p.email} via Claude`,
+    analisado_por: `${p.email} via ${p.assistente ?? "Claude"}`,
   };
 }
 

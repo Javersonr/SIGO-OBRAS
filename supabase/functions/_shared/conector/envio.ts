@@ -253,6 +253,7 @@ export async function registrarEnvio(
     aceitarParcial: boolean;
     agora: Date;
     fetchFn: typeof fetch;
+    assistente?: string; // origem "claude": "Claude" (padrão) ou "ChatGPT", só para o histórico
   }
 ): Promise<ResultadoRegistro> {
   // 1. o link, o dono e a situação
@@ -347,7 +348,7 @@ async function registrarNaOportunidade(
   db: CamadaEmpresa,
   link: LinhaLink,
   validos: { a: ArquivoDoLink; tamanho: number }[],
-  p: { origem: "claude" | "pagina"; usuarioNome: string }
+  p: { origem: "claude" | "pagina"; usuarioNome: string; assistente?: string }
 ): Promise<ResultadoRegistro["registrados"]> {
   const opId = link.oportunidade_id as string;
   const linhas = validos.map(({ a, tamanho }) => ({
@@ -387,7 +388,8 @@ async function registrarNaOportunidade(
         p_arquivos: doEdital,
       });
     }
-    const quem = p.origem === "claude" ? "pelo Claude" : "pela página do conector";
+    const quem =
+      p.origem === "claude" ? `pelo ${p.assistente ?? "Claude"}` : "pela página do conector";
     await db.inserir("oportunidade_atualizacao", [
       {
         oportunidade_id: opId,

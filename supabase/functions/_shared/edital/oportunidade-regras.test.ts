@@ -254,3 +254,20 @@ test("paraApelidos: UUID → [ATn] nas listas e nos textos", () => {
     riscos: [],
   });
 });
+
+test("analiseNova e patchDaAnalise: 'via ChatGPT' quando o assistente é o ChatGPT", () => {
+  const base = {
+    extraido: {} as never,
+    email: "teste@exemplo.com",
+    agoraIso: "2026-11-25T10:00:00Z",
+  };
+  assert.equal(
+    analiseNova({ ...base, assistente: "ChatGPT" }).analisado_por,
+    "teste@exemplo.com via ChatGPT"
+  );
+  assert.equal(
+    patchDaAnalise({ ...base, assistente: "ChatGPT" }).analisado_por,
+    "teste@exemplo.com via ChatGPT"
+  );
+  assert.equal(analiseNova(base).analisado_por, "teste@exemplo.com via Claude");
+});

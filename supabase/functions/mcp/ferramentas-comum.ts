@@ -17,9 +17,17 @@ export const GRAVACAO = {
   openWorldHint: false,
 };
 
-/** O nome que vai no histórico da oportunidade: quem pediu, pelo Claude. */
+/**
+ * O assistente que fez a chamada, para os textos do histórico ("via ChatGPT", "gerados pelo ChatGPT").
+ * `cliente` é o nomeDoApp do contexto: só o ChatGPT aparece pelo nome; Claude, a chave do Claude Code e o
+ * programa local seguem "Claude", como sempre foi.
+ */
+export const assistenteDo = (ctx: { cliente: string }): "ChatGPT" | "Claude" =>
+  ctx.cliente === "ChatGPT" ? "ChatGPT" : "Claude";
+
+/** O nome que vai no histórico da oportunidade: quem pediu, por qual assistente. */
 export const nomeDoUsuario = (deps: DepsFerramenta): string =>
-  `${deps.ctx.usuario.nome} (via Claude)`;
+  `${deps.ctx.usuario.nome} (via ${assistenteDo(deps.ctx)})`;
 
 /** "1 documento", "2 documentos". */
 export const plural = (n: number, um: string, varios: string): string =>

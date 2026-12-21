@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  assistenteDaTela,
   comandoClaudeCode,
   comandoClaudeCodeOAuth,
   destinoSeguro,
@@ -114,5 +115,17 @@ describe("tela de autorização: sessão e erros", () => {
     );
     expect(erroDeSessao(null)).toBe(false);
     expect(erroDeSessao(undefined)).toBe(false);
+  });
+});
+
+describe("assistenteDaTela", () => {
+  it("o ChatGPT aparece pelo nome", () => {
+    expect(assistenteDaTela("ChatGPT")).toBe("ChatGPT");
+  });
+  it("Claude, programa local e desconhecido seguem como Claude", () => {
+    expect(assistenteDaTela("Claude")).toBe("Claude");
+    expect(assistenteDaTela("Programa neste computador")).toBe("Claude");
+    expect(assistenteDaTela(undefined)).toBe("Claude");
+    expect(assistenteDaTela("ChatGPT — clique em Permitir")).toBe("Claude");
   });
 });

@@ -282,15 +282,16 @@ export default function SaasAdmin() {
     setSelectedEmpresa(null);
   };
 
-  // Conector do Claude: liberação comercial por empresa (só o super admin
-  // grava em empresa — RLS empresa_super_admin).
+  // Conector de IA (Claude e ChatGPT): liberação comercial por empresa, uma só para os dois
+  // assistentes (decisão do dono, 25/11/2026). Só o super admin grava em empresa — RLS
+  // empresa_super_admin. A coluna continua conector_claude.
   const alternarConector = async (empresa, ligado) => {
     try {
       await sigo.entities.Empresa.update(empresa.id, { conector_claude: ligado });
-      toast.success(`Conector do Claude ${ligado ? "liberado" : "bloqueado"} para ${empresa.nome}`);
+      toast.success(`Conector de IA ${ligado ? "liberado" : "bloqueado"} para ${empresa.nome}`);
       loadData();
     } catch (error) {
-      toast.error("Erro ao alterar o conector do Claude");
+      toast.error("Erro ao alterar o conector de IA");
     }
   };
 
@@ -851,7 +852,7 @@ export default function SaasAdmin() {
                     <TableHead>Nome</TableHead>
                     <TableHead>CNPJ</TableHead>
                     <TableHead>Email</TableHead>
-                    <TableHead>Conector Claude</TableHead>
+                    <TableHead>Conector de IA</TableHead>
                     <TableHead>Ações</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -867,7 +868,7 @@ export default function SaasAdmin() {
                           <Switch
                             checked={!!empresa.conector_claude}
                             onCheckedChange={(v) => alternarConector(empresa, v)}
-                            aria-label={`Conector do Claude para ${empresa.nome}`}
+                            aria-label={`Conector de IA (Claude e ChatGPT) para ${empresa.nome}`}
                           />
                         </TableCell>
                         <TableCell>

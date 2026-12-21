@@ -17,6 +17,7 @@
 import { createAdminClient } from "../_shared/supabase-admin.ts";
 import { consumirTentativa, ipDaRequisicao } from "../_shared/limite-tentativas.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
+import { origemPermitida } from "../_shared/conector/origem.ts";
 import { camadaDaEmpresa, storageDaEmpresa } from "../_shared/conector/camada-empresa.ts";
 import { MENSAGEM_NEGACAO } from "../_shared/conector/acesso.ts";
 import { ISSUER } from "../_shared/conector/oauth-regras.ts";
@@ -33,13 +34,8 @@ const RECURSO = recursoDoConector(Deno.env.get("SUPABASE_URL"));
 const URL_PRM = `${RECURSO}/.well-known/oauth-protected-resource`;
 const INFO = { name: "sigo-obras", title: "SIGO Obras", version: "1.0.0" };
 
-// Origin: ausente passa (servidor a servidor); presente, só estes (MCP exige validar)
-const ORIGENS = [
-  /^https:\/\/(www\.)?sigoobras\.com\.br$/,
-  /^https:\/\/claude\.(ai|com)$/,
-  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/,
-];
-const origemOk = (o: string | null) => !o || ORIGENS.some((r) => r.test(o));
+// Origin: ausente passa (servidor a servidor); presente, só a lista de origem.ts (MCP exige validar)
+const origemOk = origemPermitida;
 
 function cors(req: Request): Record<string, string> {
   const o = req.headers.get("origin");
@@ -76,7 +72,7 @@ function naoAutorizado(req: Request, invalida: boolean) {
     401,
     {
       error: invalida ? "invalid_token" : "unauthorized",
-      error_description: "Conecte o SIGO Obras ao Claude para continuar.",
+      error_description: "Conecte o SIGO Obras ao Claude ou ao ChatGPT para continuar.",
     },
     { "www-authenticate": `Bearer ${partes.join(", ")}` }
   );

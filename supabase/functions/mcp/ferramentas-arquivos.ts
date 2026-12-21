@@ -31,6 +31,7 @@ import {
   registrarEnvio,
 } from "../_shared/conector/envio.ts";
 import { falha, naoEncontrado, sucesso, type Ferramenta } from "./registro.ts";
+import { assistenteDo } from "./ferramentas-comum.ts";
 
 const ID = (descricao: string) => ({ type: "string", description: descricao });
 const LEITURA = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
@@ -257,6 +258,7 @@ const REGISTRAR_ARQUIVOS: Ferramenta = {
         aceitarParcial: args.aceitar_parcial === true,
         agora,
         fetchFn,
+        assistente: assistenteDo(ctx),
       });
       return sucesso({ ...r, link: linkDoAlvo(r.alvo, r.alvo_id) }, { alvo: r.alvo_id });
     } catch (e) {
@@ -264,7 +266,7 @@ const REGISTRAR_ARQUIVOS: Ferramenta = {
       if (e.codigo === "nao_encontrado") return naoEncontrado("link", link.id);
       if (e.codigo === "outro_usuario") {
         return falha(
-          "Este link foi gerado em outra conexão do Claude. Gere um link novo com gerar_link_envio.",
+          "Este link foi gerado em outra conexão do assistente. Gere um link novo com gerar_link_envio.",
           "nao_encontrado",
           {},
           link.id

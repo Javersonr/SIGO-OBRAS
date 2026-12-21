@@ -52,6 +52,7 @@ import {
   validarRespostaTecnica,
 } from "../_shared/edital/oportunidade-regras.ts";
 import { falha, naoEncontrado, sucesso, type Ferramenta } from "./registro.ts";
+import { assistenteDo } from "./ferramentas-comum.ts";
 
 type Obj = Record<string, unknown>;
 type Resposta = PromiseLike<{ data: unknown; error: { message: string } | null }>;
@@ -352,7 +353,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
       vinculoId: ctx.vinculoId,
       temAnalise: !!existente?.edital_analisado_em,
     });
-    const analise = { extraido, email: ctx.usuario.email, agoraIso };
+    const analise = { extraido, email: ctx.usuario.email, agoraIso, assistente: assistenteDo(ctx) };
 
     let id: string;
     if (!existente) {
@@ -381,7 +382,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
           oportunidade_id: id,
           usuario_nome: ctx.usuario.nome,
           tipo: "Sistema",
-          descricao: "Dados preenchidos pelo Claude a partir do edital",
+          descricao: `Dados preenchidos pelo ${assistenteDo(ctx)} a partir do edital`,
           dados_anteriores: plano.anteriores,
           dados_novos: plano.novos,
         },
@@ -501,7 +502,7 @@ const REGISTRAR_ATENDE: Ferramenta = {
       apelidos,
       empresa: { id: ctx.empresa.id, nome: ctx.empresa.nome, uf: ctx.empresa.uf },
       resposta: temTecnica ? paraApelidos(v.resposta, apelidos) : null,
-      modelo: "Claude (conector)",
+      modelo: `${assistenteDo(ctx)} (conector)`,
       agoraISO: agora.toISOString(),
       hojeISO: hojeBR(agora),
     });
@@ -528,7 +529,7 @@ const ADICIONAR_NOTA: Ferramenta = {
     name: "adicionar_nota",
     title: "Adicionar nota à oportunidade",
     description:
-      'Acrescenta uma nota no histórico da oportunidade (aparece na tela como nota "via Claude"). Não apaga nem altera notas.',
+      'Acrescenta uma nota no histórico da oportunidade (aparece na tela como nota "via Claude" ou "via ChatGPT"). Não apaga nem altera notas.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -557,7 +558,7 @@ const ADICIONAR_NOTA: Ferramenta = {
       [
         {
           oportunidade_id: id,
-          usuario_nome: `${ctx.usuario.nome} (via Claude)`,
+          usuario_nome: `${ctx.usuario.nome} (via ${assistenteDo(ctx)})`,
           tipo: "Nota",
           descricao: bruto,
         },

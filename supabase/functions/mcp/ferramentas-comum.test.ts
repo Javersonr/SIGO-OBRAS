@@ -3,6 +3,7 @@ import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  assistenteDo,
   GRAVACAO,
   ID_OPORTUNIDADE,
   logarErro,
@@ -15,6 +16,26 @@ import type { DepsFerramenta } from "./registro.ts";
 test("nomeDoUsuario: o nome do usuário da chave, marcado como 'via Claude'", () => {
   const deps = { ctx: { usuario: { nome: "Usuária Teste" } } } as unknown as DepsFerramenta;
   assert.equal(nomeDoUsuario(deps), "Usuária Teste (via Claude)");
+});
+
+test("assistenteDo: o ChatGPT pelo nome; Claude, chave do Claude Code e programa local seguem Claude", () => {
+  assert.equal(assistenteDo({ cliente: "ChatGPT" }), "ChatGPT");
+  for (const c of [
+    "Claude",
+    "claude.ai",
+    "Chave do Claude Code",
+    "Programa neste computador",
+    "",
+  ]) {
+    assert.equal(assistenteDo({ cliente: c }), "Claude", c);
+  }
+});
+
+test("nomeDoUsuario: pelo ChatGPT, marcado como 'via ChatGPT'", () => {
+  const deps = {
+    ctx: { usuario: { nome: "Usuária Teste" }, cliente: "ChatGPT" },
+  } as unknown as DepsFerramenta;
+  assert.equal(nomeDoUsuario(deps), "Usuária Teste (via ChatGPT)");
 });
 
 test("plural: singular só para 1", () => {
