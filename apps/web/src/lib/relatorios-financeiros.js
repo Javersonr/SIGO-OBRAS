@@ -558,3 +558,94 @@ export function despesasPorMes(despesas) {
       arred(total),
     ]);
 }
+
+/**
+ * Aba "Apuração de Resultados": receitas e despesas PAGAS do período (data de competência `data`), por
+ * categoria, com resultado e margem. Antes a tela exigia "receita"/"despesa"/"pago" minúsculos e ignorava o
+ * que o sistema grava como "Receita"/"Despesa"/"Pago"/"Realizado" (inclusive o faturamento da medição).
+ * ISS/INSS retidos na medição ficam fora das despesas, como na DRE: a receita da medição já vem líquida deles.
+ */
+export function apurarResultados(
+  transacoes,
+  { versao = "real", dataInicio, dataFim, categoriaId } = {}
+) {
+  const pagas = filtrarPorVersao(transacoes, versao).filter(
+    (t) =>
+      isStatusPago(t.status) &&
+      (!categoriaId || t.categoria_id === categoriaId) &&
+      noPeriodo(t.data, dataInicio, dataFim)
+  );
+  const grupo = (lista) => {
+    const porCategoria = {};
+    for (const t of lista) {
+      const cat = t.categoria_nome || "Sem categoria";
+      porCategoria[cat] = arred((porCategoria[cat] || 0) + valorDe(t));
+    }
+    return { total: soma(lista), lista, porCategoria };
+  };
+  const receitas = grupo(pagas.filter((t) => isReceita(t)));
+  const despesas = grupo(pagas.filter((t) => isDespesa(t) && !ehImpostoMedicao(t)));
+  const resultado = arred(receitas.total - despesas.total);
+  return {
+    receitas,
+    despesas,
+    resultado,
+    margem: receitas.total > 0 ? (resultado / receitas.total) * 100 : 0,
+  };
+}
+
+/**
+ * Aba "Resumo" do Financeiro: em aberto, vencido e pago de receitas e despesas. Antes só contava
+ * "receita"/"despesa"/"em_aberto"/"pago" minúsculos. Quem vence hoje ainda não venceu.
+ */
+export function resumoFinanceiro(transacoes, hoje) {
+  const r = {
+    receitasEmAberto: 0,
+    receitasVencidas: 0,
+    receitasRecebidas: 0,
+    despesasEmAberto: 0,
+    despesasVencidas: 0,
+    despesasPagas: 0,
+    contagens: {
+      receitasEmAbertoCount: 0,
+      receitasVencidasCount: 0,
+      receitasRecebidasCount: 0,
+      despesasEmAbertoCount: 0,
+      despesasVencidasCount: 0,
+      despesasPagasCount: 0,
+    },
+  };
+  const somar = (campo, t) => {
+    r[campo] = arred(r[campo] + valorDe(t));
+    r.contagens[`${campo}Count`] += 1;
+  };
+  for (const t of transacoes || []) {
+    const lado = isReceita(t) ? "receitas" : isDespesa(t) ? "despesas" : null;
+    if (!lado) continue;
+    if (isStatusPendente(t.status)) {
+      somar(`${lado}EmAberto`, t);
+      if (t.data_vencimento && String(t.data_vencimento).slice(0, 10) < hoje)
+        somar(`${lado}Vencidas`, t);
+    } else if (isStatusPago(t.status)) {
+      somar(lado === "receitas" ? "receitasRecebidas" : "despesasPagas", t);
+    }
+  }
+  return r;
+}
+
+/**
+ * Aba "Resultados" da obra/oportunidade: recebido/pago e previsto. A medição faturada grava a receita já líquida
+ * do ISS/INSS retido e o imposto como despesa paga: o imposto fica fora das despesas, como na DRE.
+ */
+export function resultadoDaOportunidade(transacoes) {
+  const lista = transacoes || [];
+  const receitas = lista.filter((t) => isReceita(t));
+  const despesas = lista.filter((t) => isDespesa(t) && !ehImpostoMedicao(t));
+  const pagas = (l) => l.filter((t) => isStatusPago(t.status));
+  return {
+    totalReceitas: soma(pagas(receitas)),
+    totalReceitasPrevistas: soma(receitas),
+    totalDespesas: soma(pagas(despesas)),
+    totalDespesasPrevistas: soma(despesas),
+  };
+}

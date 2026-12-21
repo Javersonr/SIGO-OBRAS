@@ -4,60 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { Wallet } from "lucide-react";
 import { formatCurrency } from "./utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { resumoFinanceiro } from "@/lib/relatorios-financeiros";
 
 export default function ResumoTab({ empresaAtiva, transacoes, contas }) {
   const hoje = hojeLocalISO();
 
-  // Calcular tudo em uma única passagem
-  const resumo = React.useMemo(() => {
-    const result = {
-      receitasEmAberto: 0,
-      receitasVencidas: 0,
-      receitasRecebidas: 0,
-      despesasEmAberto: 0,
-      despesasVencidas: 0,
-      despesasPagas: 0,
-      contagens: {
-        receitasEmAbertoCount: 0,
-        receitasVencidasCount: 0,
-        receitasRecebidasCount: 0,
-        despesasEmAbertoCount: 0,
-        despesasVencidasCount: 0,
-        despesasPagasCount: 0,
-      },
-    };
-
-    transacoes.forEach((t) => {
-      const valor = t.valor || 0;
-      if (t.tipo === "receita") {
-        if (t.status === "em_aberto") {
-          result.receitasEmAberto += valor;
-          result.contagens.receitasEmAbertoCount++;
-          if (t.data_vencimento < hoje) {
-            result.receitasVencidas += valor;
-            result.contagens.receitasVencidasCount++;
-          }
-        } else if (t.status === "pago") {
-          result.receitasRecebidas += valor;
-          result.contagens.receitasRecebidasCount++;
-        }
-      } else if (t.tipo === "despesa") {
-        if (t.status === "em_aberto") {
-          result.despesasEmAberto += valor;
-          result.contagens.despesasEmAbertoCount++;
-          if (t.data_vencimento < hoje) {
-            result.despesasVencidas += valor;
-            result.contagens.despesasVencidasCount++;
-          }
-        } else if (t.status === "pago") {
-          result.despesasPagas += valor;
-          result.contagens.despesasPagasCount++;
-        }
-      }
-    });
-
-    return result;
-  }, [transacoes, hoje]);
+  // cálculo em lib/relatorios-financeiros (testado): qualquer grafia de tipo/status
+  const resumo = React.useMemo(() => resumoFinanceiro(transacoes, hoje), [transacoes, hoje]);
 
   const balancoPeriodo = resumo.receitasRecebidas - resumo.despesasPagas;
 

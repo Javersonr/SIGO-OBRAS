@@ -10,7 +10,7 @@ import {
   ArrowDownCircle,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { estaVencido } from "@/lib/financeiro-utils";
+import { estaVencido, isStatusPago } from "@/lib/financeiro-utils";
 import { diaCalendario, diasAte } from "@/lib/data-calendario";
 
 export default function WidgetDashFinanceiro({ onDadosCarregados }) {
@@ -48,13 +48,13 @@ export default function WidgetDashFinanceiro({ onDadosCarregados }) {
 
       // Vencimentos nos próximos 7 dias
       const vencendo = transacoes.filter((t) => {
-        if (t.status === "Pago" || t.status === "pago") return false;
+        if (isStatusPago(t.status)) return false;
         const dias = diasAte(t.data_vencimento);
         return dias !== null && dias >= 0 && dias <= 7;
       });
 
       const vencidos = transacoes.filter((t) => {
-        if (t.status === "Pago" || t.status === "pago") return false;
+        if (isStatusPago(t.status)) return false;
         return estaVencido(t.data_vencimento);
       });
 

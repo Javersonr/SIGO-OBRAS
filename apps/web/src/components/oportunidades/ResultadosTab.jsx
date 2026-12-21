@@ -3,30 +3,22 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { TrendingUp, TrendingDown, DollarSign, AlertCircle } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
+import { resultadoDaOportunidade } from "@/lib/relatorios-financeiros";
 
 export default function ResultadosTab({ oportunidadeId, empresaAtiva, orcamentoItens }) {
-  const [receitas, setReceitas] = React.useState([]);
-  const [despesas, setDespesas] = React.useState([]);
+  const [transacoes, setTransacoes] = React.useState([]);
 
   React.useEffect(() => {
     if (oportunidadeId) loadDados();
   }, [oportunidadeId]);
 
   const loadDados = async () => {
-    const [receitasData, despesasData] = await Promise.all([
-      sigo.entities.TransacaoFinanceira.filter({
-        empresa_id: empresaAtiva.id,
-        oportunidade_id: oportunidadeId,
-        tipo: "receita",
-      }),
-      sigo.entities.TransacaoFinanceira.filter({
-        empresa_id: empresaAtiva.id,
-        oportunidade_id: oportunidadeId,
-        tipo: "despesa",
-      }),
-    ]);
-    setReceitas(receitasData);
-    setDespesas(despesasData);
+    // filtro do banco é exato: "receita" não trazia o que foi gravado como "Receita" (ex.: medição faturada)
+    const lista = await sigo.entities.TransacaoFinanceira.filter({
+      empresa_id: empresaAtiva.id,
+      oportunidade_id: oportunidadeId,
+    });
+    setTransacoes(lista);
   };
 
   const formatCurrency = (value) => {
@@ -35,15 +27,8 @@ export default function ResultadosTab({ oportunidadeId, empresaAtiva, orcamentoI
     );
   };
 
-  const totalReceitas = receitas
-    .filter((r) => r.status === "pago")
-    .reduce((s, r) => s + (r.valor || 0), 0);
-  const totalReceitasPrevistas = receitas.reduce((s, r) => s + (r.valor || 0), 0);
-
-  const totalDespesas = despesas
-    .filter((d) => d.status === "pago")
-    .reduce((s, d) => s + (d.valor || 0), 0);
-  const totalDespesasPrevistas = despesas.reduce((s, d) => s + (d.valor || 0), 0);
+  const { totalReceitas, totalReceitasPrevistas, totalDespesas, totalDespesasPrevistas } =
+    resultadoDaOportunidade(transacoes);
 
   const totalOrcado = orcamentoItens.reduce((s, i) => s + (i.valor_total || 0), 0);
 
