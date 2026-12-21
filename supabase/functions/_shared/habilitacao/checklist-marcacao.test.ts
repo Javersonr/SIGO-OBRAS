@@ -14,9 +14,20 @@ import {
 
 const MODELOS = [
   { chave: "nao_emprega_menor", titulo: "Declaração de que não emprega menor" },
+  { chave: "requisitos_habilitacao", titulo: "Declaração de requisitos de habilitação" },
+  { chave: "fato_impeditivo", titulo: "Declaração de fato impeditivo" },
   { chave: "me_epp", titulo: "Declaração ME/EPP" },
   { chave: "vinculo_rt", titulo: "Declaração de vínculo do RT" },
 ];
+
+const pdfDoModelo = (chave: string): ArquivoChecklist => ({
+  id: `pdf-${chave}`,
+  nome: `Declaração - ${chave}.pdf`,
+  pasta: null,
+  categoria: null,
+  origem: `declaracao:${chave}:pdf`,
+  assinatura: "assinado",
+});
 
 const pdfDoEdital = (titulo: string, assinatura: string | null = "assinado"): ArquivoChecklist => ({
   id: `pdf-${titulo}`,
@@ -266,6 +277,187 @@ test("sanearEdital: guarda só marcação válida, e nada quando ela não veio",
       declaracao_titulo: "Declaração X",
       no_portal: true,
     },
-    { descricao: "Y", pagina: null },
+    // a lista vazia é resposta ("nenhum destes tipos serve"), não ausência
+    { descricao: "Y", pagina: null, tipos_documento: [] },
+  ]);
+});
+
+// ─── a marcação soma às palavras: nunca esconde outra exigência da linha (revisão de 21/12) ────
+
+const situacoes = (c: ReturnType<typeof checklist>) => c.outros_documentos.map((o) => o.situacao);
+const exigidas = (c: ReturnType<typeof checklist>) =>
+  c.declaracoes.filter((d) => d.exigida_no_edital).map((d) => [d.chave, d.situacao]);
+
+test("modelo padrão marcado não esconde a outra declaração da linha", () => {
+  const duas = checklist(
+    [
+      {
+        descricao:
+          "Declaração de que não emprega menor e declaração de que cumpre as normas de segurança do trabalho",
+        declaracao_modelo: "nao_emprega_menor",
+      },
+    ],
+    { arquivos: [pdfDoModelo("nao_emprega_menor")] }
+  );
+  assert.deepEqual(situacoes(duas), ["verificar"]);
+  const umaComDoisModelos = checklist(
+    [
+      {
+        descricao:
+          "Declaração de que não emprega menor e de que cumpre os requisitos de habilitação",
+        declaracao_modelo: "nao_emprega_menor",
+      },
+    ],
+    { arquivos: [pdfDoModelo("nao_emprega_menor")] }
+  );
+  assert.deepEqual(exigidas(umaComDoisModelos), [
+    ["nao_emprega_menor", "ok"],
+    ["requisitos_habilitacao", "falta"],
+  ]);
+});
+
+test("no_portal em linha com duas declarações não decide sozinho: verificar", () => {
+  const c = checklist([
+    {
+      descricao:
+        "Declaração de que não emprega menor, marcada no portal, e declaração de disponibilidade de equipe técnica, assinada e anexada",
+      no_portal: true,
+    },
+  ]);
+  assert.deepEqual(situacoes(c), ["verificar"]);
+  assert.equal(c.resumo.no_portal, 0);
+});
+
+test("título do edital: só o PDF dele cobre; o de outra declaração parecida ou de um só modelo, não", () => {
+  const unificada = checklist(
+    [
+      {
+        descricao: "Declaração unificada, conforme Anexo IV",
+        declaracao_titulo:
+          "Declaração unificada de que não emprega menor, inexistência de fato impeditivo e cumprimento dos requisitos de habilitação",
+      },
+    ],
+    { arquivos: [pdfDoModelo("nao_emprega_menor")] }
+  );
+  assert.equal(exigidas(unificada)[0][1], "falta");
+  // os três modelos que o título cita, todos na pasta: cobrem
+  const comOsTres = checklist(
+    [
+      {
+        descricao: "Declaração unificada, conforme Anexo IV",
+        declaracao_titulo:
+          "Declaração de que não emprega menor, de inexistência de fato impeditivo e de que cumpre os requisitos de habilitação",
+      },
+    ],
+    {
+      arquivos: ["nao_emprega_menor", "fato_impeditivo", "requisitos_habilitacao"].map(pdfDoModelo),
+    }
+  );
+  assert.ok(exigidas(comOsTres).every(([, s]) => s === "ok"));
+
+  const parecidas = checklist(
+    [
+      { descricao: "Anexo V", declaracao_titulo: "Declaração de responsabilidade técnica" },
+      {
+        descricao: "Anexo VI",
+        declaracao_titulo: "Declaração de vínculo e de responsabilidade técnica do profissional",
+      },
+    ],
+    { arquivos: [pdfDoEdital("Declaração de responsabilidade técnica")] }
+  );
+  assert.deepEqual(
+    exigidas(parecidas).map(([, s]) => s),
+    ["ok", "falta"]
+  );
+  // o mesmo título com "(Anexo V)" a mais é a mesma declaração
+  const comAnexo = checklist(
+    [
+      {
+        descricao: "Anexo V",
+        declaracao_titulo: "Declaração de responsabilidade técnica (Anexo V)",
+      },
+    ],
+    { arquivos: [pdfDoEdital("Declaração de responsabilidade técnica")] }
+  );
+  assert.deepEqual(exigidas(comAnexo), [["edital_declaracao_de_responsabilidade_tecnica", "ok"]]);
+});
+
+test("a negação muda a declaração: o PDF da visita não cobre a de não realização", () => {
+  const visita = [pdfDoEdital("Declaração de visita técnica")];
+  const semMarca = checklist(
+    [{ descricao: "Declaração de que optou por não realizar a visita técnica" }],
+    { arquivos: visita }
+  );
+  assert.deepEqual(situacoes(semMarca), ["verificar"]);
+  const marcada = checklist(
+    [
+      {
+        descricao: "Anexo VII",
+        declaracao_titulo: "Declaração de não realização de visita técnica",
+      },
+    ],
+    { arquivos: visita }
+  );
+  assert.equal(exigidas(marcada)[0][1], "falta");
+});
+
+test("sem marcação, um PDF do modelo do edital cobre uma linha só", () => {
+  const c = checklist(
+    [
+      { descricao: "Declaração de indicação do responsável técnico" },
+      { descricao: "Declaração de anuência do responsável técnico, assinada por ele" },
+    ],
+    { arquivos: [pdfDoEdital("Declaração de responsável técnico")] }
+  );
+  assert.deepEqual(situacoes(c), ["verificar", "verificar"]);
+});
+
+test("tipos_documento vazio = nenhum serve: com documento achado pelas palavras, verificar e nada é exigido", () => {
+  const c = checklist([{ descricao: "Alvará sanitário", tipos_documento: [] }]);
+  assert.deepEqual(situacoes(c), ["verificar"]);
+  assert.deepEqual(
+    c.certidoes.filter((x) => x.exigido_no_edital),
+    []
+  );
+  // a lista marcada que deixa de fora um documento que o texto pede também fica em verificar
+  const faltou = checklist([
+    {
+      descricao: "Balanço patrimonial e certidão negativa de falência",
+      tipos_documento: ["balanco_dre"],
+    },
+  ]);
+  assert.deepEqual(situacoes(faltou), ["verificar"]);
+});
+
+test("licitação exclusiva: a declaração ME/EPP pelo modelo do edital não é pedida duas vezes", () => {
+  const extraido = { exclusiva_me_epp: true };
+  const titulo = "Declaração de microempresa ou empresa de pequeno porte";
+  const item = { descricao: "Declaração de enquadramento (Anexo III)", declaracao_titulo: titulo };
+  const antes = checklist([item], { extraido });
+  assert.deepEqual(
+    exigidas(antes).map(([chave]) => chave),
+    [chaveDoItem({ tipo: "texto", titulo, texto: "" })]
+  );
+  const depois = checklist([item], { extraido, arquivos: [pdfDoEdital(titulo)] });
+  assert.deepEqual(
+    exigidas(depois).map(([, s]) => s),
+    ["ok"]
+  );
+});
+
+test("exigência econômica 'outro' que fala em balanço e em outro documento pede os dois", () => {
+  const tipos = (descricao: string) =>
+    [
+      ...tiposExigidosNoEdital({ habilitacao: { economica: [{ tipo: "outro", descricao }] } }),
+    ].sort();
+  for (const d of [
+    "Balanço dos dois últimos exercícios e certidão negativa de falência",
+    "Balanços patrimoniais dos 2 últimos exercícios e certidão negativa de falência",
+  ]) {
+    assert.deepEqual(tipos(d), ["balanco_dre", "certidao_falencia"], d);
+  }
+  assert.deepEqual(tipos("Balanço de abertura, registrado com o contrato social"), [
+    "balanco_dre",
+    "contrato_social",
   ]);
 });

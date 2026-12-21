@@ -1,7 +1,7 @@
 /**
  * Quais documentos da biblioteca vão para o envelope da habilitação (spec 2026-12-21 §A). Decisão do dono: sem
- * ninguém escolher, só o que o edital pede e as certidões essenciais; tipo com vários documentos em vigor e o tipo
- * "outro" voltam para o usuário escolher. Documento pessoal ou de outra obra não pode ir parar num envelope por
+ * ninguém escolher, só o que o edital pede e as certidões essenciais, e o tipo com vários documentos em vigor volta
+ * para o usuário escolher. O tipo "outro" só entra escolhido um a um (`documentoIds`): no padrão ele é só listado. Documento pessoal ou de outra obra não pode ir parar num envelope por
  * estar na biblioteca. Puro: sem Deno e sem import de URL.
  */
 import {
@@ -20,6 +20,8 @@ export interface Selecao<D> {
   faltam: string[];
   /** Ids pedidos que não estão em vigor na biblioteca da empresa. */
   foraDaBiblioteca: string[];
+  /** No padrão: os documentos em vigor do tipo "outro", que não são copiados (o usuário vê que existem). */
+  outros: D[];
 }
 
 /**
@@ -34,8 +36,12 @@ export function selecionarDocumentos<D extends DocumentoBiblioteca>(p: {
   documentoIds: readonly string[] | null;
   exigidos: ReadonlySet<string>;
   comCopia: ReadonlySet<string>;
+  /** A sessão (futura): a escolha já feita que vence antes dela não resolve o tipo se outro documento a cobre. */
+  sessaoISO?: string | null;
 }): Selecao<D> {
   const vencido = (d: D) => situacaoDaValidade(d.validade, p.hojeISO).situacao === "vencido";
+  const valeNaSessao = (d: D) =>
+    !p.sessaoISO || situacaoDaValidade(d.validade, p.sessaoISO).situacao !== "vencido";
   if (p.documentoIds) {
     const pedidos = new Set(p.documentoIds);
     const achados = p.documentos.filter((d) => pedidos.has(d.id));
@@ -46,6 +52,7 @@ export function selecionarDocumentos<D extends DocumentoBiblioteca>(p: {
       escolher: [],
       faltam: [],
       foraDaBiblioteca: p.documentoIds.filter((id) => !idsAchados.has(id)),
+      outros: [],
     };
   }
 
@@ -64,7 +71,12 @@ export function selecionarDocumentos<D extends DocumentoBiblioteca>(p: {
       if (doTipo.length > 0) escolher.push({ tipo, documentos: doTipo });
     } else if (p.tipos || doTipo.length < 2) {
       doTipo.forEach((d) => copiar.add(d));
-    } else if (jaEscolhidos.length > 0) {
+    } else if (
+      jaEscolhidos.length > 0 &&
+      // a escolha feita vence antes da sessão e outro documento vale nela: o usuário escolhe de novo
+      (jaEscolhidos.some(valeNaSessao) ||
+        !doTipo.some((d) => !p.comCopia.has(d.id) && valeNaSessao(d)))
+    ) {
       jaEscolhidos.forEach((d) => copiar.add(d));
     } else {
       escolher.push({ tipo, documentos: doTipo });
@@ -76,6 +88,7 @@ export function selecionarDocumentos<D extends DocumentoBiblioteca>(p: {
     escolher,
     faltam: escopo.filter((t) => !doEscopo.some((d) => d.tipo === t)),
     foraDaBiblioteca: [],
+    outros: p.tipos ? [] : p.documentos.filter((d) => d.tipo === "outro" && !vencido(d)),
   };
 }
 

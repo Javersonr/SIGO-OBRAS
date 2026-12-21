@@ -83,6 +83,8 @@ export interface ObraDaOportunidade {
   id: string;
   nome: string;
   status_nome: string | null;
+  /** Quando a obra nasceu (o "Ganho"): o link de envio gerado antes dela não passou pela trava. */
+  created_at: string | null;
 }
 
 export interface CamadaEmpresa {
@@ -218,7 +220,7 @@ export function camadaDaEmpresa(admin: Admin, empresaId: string): CamadaEmpresa 
       const obras = dadosOuErro<ObraDaOportunidade[]>(
         await admin
           .from("projeto")
-          .select("id, nome, status_nome")
+          .select("id, nome, status_nome, created_at")
           .eq("empresa_id", empresa)
           .eq("oportunidade_origem_id", oportunidadeId.toLowerCase())
           .is("deleted_at", null)

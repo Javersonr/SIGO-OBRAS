@@ -785,7 +785,8 @@ const LER_ORCAMENTO: Ferramenta = {
           valor: numeroOuNull(p.valor),
           descricao: p.descricao ?? null,
           status: p.status,
-          data_envio: p.data_envio ?? null,
+          // o rascunho ainda não foi enviado: a coluna tem data padrão, e a tela também a esconde
+          data_envio: p.status === "Rascunho" ? null : (p.data_envio ?? null),
           registrada_em: p.created_at ?? null,
           registrada_por: p.criado_por_nome ?? null,
         })),

@@ -2,16 +2,16 @@
  * Checklist da habilitação de uma licitação (spec 2026-10-09 §4): cruza o que o edital exige com
  * os Arquivos da oportunidade e a biblioteca de documentos, e diz o que falta, o que está vencido e
  * o que falta assinar. O edital lido não tem lista estruturada de certidões e declarações: elas
- * ficam em habilitacao.outros_documentos. Vale a marcação que o Claude mandou em cada item
- * (marcacao-exigencia.ts); sem ela, o texto é classificado por palavras-chave, e o que não for
- * reconhecido volta como "verificar". Puro: sem Deno e sem import de URL.
+ * ficam em habilitacao.outros_documentos. O texto de cada item é classificado por palavras-chave, e a
+ * marcação que o Claude mandou (marcacao-exigencia.ts) soma a isso; o que não for reconhecido, ou que
+ * as duas leituras não confirmem, volta como "verificar". Puro: sem Deno e sem import de URL.
  *
  * Também guarda o núcleo da conferência das cópias da biblioteca que ficaram na pasta do envelope
  * (`copiasDaBiblioteca` e `conferirCopiasComOsAtivos`), usado por este checklist e pela ferramenta
  * `anexar_habilitacao`.
  */
 import { CATEGORIAS_EDITAL } from "../conector/envio-regras.ts";
-import { chaveDoItem } from "../documentos/declaracoes.ts";
+import { chaveDoItem, CHAVES_MODELO_PADRAO } from "../documentos/declaracoes.ts";
 import { dataDaSessao } from "./data-sessao.ts";
 import {
   diasAte,
@@ -100,7 +100,10 @@ const REGRAS_TIPO: [RegExp, string, RegExp?][] = [
   [/sicaf|certificado de registro cadastral/g, "sicaf"],
   [/cnpj|cadastro nacional d[ae] pessoa juridica/g, "cartao_cnpj"],
   [/contrato social|ato constitutivo|estatuto|requerimento de empresario/g, "contrato_social"],
-  [/balanco patrimonial|demonstracoes contabeis|demonstracao do resultado/g, "balanco_dre"],
+  [
+    /balancos? patrimonia(?:l|is)|demonstracoes contabeis|demonstracao do resultado/g,
+    "balanco_dre",
+  ],
   [/alvara/g, "alvara"],
   [/procuracao/g, "procuracao"],
   [/\b(crea|cau)\b/g, "certidao_crea_pj", SO_DO_ACERVO],
@@ -241,7 +244,9 @@ export function classificarExigencia(descricao: unknown): {
   }
   // regularidade fiscal: federal, estadual e municipal podem vir na mesma frase
   if (
-    /fazenda|tribut|debitos?|regularidade fiscal|divida ativa|certidao (negativa|positiva)/.test(t)
+    /fazenda|tribut|debitos?|regularidade fiscal|divida ativa|certidao (negativa|positiva)|\bcnds?\b/.test(
+      t
+    )
   ) {
     // quem emite (prefeitura, tribunal) não é a esfera do tributo: "falência... Justiça Estadual" não pede a CND estadual
     const semLugar = t.replace(
@@ -267,6 +272,8 @@ const PALAVRAS_VAGAS = new Set(
 );
 /** A exigência que fala em dispensa ou renúncia pede outra declaração: o título tem de falar também. */
 const PALAVRAS_QUE_MUDAM_O_SENTIDO = ["dispensa", "renuncia"];
+/** "Optou por NÃO realizar a visita" não é a "declaração de visita técnica": a negação tem de estar nos dois. */
+const NEGACAO = /\b(nao|nem|sem|inexist\w*)\b/;
 
 const palavrasSignificativas = (texto: unknown): Set<string> =>
   new Set(
@@ -275,10 +282,13 @@ const palavrasSignificativas = (texto: unknown): Set<string> =>
       .filter((p) => p.length >= 4 && !p.startsWith("declara") && !PALAVRAS_VAGAS.has(p))
   );
 
+const mesmoSentido = (a: string, b: string): boolean =>
+  NEGACAO.test(semAcento(a)) === NEGACAO.test(semAcento(b));
+
 /**
  * O título de uma declaração feita com o modelo do edital é o desta exigência? Na dúvida, não: a linha continua em
  * "verificar", que é o lado seguro. O título precisa de ao menos duas palavras significativas, todas no texto da
- * exigência.
+ * exigência, e os dois têm de ter (ou não ter) a negação.
  */
 function tituloCobreTexto(titulo: string, exigencia: string): boolean {
   const doTitulo = palavrasSignificativas(titulo);
@@ -286,8 +296,25 @@ function tituloCobreTexto(titulo: string, exigencia: string): boolean {
   const daExigencia = palavrasSignificativas(exigencia);
   return (
     [...doTitulo].every((p) => daExigencia.has(p)) &&
-    PALAVRAS_QUE_MUDAM_O_SENTIDO.every((p) => !daExigencia.has(p) || doTitulo.has(p))
+    PALAVRAS_QUE_MUDAM_O_SENTIDO.every((p) => !daExigencia.has(p) || doTitulo.has(p)) &&
+    mesmoSentido(titulo, exigencia)
   );
+}
+
+/** Dois títulos da mesma declaração: as mesmas palavras significativas e o mesmo sentido ("(Anexo V)" não conta). */
+function mesmoTitulo(a: string, b: string): boolean {
+  const pa = palavrasSignificativas(a);
+  const pb = palavrasSignificativas(b);
+  return (
+    pa.size > 0 && pa.size === pb.size && [...pa].every((p) => pb.has(p)) && mesmoSentido(a, b)
+  );
+}
+
+/** Os modelos padrão que o texto cita, sem a conferência de quantas declarações há (é a marcação que decide). */
+function declaracoesCitadas(descricao: unknown): string[] {
+  const texto = semAcento(descricao).replace(/\s+/g, " ").trim();
+  if (!texto.includes("declarac") || CONDICIONAL.test(texto)) return [];
+  return REGRAS_DECLARACAO.filter(([re]) => re.test(texto)).map(([, chave]) => chave);
 }
 
 /** Um PDF de declaração que já está na oportunidade: a chave da origem e o título lido do nome do arquivo. */
@@ -312,12 +339,20 @@ interface ExigenciasDoEdital {
 }
 
 /**
- * O que a análise gravada do edital exige. Em cada linha de `outros_documentos` vale a marcação do Claude; o que ela
- * não disse sai do reconhecimento por palavras. Regras de segurança:
- *  - marcação com modelo que a empresa não tem é ignorada (`modelos` nulo = não confere);
- *  - no portal só se marca declaração: `no_portal` em linha sem "declaração" é ignorado, e o documento reconhecido
- *    na mesma linha continua exigido (o roteiro manda gravar uma exigência por linha);
- *  - linha com documentos marcados que também cita uma declaração não reconhecida continua em "verificar".
+ * O que a análise gravada do edital exige. A marcação do Claude SOMA ao reconhecimento por palavras: ela diz o que
+ * as palavras não acham, e nunca esconde outra exigência da mesma linha. Na dúvida a linha fica em "verificar" (o
+ * lado seguro: o usuário confere à mão). Regras:
+ *  - documentos: vale a lista marcada; se as palavras acham um documento que ela não traz (inclusive com a lista
+ *    vazia, "nenhum destes tipos serve"), a linha fica em "verificar";
+ *  - declaração com modelo padrão marcado: valem o modelo e os outros que o texto cita; com modelo próprio da empresa
+ *    ou título do edital, vale a marcação, salvo se a linha cita mais de uma declaração (aí somam);
+ *  - linha que cita mais declarações do que as que ficaram exigidas: "verificar";
+ *  - modelo que a empresa não tem é ignorado (`modelos` nulo = não confere);
+ *  - `no_portal` só vale em linha com UMA declaração; em linha sem declaração é ignorado, e com duas ou mais a
+ *    linha fica em "verificar" (não dá para saber qual vai no portal). O documento da mesma linha continua exigido;
+ *  - o título do edital é coberto pelo PDF gerado com ele (mesma chave ou mesmas palavras) ou, se o título cita
+ *    modelos padrão, pelos PDFs de TODOS eles;
+ *  - sem marcação, um PDF do modelo do edital cobre só UMA linha: se servir a duas, nenhuma fica coberta por ele.
  */
 function lerExigencias(
   extraidoBruto: unknown,
@@ -331,20 +366,28 @@ function lerExigencias(
   const titulosDoEdital = new Map<string, string>();
   const linhas: LinhaExigida[] = [];
   const noPortal = new Set<string>();
+  /** A declaração ME/EPP já pedida por uma linha (com título do edital ou modelo próprio que a cobre). */
+  let meEppNumaLinha = false;
   const doEdital = naPasta.filter((d) => d.chave.startsWith("edital_"));
+  /** PDFs do modelo do edital que já respondem por uma exigência marcada: não servem a outra linha. */
+  const pdfsDaMarcacao = new Set<string>();
+  /** Linhas sem marcação que só um PDF do modelo do edital poderia cobrir: decididas no fim. */
+  const pelaSemelhanca: { linha: LinhaExigida; candidatos: string[] }[] = [];
 
-  /** A chave que cobre a declaração do modelo do edital: a do PDF que já está na pasta ou a do próprio título. */
-  const chaveDoTituloDoEdital = (titulo: string): string => {
+  /** As chaves que cobrem a declaração do modelo do edital marcada com `titulo`. */
+  const chavesDoTituloDoEdital = (titulo: string): string[] => {
     const propria = chaveDoItem({ tipo: "texto", titulo, texto: "" });
-    if (naPasta.some((d) => d.chave === propria)) return propria;
-    const parecida = doEdital.find((d) => tituloCobreTexto(d.titulo, titulo));
-    if (parecida) return parecida.chave;
-    const modelo = classificarExigencia(titulo).declaracoes.find((c) =>
-      naPasta.some((d) => d.chave === c)
-    );
-    if (modelo) return modelo;
+    const mesmo = naPasta.some((d) => d.chave === propria)
+      ? propria
+      : doEdital.find((d) => mesmoTitulo(d.titulo, titulo))?.chave;
+    if (mesmo) {
+      pdfsDaMarcacao.add(mesmo);
+      return [mesmo];
+    }
+    const padrao = classificarExigencia(titulo).declaracoes;
+    if (padrao.length > 0 && padrao.every((c) => naPasta.some((d) => d.chave === c))) return padrao;
     titulosDoEdital.set(propria, titulo);
-    return propria;
+    return [propria];
   };
 
   for (const item of lista(habilitacao.outros_documentos)) {
@@ -352,59 +395,106 @@ function lerExigencias(
     if (descricao === null) continue;
     const marcacao = lerMarcacao(item);
     const palavras = classificarExigencia(descricao);
+    const citadasPeloTexto = declaracoesCitadas(descricao);
     const citadas = semAcento(descricao).match(TEM_DECLARACAO)?.length ?? 0;
-    const marcadaNoPortal = marcacao.no_portal === true && citadas > 0;
     const modelo =
       marcacao.declaracao_modelo && (modelos === null || modelos.has(marcacao.declaracao_modelo))
         ? marcacao.declaracao_modelo
         : null;
+    const portalDuvidoso = marcacao.no_portal === true && citadas > 1;
+    const marcadaNoPortal = marcacao.no_portal === true && citadas === 1;
 
-    const tiposDaLinha = marcacao.tipos_documento ?? palavras.tipos;
-    let declaracoesDaLinha: string[];
+    const tiposMarcados = marcacao.tipos_documento;
+    const tiposDaLinha = tiposMarcados ?? palavras.tipos;
+    const tiposEmConflito =
+      tiposMarcados !== undefined && palavras.tipos.some((t) => !tiposMarcados.includes(t));
+
+    let declaracoesDaLinha: string[] = [];
+    let semelhanca: string[] | null = null;
     if (marcadaNoPortal) {
-      declaracoesDaLinha = [];
-      palavras.declaracoes.forEach((d) => noPortal.add(d));
+      citadasPeloTexto.forEach((d) => noPortal.add(d));
       if (modelo) noPortal.add(modelo);
-    } else if (modelo) {
-      declaracoesDaLinha = [modelo];
-    } else if (marcacao.declaracao_titulo) {
-      declaracoesDaLinha = [chaveDoTituloDoEdital(marcacao.declaracao_titulo)];
-    } else if (palavras.declaracoes.length > 0 || citadas !== 1) {
-      declaracoesDaLinha = palavras.declaracoes;
-    } else {
-      const pdf = doEdital.find((d) => tituloCobreTexto(d.titulo, descricao));
-      declaracoesDaLinha = pdf ? [pdf.chave] : [];
+    } else if (!portalDuvidoso) {
+      const marcadas = modelo
+        ? [modelo]
+        : marcacao.declaracao_titulo
+          ? chavesDoTituloDoEdital(marcacao.declaracao_titulo)
+          : [];
+      const marcouPadrao =
+        modelo !== null && (CHAVES_MODELO_PADRAO as readonly string[]).includes(modelo);
+      if (marcadas.length > 0) {
+        const somar = marcouPadrao || citadas > 1;
+        declaracoesDaLinha = [...new Set([...marcadas, ...(somar ? citadasPeloTexto : [])])];
+        const cobreMeEpp = [
+          ...citadasPeloTexto,
+          ...(marcacao.declaracao_titulo ? declaracoesCitadas(marcacao.declaracao_titulo) : []),
+        ].includes("me_epp");
+        if (cobreMeEpp || marcadas.includes("me_epp")) meEppNumaLinha = true;
+      } else if (palavras.declaracoes.length > 0 || citadas !== 1) {
+        declaracoesDaLinha = palavras.declaracoes;
+      } else {
+        semelhanca = doEdital
+          .filter((d) => tituloCobreTexto(d.titulo, descricao))
+          .map((d) => d.chave);
+      }
     }
     tiposDaLinha.forEach((t) => tipos.add(t));
     declaracoesDaLinha.forEach((d) => declaracoes.add(d));
 
     const classificado = [...tiposDaLinha, ...declaracoesDaLinha.map((d) => `declaracao:${d}`)];
-    const declaracaoSolta = citadas > 0 && declaracoesDaLinha.length === 0;
+    const declaracaoSolta = citadas > declaracoesDaLinha.length;
     const pagina = typeof item === "string" ? null : obj(item).pagina;
-    linhas.push({
+    const linha: LinhaExigida = {
       descricao: descricao.trim().slice(0, LIMITE_DESCRICAO),
       pagina: typeof pagina === "number" && Number.isFinite(pagina) ? pagina : null,
       classificado_como: classificado,
       situacao: marcadaNoPortal
         ? "no_portal"
-        : classificado.length > 0 && !declaracaoSolta
+        : classificado.length > 0 && !declaracaoSolta && !tiposEmConflito && !portalDuvidoso
           ? "coberto"
           : "verificar",
-    });
+    };
+    linhas.push(linha);
+    if (semelhanca && !tiposEmConflito) pelaSemelhanca.push({ linha, candidatos: semelhanca });
+  }
+
+  // um PDF do modelo do edital cobre UMA linha só, e só a que não tem outro PDF candidato
+  const usos = new Map<string, number>();
+  for (const { candidatos } of pelaSemelhanca) {
+    candidatos.forEach((c) => usos.set(c, (usos.get(c) ?? 0) + 1));
+  }
+  for (const { linha, candidatos } of pelaSemelhanca) {
+    const [pdf] = candidatos;
+    if (candidatos.length !== 1 || usos.get(pdf) !== 1 || pdfsDaMarcacao.has(pdf)) continue;
+    declaracoes.add(pdf);
+    linha.classificado_como = [...linha.classificado_como, `declaracao:${pdf}`];
+    linha.situacao = "coberto";
   }
 
   for (const item of lista(habilitacao.economica)) {
-    // "outro" que o texto identifica como outro documento (certidão de falência) pede esse documento, não o balanço
+    // "outro" que o texto identifica como outro documento (certidão de falência) pede esse documento; o balanço
+    // continua exigido quando a linha também fala nele, ou quando o texto não diz documento nenhum
     const e = obj(item);
     const doTexto = e.tipo === "outro" ? classificarExigencia(e.descricao).tipos : [];
-    (doTexto.length > 0 ? doTexto : ["balanco_dre"]).forEach((t) => tipos.add(t));
+    doTexto.forEach((t) => tipos.add(t));
+    if (doTexto.length === 0 || /balanc|demonstrac\w* contab/.test(semAcento(e.descricao))) {
+      tipos.add("balanco_dre");
+    }
   }
   if (lista(habilitacao.registros).some((r) => TIPOS_REGISTRO_CREA.includes(String(obj(r).tipo)))) {
     tipos.add("certidao_crea_pj");
   }
-  if (extraido.exclusiva_me_epp === true && !noPortal.has("me_epp")) declaracoes.add("me_epp");
+  if (extraido.exclusiva_me_epp === true && !noPortal.has("me_epp") && !meEppNumaLinha) {
+    declaracoes.add("me_epp");
+  }
   return { tipos, declaracoes, titulosDoEdital, linhas };
 }
+
+/** A análise lista os documentos de habilitação (ao menos uma linha de `outros_documentos` com texto)? */
+export const analiseListaDocumentos = (extraido: unknown): boolean =>
+  lista(obj(obj(extraido).habilitacao).outros_documentos).some(
+    (item) => descricaoDaLinha(item) !== null
+  );
 
 /** Os tipos de documento da biblioteca que a análise gravada do edital exige (sem os essenciais). */
 export const tiposExigidosNoEdital = (extraido: unknown): ReadonlySet<string> =>

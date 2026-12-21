@@ -14,7 +14,7 @@ const CHAVE_MODELO = /^[a-z][a-z0-9_]{1,59}$/;
 const LIMITE_TITULO = 200;
 
 export interface MarcacaoExigencia {
-  /** tipos da biblioteca que comprovam a exigência */
+  /** tipos da biblioteca que comprovam a exigência; vazia = nenhum deles serve */
   tipos_documento?: string[];
   /** chave do modelo de declaração da empresa que cobre a exigência */
   declaracao_modelo?: string;
@@ -31,10 +31,11 @@ export function lerMarcacao(item: unknown): MarcacaoExigencia {
       ? (item as Record<string, unknown>)
       : {};
   const m: MarcacaoExigencia = {};
+  // a lista vazia também vale: "nenhum destes tipos serve" (o checklist põe a linha em "verificar" se as palavras
+  // acharem um documento); tipo que não existe ou "outro" cai fora, e a lista pode ficar vazia por isso
   if (Array.isArray(e.tipos_documento)) {
     const pedidos = new Set(e.tipos_documento);
-    const tipos = TIPOS_DA_MARCACAO.filter((t) => pedidos.has(t));
-    if (tipos.length) m.tipos_documento = tipos;
+    m.tipos_documento = TIPOS_DA_MARCACAO.filter((t) => pedidos.has(t));
   }
   if (typeof e.declaracao_modelo === "string" && CHAVE_MODELO.test(e.declaracao_modelo)) {
     m.declaracao_modelo = e.declaracao_modelo;

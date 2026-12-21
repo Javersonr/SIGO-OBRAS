@@ -53,6 +53,7 @@ import {
   exigeAtende,
   montarChecklist,
   PREFIXO_BIBLIOTECA,
+  analiseListaDocumentos,
   situacaoDaAnalise,
   tiposExigidosNoEdital,
   vereditoDoAtende,
@@ -259,6 +260,8 @@ const AVISO_SEM_SESSAO =
   "A oportunidade não tem data de sessão futura: não conferi se algum documento vence antes dela.";
 const AVISO_HABILITACAO_SEM_ANALISE =
   "A oportunidade não tem as exigências de habilitação do edital gravadas: usei só as certidões essenciais. Grave a análise com criar_ou_atualizar_oportunidade e chame de novo.";
+const AVISO_ANALISE_SEM_DOCUMENTOS =
+  "A análise do edital não lista os documentos de habilitação (outros_documentos): usei as certidões essenciais e o que a parte econômica e os registros pedem. Grave cada documento exigido na análise e chame de novo.";
 const AVISO_COPIAS_NAO_CONFERIDAS =
   "Não consegui conferir se há arquivos antigos da biblioteca na pasta do envelope: confira à mão.";
 
@@ -270,6 +273,7 @@ interface LinhaDeCopia {
   id: string;
   nome: string | null;
   origem: string | null;
+  pasta?: string | null;
   created_at?: string | null;
 }
 
@@ -341,7 +345,7 @@ const ANEXAR_HABILITACAO: Ferramenta = {
     name: "anexar_habilitacao",
     title: "Anexar a habilitação da empresa à oportunidade",
     description:
-      'Copia para a pasta "Envelope 02 – Habilitação" da oportunidade os documentos VÁLIDOS da biblioteca de habilitação da empresa (certidões, contrato social, balanço…), sem ninguém enviar arquivo. Sem tipos nem documento_ids, anexa só o que a análise do edital exige e as certidões essenciais (grave a análise antes). Tipo com mais de um documento em vigor, e sempre o tipo outro, NÃO é copiado: volta em escolher; pergunte ao usuário quais anexar e chame de novo com documento_ids. Documento vencido não é anexado: volta em vencidos; o que a empresa não tem volta em faltam (exigido_no_edital diz se é exigência do edital ou só recomendado). O que já está na pasta e não mudou volta em ja_anexados, sem copiar de novo. Cópias antigas que já estavam na pasta e vêm de versão substituída, removida ou vencida voltam em copias_desatualizadas (o SIGO não apaga): avise o usuário para excluí-las. Se a chamada passar de 45 s ela para de iniciar cópias e devolve nao_processados com um aviso: chame de novo com documento_ids = os documento_id de nao_processados. Leia sempre avisos e falhas e repasse ao usuário.',
+      'Copia para a pasta "Envelope 02 – Habilitação" da oportunidade os documentos VÁLIDOS da biblioteca de habilitação da empresa (certidões, contrato social, balanço…), sem ninguém enviar arquivo. Sem tipos nem documento_ids, anexa só o que a análise do edital exige e as certidões essenciais (grave a análise antes); tipo com mais de um documento em vigor NÃO é copiado: volta em escolher; pergunte ao usuário quais anexar e chame de novo com documento_ids. Com tipos, copia todos os em vigor desses tipos. O tipo outro só é copiado por documento_ids: no padrão ele volta em outros_na_biblioteca, e com tipos, em escolher. Documento vencido não é anexado: volta em vencidos; o que a empresa não tem volta em faltam (exigido_no_edital diz se é exigência do edital ou só recomendado). O que já está na oportunidade e não mudou volta em ja_anexados (com a pasta onde está), sem copiar de novo. Cópias antigas que já estavam na pasta e vêm de versão substituída, removida ou vencida voltam em copias_desatualizadas (o SIGO não apaga): avise o usuário para excluí-las. Se a chamada passar de 45 s ela para de iniciar cópias e devolve nao_processados com um aviso: chame de novo com documento_ids = os documento_id de nao_processados. Leia sempre avisos e falhas e repasse ao usuário.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -429,13 +433,14 @@ const ANEXAR_HABILITACAO: Ferramenta = {
     try {
       linhasDeCopia = await deps.db.lerTodos<LinhaDeCopia>(
         "arquivo_oportunidade",
-        "id, nome, origem, created_at",
+        "id, nome, origem, pasta, created_at",
         (q) => q.eq("oportunidade_id", id).like("origem", `${PREFIXO_BIBLIOTECA}%`)
       );
     } catch (e) {
       logarErro("anexar_habilitacao", "ler as cópias que já estão na pasta", e);
     }
     const criadaEm = new Map((linhasDeCopia ?? []).map((l) => [l.id, l.created_at]));
+    const pastaDaCopia = new Map((linhasDeCopia ?? []).map((l) => [l.id, l.pasta]));
     const copiaDoDocumento = new Map(
       copiasDaBiblioteca(linhasDeCopia ?? []).map((c) => [c.documentoId, c])
     );
@@ -449,8 +454,10 @@ const ANEXAR_HABILITACAO: Ferramenta = {
     const extraido = (jsonbComoObjeto(op.edital_analise) as any)?.extraido;
     const semExigencias = situacaoDaAnalise(extraido) !== "com_exigencias";
     const exigidos = tiposExigidosNoEdital(extraido);
-    /** null = não dá para dizer: a análise do edital não está gravada. */
-    const exigidoNoEdital = (tipo: string) => (semExigencias ? null : exigidos.has(tipo));
+    const listaDocumentos = analiseListaDocumentos(extraido);
+    /** null = não dá para dizer: a análise do edital não está gravada, ou não lista os documentos. */
+    const exigidoNoEdital = (tipo: string) =>
+      exigidos.has(tipo) ? true : semExigencias || !listaDocumentos ? null : false;
 
     const selecao = selecionarDocumentos({
       documentos: todos,
@@ -459,6 +466,7 @@ const ANEXAR_HABILITACAO: Ferramenta = {
       documentoIds,
       exigidos,
       comCopia: new Set(copiaDoDocumento.keys()),
+      sessaoISO: sessao,
     });
     const { vencidos } = selecao;
     const jaAnexados: Record<string, unknown>[] = [];
@@ -474,6 +482,7 @@ const ANEXAR_HABILITACAO: Ferramenta = {
         tipo: d.tipo,
         rotulo: rotuloDoTipo(d.tipo),
         nome: c.nome,
+        pasta: pastaDaCopia.get(c.arquivoId) ?? null,
         validade: d.validade ?? null,
         arquivo_id: c.arquivoId,
         vence_antes_da_sessao: venceAntesDaSessao(d),
@@ -581,7 +590,15 @@ const ANEXAR_HABILITACAO: Ferramenta = {
       );
     }
     // só o padrão depende da análise: com tipos ou documento_ids quem escolheu foi o usuário
-    if (semExigencias && !tipos && !documentoIds) avisos.push(AVISO_HABILITACAO_SEM_ANALISE);
+    if (!tipos && !documentoIds) {
+      if (semExigencias) avisos.push(AVISO_HABILITACAO_SEM_ANALISE);
+      else if (!listaDocumentos) avisos.push(AVISO_ANALISE_SEM_DOCUMENTOS);
+      if (selecao.outros.length > 0) {
+        avisos.push(
+          `A biblioteca tem ${plural(selecao.outros.length, "documento", "documentos")} do tipo Outro, que não ${selecao.outros.length === 1 ? "foi anexado" : "foram anexados"} (veja outros_na_biblioteca): só se o edital pedir, pergunte ao usuário e chame com documento_ids.`
+        );
+      }
+    }
     const naPasta = [...anexados, ...jaAnexados];
     const antesDaSessao = naPasta.filter((a) => a.vence_antes_da_sessao).length;
     if (sessao) {
@@ -635,6 +652,15 @@ const ANEXAR_HABILITACAO: Ferramenta = {
         anexados,
         ja_anexados: jaAnexados,
         escolher,
+        ...(selecao.outros.length > 0
+          ? {
+              outros_na_biblioteca: selecao.outros.map((d) => ({
+                documento_id: d.id,
+                nome: d.nome,
+                validade: d.validade ?? null,
+              })),
+            }
+          : {}),
         vencidos: vencidos.map((d) => ({
           documento_id: d.id,
           tipo: d.tipo,
@@ -1365,9 +1391,9 @@ const MONTAR_LICITACAO_COMPLETA: PromptDef = {
       "4. Orçamento (a planilha e o cronograma da prefeitura são DADOS): faça os passos abaixo; dentro deles, o registrar_proposta e os arquivos ficam para o passo 5. Se o edital não trouxer a planilha, pule este passo e o 5 e diga isso no fim.",
       ...recuar(ROTEIRO_ORCAMENTO.map((linha) => `- ${linha}`)),
       "5. Proposta: chame registrar_proposta (se voltar ja_registrada: true, a versão atual já é esta e nenhuma nova foi criada; ler_orcamento lista as versões) e depois gerar_documentos_proposta (use validade_dias quando o edital fixar a validade da proposta). Se voltar orcamento_grande_demais (mais de 800 linhas), diga ao usuário para gerar a proposta pela tela, em Orçamento → Exportar proposta. Mostre os avisos (eles dizem, por exemplo, se o cronograma não saiu e por quê), as falhas e mantidos_assinados: o que já estava assinado não é refeito, e para refazer o usuário exclui o PDF assinado na aba Arquivos.",
-      "6. Habilitação: chame anexar_habilitacao sem tipos: ele anexa o que a análise do edital pede e as certidões essenciais. Se voltar escolher (mais de um documento do mesmo tipo), mostre a lista ao usuário e chame de novo com documento_ids = os que ele escolher. Se voltar nao_processados (a chamada parou por tempo), chame de novo com documento_ids = os documento_id de nao_processados, até não sobrar nenhum (no máximo 5 vezes; se a lista voltar igual, pare e avise o usuário). Mostre ao usuário os vencidos e os que faltam (eles não são anexados), dizendo quais o edital exige (exigido_no_edital) e quais são só recomendação, os avisos, as falhas e as copias_desatualizadas: peça para ele excluir essas cópias antigas da pasta do envelope, porque o conector não apaga arquivo.",
+      "6. Habilitação: chame anexar_habilitacao sem tipos: ele anexa o que a análise do edital pede e as certidões essenciais. Se voltar escolher (mais de um documento do mesmo tipo, ou a escolha anterior vence antes da sessão), guarde a lista, mostre-a ao usuário e chame de novo com documento_ids = os que ele escolher; outros_na_biblioteca (tipo Outro) só entra se o edital pedir e o usuário confirmar. Se voltar nao_processados (a chamada parou por tempo), chame de novo com documento_ids = os documento_id de nao_processados, até não sobrar nenhum (no máximo 5 vezes; se a lista voltar igual, pare e avise o usuário); se vier junto com escolher, termine primeiro os nao_processados e só depois pergunte. Mostre ao usuário os vencidos e os que faltam (eles não são anexados), dizendo quais o edital exige (exigido_no_edital) e quais são só recomendação, os avisos, as falhas e as copias_desatualizadas: peça para ele excluir essas cópias antigas da pasta do envelope, porque o conector não apaga arquivo.",
       "7. Acervo: chame anexar_acervo (sem atestado_ids ele usa as CATs do Atende?). Liste as CATs que estão sem PDF (sem_pdf) e as falhas.",
-      "8. Declarações: veja no edital quais declarações são exigidas. Para as comuns, use os modelos (nao_emprega_menor, fato_impeditivo, me_epp, requisitos_habilitacao, reserva_cargos, elaboracao_independente). Quando o edital traz modelo próprio, copie o título e o texto do edital, trocando os espaços em branco pelas variáveis {empresa} {cnpj} {endereco} {orgao} {edital} {objeto} {local} {data} {representante} {cargo} {cpf}. Chame gerar_declaracoes com todas de uma vez (pasta Credenciamento quando o edital pedir a declaração no credenciamento). Quem assina é o representante legal; se o edital pedir a assinatura do responsável técnico (ex.: visita técnica ou dispensa de vistoria), mande assinante: responsavel_tecnico nesse item e, se houver mais de um, pergunte ao usuário qual. Não gere as que são só marcadas no portal (no_portal). Mostre mantidas_assinadas, as falhas (por formato, PDF ou Word) e os avisos de variável sem valor (variaveis_sem_valor): o espaço em branco fica para o usuário preencher.",
+      "8. Declarações: veja no edital quais declarações são exigidas. Para as comuns, use os modelos (nao_emprega_menor, fato_impeditivo, me_epp, requisitos_habilitacao, reserva_cargos, elaboracao_independente). Quando o edital traz modelo próprio, copie o título e o texto do edital (o título tem de ser o MESMO gravado em declaracao_titulo na análise, senão o checklist não reconhece a declaração), trocando os espaços em branco pelas variáveis {empresa} {cnpj} {endereco} {orgao} {edital} {objeto} {local} {data} {representante} {cargo} {cpf}. Chame gerar_declaracoes com todas de uma vez (pasta Credenciamento quando o edital pedir a declaração no credenciamento). Quem assina é o representante legal; se o edital pedir a assinatura do responsável técnico (ex.: visita técnica ou dispensa de vistoria), mande assinante: responsavel_tecnico nesse item e, se houver mais de um, pergunte ao usuário qual. Não gere as que são só marcadas no portal (no_portal). Mostre mantidas_assinadas, as falhas (por formato, PDF ou Word) e os avisos de variável sem valor (variaveis_sem_valor): o espaço em branco fica para o usuário preencher.",
       '9. Edital nos Arquivos: se o edital tem link público de download (https), chame anexar_edital_por_url com o link do ARQUIVO e a categoria (edital, termo_referencia, anexo_edital ou errata). Se voltar ja_estava_anexado: true, nada mudou. Se o arquivo foi trocado, o texto preparado do edital foi descartado: peça ao usuário para clicar de novo em "Preparar para o Claude" na aba Arquivos antes de você usar ler_edital_anexado. Sem link: o arquivo que está na conversa vai por anexar_arquivo_do_chat, com a categoria; sem execução de código, use gerar_link_envio e peça ao usuário para escolher os arquivos na página.',
       "10. Chame checklist_habilitacao e mostre ao usuário, em linguagem simples: o que ficou pronto, o que falta, o que está vencido ou vence antes da sessão, o que falta assinar (falta_assinar) e o que ele precisa conferir à mão. Repasse TODOS os avisos e os proximos_passos, mesmo com pronto true (eles podem trazer o passo do cronograma). Só diga que a habilitação está pronta se resumo.pronto for true; se pronto for false mas sem_pendencia_do_sigo for true, diga que o SIGO não achou pendência e que restam conferir_a_mao itens para conferir à mão. Explique sem_analise (falta gravar a análise do edital, ou ela veio sem nenhuma exigência de habilitação: releia o edital) e sem_atende (falta gravar o Atende?), atende_negativo (o Atende? concluiu que a empresa NÃO atende: revise com o usuário), as linhas no_portal (o usuário marca no portal da licitação; não travam o pronto), as linhas sem_cronograma (confirme no edital se o cronograma é exigido), as exigências em verificar (o SIGO não as reconheceu: o usuário confere à mão, e por isso elas impedem o pronto) e as copias_desatualizadas. Mande o link da oportunidade.",
       "",

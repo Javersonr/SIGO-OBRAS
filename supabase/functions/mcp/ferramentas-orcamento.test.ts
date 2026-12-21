@@ -838,7 +838,9 @@ test("registrar_proposta: última versão enviada, com outro valor, outro descon
 });
 
 test("ler_orcamento: lista as versões da proposta, da mais nova para a mais antiga (até 20)", async () => {
-  const propostas = Array.from({ length: 23 }, (_, i) => versao(i + 1));
+  const propostas = Array.from({ length: 23 }, (_, i) =>
+    versao(i + 1, i === 21 ? { status: "Enviada" } : {})
+  );
   const { deps } = montar({ oportunidades: oportunidades(), itens: itensComDesconto(), propostas });
   const s = estrutura(await ferramenta("ler_orcamento").executar({ oportunidade_id: OP_A }, deps));
   assert.equal(s.total_de_propostas, 23);
@@ -849,10 +851,12 @@ test("ler_orcamento: lista as versões da proposta, da mais nova para a mais ant
     valor: 19587.45,
     descricao: "Orçamento com desconto de 12,35% (real 12,35%) — 2 itens",
     status: "Rascunho",
-    data_envio: "2026-10-08",
+    // a coluna tem data padrão: no rascunho ela não quer dizer que foi enviada
+    data_envio: null,
     registrada_em: "2026-10-08T12:00:00+00:00",
     registrada_por: "Usuária Teste (via Claude)",
   });
+  assert.deepEqual([lista[1].status, lista[1].data_envio], ["Enviada", "2026-10-08"]);
   const vazia = montar({ oportunidades: oportunidades(), itens: [] });
   const v = estrutura(
     await ferramenta("ler_orcamento").executar({ oportunidade_id: OP_A }, vazia.deps)

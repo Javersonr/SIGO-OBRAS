@@ -255,7 +255,13 @@ test("empresa(): lê só a linha da própria empresa da chave", async () => {
 });
 
 test("obraDaOportunidade(): presa à empresa da chave, só obra viva; a tabela projeto segue fora da lista", async () => {
-  const obra = { id: OUTRA, nome: "Obra Teste", status_nome: "Em andamento", segredo: "x" };
+  const obra = {
+    id: OUTRA,
+    nome: "Obra Teste",
+    status_nome: "Em andamento",
+    created_at: "2026-12-01T10:00:00Z",
+    segredo: "x",
+  };
   const fake = criarFakeAdmin((c) => (c.tabela === "projeto" ? { data: [obra] } : undefined));
   const db = camadaDaEmpresa(fake.admin, E);
   const id = "00000000-0000-4000-8000-0000000000A1";
@@ -263,6 +269,7 @@ test("obraDaOportunidade(): presa à empresa da chave, só obra viva; a tabela p
     id: OUTRA,
     nome: "Obra Teste",
     status_nome: "Em andamento",
+    created_at: "2026-12-01T10:00:00Z",
   });
   const c = fake.chamadas[0];
   assert.equal(c.op, "select");

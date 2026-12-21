@@ -1,5 +1,6 @@
 /**
- * A trava da oportunidade que já virou obra (spec 2026-12-21 §E). No "Ganho", a tela leva o orçamento, os arquivos e
+ * A trava da oportunidade que já virou obra (spec 2026-12-21 §E). O envio por link (registrar_arquivos e a página)
+ * não passa por aqui: a mesma conferência está no `registrarEnvio` (envio.ts). No "Ganho", a tela leva o orçamento, os arquivos e
  * o histórico para a obra NAQUELE instante; o que o conector grava depois fica na oportunidade arquivada e nunca
  * chega à obra, sem ninguém perceber. Por isso toda ferramenta que grava numa oportunidade recusa, diz qual é a obra
  * e só grava se o usuário confirmar.

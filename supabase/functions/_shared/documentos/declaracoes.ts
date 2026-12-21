@@ -233,7 +233,7 @@ export function assinaturaDoResponsavelTecnico(p: ResponsavelTecnico): Represent
 
 /** O texto diz que quem declara é o representante legal (os seis modelos padrão dizem)? */
 export const falaEmRepresentanteLegal = (texto: string): boolean =>
-  /representante\s+legal/i.test(texto);
+  /representantes?\s+lega(?:l|is)/i.test(texto);
 
 const CHAVE_MODELO = /^[a-z][a-z0-9_]{1,59}$/;
 

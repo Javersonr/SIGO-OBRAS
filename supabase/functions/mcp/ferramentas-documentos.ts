@@ -286,9 +286,11 @@ type EmpresaERepresentante =
   | { ok: false; resultado: ResultadoFerramenta };
 
 /** A empresa da chave (só as colunas do documento) e o representante legal cadastrado nela. */
+/** `exigirRepresentante: false`: o documento não leva o representante (declaração só do responsável técnico). */
 async function lerEmpresaERepresentante(
   deps: DepsFerramenta,
-  id: string
+  id: string,
+  exigirRepresentante = true
 ): Promise<EmpresaERepresentante> {
   const empresa = await deps.db.empresa<EmpresaLida>(COLUNAS_EMPRESA);
   const representante = {
@@ -297,7 +299,7 @@ async function lerEmpresaERepresentante(
     cpf: empresa?.representante_cpf,
   };
   const v = validarRepresentante(representante);
-  if (!empresa || !v.ok) {
+  if (!empresa || (exigirRepresentante && !v.ok)) {
     return {
       ok: false,
       // os erros dizem o que falta, nunca o valor do CPF
@@ -905,7 +907,9 @@ const GERAR_DECLARACOES: Ferramenta = {
       : null;
     if (!id || !op) return naoEncontrado("oportunidade", id);
 
-    const rep = await lerEmpresaERepresentante(deps, id);
+    // só quem assina como representante precisa dele no cadastro
+    const comRepresentante = itensPedidos.itens.some((i) => !i.assinante);
+    const rep = await lerEmpresaERepresentante(deps, id, comRepresentante);
     if (!rep.ok) return rep.resultado;
     const { empresa, representante } = rep;
 

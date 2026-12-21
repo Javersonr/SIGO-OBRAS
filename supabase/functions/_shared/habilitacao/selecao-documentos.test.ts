@@ -121,3 +121,41 @@ test("copiaEstaEmDia: só com folga de 5 minutos depois da última mudança do d
     assert.equal(copiaEstaEmDia(a, b), false);
   }
 });
+
+test("escolha já feita que vence antes da sessão, com outro documento que vale nela: o usuário escolhe de novo", () => {
+  const documentos = [
+    doc("a", "cnd_municipal", "2026-12-30"),
+    doc("b", "cnd_municipal", "2027-03-01"),
+  ];
+  const base = { documentos, exigidos: new Set(["cnd_municipal"]), comCopia: new Set(["a"]) };
+  const r = selecionar({ ...base, sessaoISO: "2027-01-10" });
+  assert.deepEqual(ids(r.copiar), []);
+  assert.deepEqual(
+    r.escolher.map((e) => [e.tipo, ids(e.documentos)]),
+    [["cnd_municipal", ["a", "b"]]]
+  );
+  // a escolha vale na sessão (ou não há sessão): continua resolvida
+  assert.deepEqual(ids(selecionar({ ...base, sessaoISO: "2026-12-28" }).copiar), ["a"]);
+  assert.deepEqual(ids(selecionar(base).copiar), ["a"]);
+  // nenhum outro vale na sessão: a escolha fica (o aviso de renovar é da ferramenta)
+  const soVencendo = [
+    doc("a", "cnd_municipal", "2026-12-30"),
+    doc("c", "cnd_municipal", "2027-01-02"),
+  ];
+  assert.deepEqual(
+    ids(selecionar({ ...base, documentos: soVencendo, sessaoISO: "2027-01-10" }).copiar),
+    ["a"]
+  );
+});
+
+test("o tipo 'outro' em vigor é só listado no padrão; com tipos ou documento_ids, não", () => {
+  const documentos = [
+    doc("licenca", "outro"),
+    doc("velha", "outro", "2026-01-01"),
+    doc("fgts", "crf_fgts"),
+  ];
+  assert.deepEqual(ids(selecionar({ documentos }).outros), ["licenca"]);
+  assert.deepEqual(selecionar({ documentos, tipos: ["crf_fgts"] }).outros, []);
+  assert.deepEqual(selecionar({ documentos, documentoIds: ["licenca"] }).outros, []);
+  assert.deepEqual(ids(selecionar({ documentos, documentoIds: ["licenca"] }).copiar), ["licenca"]);
+});

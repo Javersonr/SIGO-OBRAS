@@ -1111,6 +1111,29 @@ test("gerar_declaracoes: vários responsáveis técnicos → pede qual; profissi
   assert.equal((await chamar([])).s.motivo, "sem_responsavel_tecnico");
 });
 
+test("gerar_declaracoes: só declarações do RT saem sem o representante no cadastro; com uma dele, não", async () => {
+  const semRepresentante = {
+    representante_nome: null,
+    representante_cargo: null,
+    representante_cpf: null,
+  };
+  const pedir = async (itens: unknown[]) => {
+    const m = cenario({ profissionais: [RT1], empresa: semRepresentante });
+    return sc(await executar("gerar_declaracoes", { itens }, m.deps));
+  };
+  const soDoRt = await pedir([{ ...DISPENSA, assinante: "responsavel_tecnico" }]);
+  assert.equal((soDoRt.geradas as unknown[]).length, 1);
+  assert.equal(
+    (soDoRt.avisos as string[]).some((a) => /representante legal está sem/.test(a)),
+    false
+  );
+  const comOutra = await pedir([
+    { ...DISPENSA, assinante: "responsavel_tecnico" },
+    { modelo: "nao_emprega_menor" },
+  ]);
+  assert.equal(comOutra.motivo, "sem_representante");
+});
+
 test("gerar_declaracoes: modelo que fala em representante legal não sai com o RT; texto do edital sai com aviso", async () => {
   const pedir = async (itens: unknown[], modelos: unknown[] = []) => {
     const m = cenario({ profissionais: [RT1], modelos });
@@ -1136,7 +1159,7 @@ test("gerar_declaracoes: modelo que fala em representante legal não sai com o R
     ]
   );
   assert.equal((proprio.s.geradas as unknown[]).length, 1);
-  const texto = "Por seu representante legal, a empresa declara.";
+  const texto = "Por seus representantes legais, a empresa declara.";
   const doEdital = await pedir([{ titulo: "Declaração do Anexo V", texto, assinante }]);
   assert.ok(
     (doEdital.s.avisos as string[]).some((a) => /quem assina é o responsável técnico/.test(a))

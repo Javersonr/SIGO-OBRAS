@@ -42,6 +42,12 @@ test("classificarExigencia: certidões, documentos e declarações pelo texto do
     tipos: ["cnd_federal", "cnd_estadual", "cnd_municipal"],
     declaracoes: [],
   });
+  // a sigla CND diz que é a certidão de débitos; "CNDT" continua sendo só a trabalhista
+  assert.deepEqual(c("CND Municipal"), { tipos: ["cnd_municipal"], declaracoes: [] });
+  assert.deepEqual(c("CNDT e CND Federal"), {
+    tipos: ["cnd_federal", "cndt_trabalhista"],
+    declaracoes: [],
+  });
   assert.deepEqual(c("Certidão conjunta de tributos federais e dívida ativa da União"), {
     tipos: ["cnd_federal"],
     declaracoes: [],

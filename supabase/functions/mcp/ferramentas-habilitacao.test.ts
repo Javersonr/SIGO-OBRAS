@@ -68,7 +68,11 @@ const BIBLIOTECA = [
 ];
 
 /** O edital dos testes: exige balanço (parte econômica); os essenciais entram sempre. */
-const HABILITACAO_EDITAL = { economica: [{ tipo: "patrimonio_liquido" }] };
+// a análise lista um documento (o FGTS, que já é essencial): sem lista, a ferramenta avisa que não sabe o que o edital pede
+const HABILITACAO_EDITAL = {
+  economica: [{ tipo: "patrimonio_liquido" }],
+  outros_documentos: [{ descricao: "Prova de regularidade com o FGTS" }],
+};
 const SESSAO_EDITAL = {
   extraido: { datas: { sessao: { data: "2026-11-05" } }, habilitacao: HABILITACAO_EDITAL },
 };
@@ -369,8 +373,12 @@ test("anexar_habilitacao: sem escolha, só o exigido e os essenciais; tipo repet
     },
   ]);
   assert.ok(avisosDe(s).some((a) => /^Não copiei 1 tipo em que é preciso escolher/.test(a)));
-  // nem o alvará (o edital não pediu) nem o documento pessoal aparecem
-  assert.ok(!JSON.stringify(s).includes("Documento pessoal") && !JSON.stringify(s).includes(D(4)));
+  // o alvará (o edital não pediu) não aparece; o documento do tipo Outro só é listado, com aviso
+  assert.ok(!JSON.stringify(s).includes(D(4)));
+  assert.deepEqual(s.outros_na_biblioteca, [
+    { documento_id: D(5), nome: "Documento pessoal", validade: null },
+  ]);
+  assert.ok(avisosDe(s).some((a) => /1 documento do tipo Outro, que não foi anexado/.test(a)));
   // o balanço que o edital exige falta de verdade; a CND que ele não pediu é só recomendada
   const faltam = s.faltam as { tipo: string; exigido_no_edital: boolean }[];
   assert.equal(faltam.find((f) => f.tipo === "balanco_dre")?.exigido_no_edital, true);
@@ -457,6 +465,7 @@ test("anexar_habilitacao: o que já está na pasta e não mudou não é copiado 
       tipo: "crf_fgts",
       rotulo: "CRF do FGTS",
       nome: "Cópia 1.pdf",
+      pasta: PASTA_HABILITACAO,
       validade: "2026-10-20",
       arquivo_id: copia(1, null).id,
       vence_antes_da_sessao: true,
@@ -464,6 +473,17 @@ test("anexar_habilitacao: o que já está na pasta e não mudou não é copiado 
   ]);
   // o que já estava lá também conta no aviso de vencimento antes da sessão
   assert.match(avisosDe(s)[0], /^1 documento vence antes da sessão/);
+});
+
+test("anexar_habilitacao: análise sem a lista de documentos → avisa, e o que ela não exige fica sem resposta (null)", async () => {
+  const semLista = {
+    extraido: { habilitacao: { tecnica_operacional: [{ descricao: "Execução de iluminação" }] } },
+  };
+  const s = await chamarHabilitacao(cenario([doc(D(1), "crf_fgts")], semLista));
+  assert.ok(avisosDe(s).some((a) => /não lista os documentos de habilitação/.test(a)));
+  assert.ok(
+    (s.faltam as { exigido_no_edital: unknown }[]).every((f) => f.exigido_no_edital === null)
+  );
 });
 
 test("anexar_habilitacao: num tipo com vários, a escolha que já está na pasta vale: não pergunta de novo", async () => {
@@ -4242,7 +4262,9 @@ test("prompt 'Montar a licitação completa': cada saída nova das ferramentas �
     // repetir CONTINUA de onde parou: sem documento_ids a chamada refaria os mesmos primeiros documentos
     /chame de novo com documento_ids = os documento_id de nao_processados/,
     // vários do mesmo tipo: quem escolhe é o usuário
-    /escolher \(.*mostre a lista ao usuário/,
+    /escolher \(.*guarde a lista, mostre-a ao usuário/,
+    /outros_na_biblioteca \(tipo Outro\) só entra se o edital pedir/,
+    /se vier junto com escolher, termine primeiro os nao_processados/,
     // o que o edital exige não se confunde com o que é recomendação
     "exigido_no_edital",
     "vencidos",
