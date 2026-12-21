@@ -131,20 +131,20 @@ export interface EntradaAcesso {
   modulosDosPlanos: Record<string, boolean>[];
 }
 
-export function avaliarAcesso(
-  e: EntradaAcesso,
-  agora: Date = new Date()
-): { ok: true } | { ok: false; motivo: Negacao } {
-  const nega = (motivo: Negacao) => ({ ok: false as const, motivo });
+export type EntradaDono = Pick<EntradaAcesso, "autorizacao" | "usuario" | "vinculo" | "empresa">;
+
+/**
+ * Quem autorizou o conector ainda tem acesso à empresa? É a parte de avaliarAcesso que não depende
+ * da chave nem do plano; a página de envio de arquivos a usa sozinha, porque lá quem chama é o link
+ * (que guarda a autorização, o usuário e a empresa), não uma chave. null = tem acesso.
+ */
+export function negacaoDoDono(e: EntradaDono): Negacao | null {
   if (
-    !e.chave ||
-    e.chave.revogada_em ||
-    new Date(e.chave.expira_em).getTime() <= agora.getTime() ||
     !e.autorizacao ||
     e.autorizacao.revogado_em ||
     revogadaPelaTrocaDeSenha(e.autorizacao.criado_em, e.usuario?.senha_alterada_em)
   ) {
-    return nega("chave_invalida");
+    return "chave_invalida";
   }
   if (
     !e.usuario ||
@@ -152,10 +152,23 @@ export function avaliarAcesso(
     e.usuario.deleted_at ||
     String(e.usuario.email).toLowerCase() !== String(e.autorizacao.usuario_email).toLowerCase()
   ) {
-    return nega("usuario_inativo");
+    return "usuario_inativo";
   }
-  if (!e.vinculo || e.vinculo.ativo === false || e.vinculo.deleted_at) return nega("sem_vinculo");
-  if (!empresaComConector(e.empresa)) return nega("empresa_sem_conector");
+  if (!e.vinculo || e.vinculo.ativo === false || e.vinculo.deleted_at) return "sem_vinculo";
+  if (!empresaComConector(e.empresa)) return "empresa_sem_conector";
+  return null;
+}
+
+export function avaliarAcesso(
+  e: EntradaAcesso,
+  agora: Date = new Date()
+): { ok: true } | { ok: false; motivo: Negacao } {
+  const nega = (motivo: Negacao) => ({ ok: false as const, motivo });
+  if (!e.chave || e.chave.revogada_em || new Date(e.chave.expira_em).getTime() <= agora.getTime()) {
+    return nega("chave_invalida");
+  }
+  const dono = negacaoDoDono(e);
+  if (dono) return nega(dono);
   if (!e.modulosDosPlanos.some((m) => m.Oportunidades === true)) return nega("sem_modulo");
   return { ok: true };
 }

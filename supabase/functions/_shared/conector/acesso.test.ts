@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   avaliarAcesso,
+  negacaoDoDono,
   empresaLiberada,
   lerPermissoes,
   modulosDoPlano,
@@ -321,4 +322,14 @@ test("tem_permissao (T33): o smoke SQL repete cada caso com a mesma resposta", (
     [...ids].sort(),
     "o smoke tem caso que o teste não tem"
   );
+});
+
+test("negacaoDoDono: não olha a chave nem o plano; null quando o dono tem acesso", () => {
+  const { autorizacao, usuario, vinculo, empresa } = base();
+  const dono = { autorizacao, usuario, vinculo, empresa };
+  assert.equal(negacaoDoDono(dono), null);
+  assert.equal(negacaoDoDono({ ...dono, autorizacao: null }), "chave_invalida");
+  assert.equal(negacaoDoDono({ ...dono, usuario: null }), "usuario_inativo");
+  assert.equal(negacaoDoDono({ ...dono, vinculo: null }), "sem_vinculo");
+  assert.equal(negacaoDoDono({ ...dono, empresa: null }), "empresa_sem_conector");
 });

@@ -5,7 +5,7 @@
  *
  * Banco pela CamadaEmpresa (presa à empresa da chave) e Storage/fetch injetados: roda no Node.
  * A única leitura sem empresa é lerLinkPorId (página de envio): o id do link é a chave, e quem
- * chama confere o dono em seguida.
+ * chama confere em seguida se o dono do link ainda tem acesso (envio-tela.ts).
  */
 import type { Admin, CamadaEmpresa, StorageConector } from "./camada-empresa.ts";
 import { dadosOuErro } from "./camada-empresa.ts";
@@ -254,6 +254,7 @@ export async function registrarEnvio(
     agora: Date;
     fetchFn: typeof fetch;
     assistente?: string; // origem "claude": "Claude" (padrão) ou "ChatGPT", só para o histórico
+    semLogin?: boolean; // origem "pagina": aberta só com o link (sem a sessão do dono), só para o histórico
   }
 ): Promise<ResultadoRegistro> {
   // 1. o link, o dono e a situação
@@ -348,7 +349,12 @@ async function registrarNaOportunidade(
   db: CamadaEmpresa,
   link: LinhaLink,
   validos: { a: ArquivoDoLink; tamanho: number }[],
-  p: { origem: "claude" | "pagina"; usuarioNome: string; assistente?: string }
+  p: {
+    origem: "claude" | "pagina";
+    usuarioNome: string;
+    assistente?: string;
+    semLogin?: boolean;
+  }
 ): Promise<ResultadoRegistro["registrados"]> {
   const opId = link.oportunidade_id as string;
   const linhas = validos.map(({ a, tamanho }) => ({
@@ -389,7 +395,9 @@ async function registrarNaOportunidade(
       });
     }
     const quem =
-      p.origem === "claude" ? `pelo ${p.assistente ?? "Claude"}` : "pela página do conector";
+      p.origem === "claude"
+        ? `pelo ${p.assistente ?? "Claude"}`
+        : `pela página do conector${p.semLogin ? " (sem login)" : ""}`;
     await db.inserir("oportunidade_atualizacao", [
       {
         oportunidade_id: opId,

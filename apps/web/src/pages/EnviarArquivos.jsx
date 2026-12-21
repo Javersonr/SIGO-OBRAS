@@ -23,6 +23,7 @@ import {
   LIMITE_ANEXO_OPORTUNIDADE,
   lerParametroLink,
   motivoSemTexto,
+  ofereceLogin,
   precisaTrocarEmpresa,
 } from "@/lib/envio-arquivos";
 
@@ -35,7 +36,8 @@ import {
  *
  * Com a sessão do SIGO desta aba (Supabase + custom_auth do mesmo usuário, como a
  * /AutorizarConector) a página ainda grava o texto dos PDFs do edital; sem ela, anexa os arquivos e
- * manda usar o "Preparar para o Claude" na aba Arquivos.
+ * manda usar o "Preparar para o Claude" na aba Arquivos (antes do envio, oferece o login). O
+ * servidor confere se quem GEROU o link ainda tem acesso; quem está logado aqui não importa.
  *
  * O Claude gerou o link (gerar_link_envio) com os arquivos esperados. Cada vaga sobe direto para o
  * Storage por URL assinada (o token vem do mcp-oauth na hora); "Concluir" registra os arquivos na
@@ -280,11 +282,11 @@ export default function EnviarArquivos() {
           <CardTitle className="flex items-center gap-2">
             <Upload className="w-5 h-5 text-amber-500" /> Enviar arquivos ao SIGO Obras
           </CardTitle>
-          {dados && (
+          {dados?.empresa?.nome && (
             <CardDescription>
               {dados.alvo === "oportunidade" ? "Oportunidade" : "Atestado"}{" "}
               <strong>{dados.alvo_nome || "—"}</strong> · empresa{" "}
-              <strong>{dados.empresa?.nome}</strong>
+              <strong>{dados.empresa.nome}</strong>
               {dados.situacao === "pendente" && <> · vale até {dataHora(dados.expira_em)}</>}
             </CardDescription>
           )}
@@ -320,6 +322,19 @@ export default function EnviarArquivos() {
               <Button size="sm" variant="outline" disabled={trocando} onClick={trocarEmpresa}>
                 {trocando && <Loader2 className="w-4 h-4 mr-1 animate-spin" />}
                 Trocar para {dados.empresa?.nome}
+              </Button>
+            </div>
+          )}
+
+          {/* Some depois do primeiro envio: o login recarrega a página e perderia o arquivo local */}
+          {ofereceLogin({ comSessao, dados }) && !resultado && !Object.keys(vagas).length && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600 bg-slate-50 border rounded p-3">
+              <p>
+                Pode enviar sem login. Se entrar no SIGO antes, o texto dos PDFs já fica pronto para
+                o assistente ler.
+              </p>
+              <Button size="sm" variant="outline" onClick={irParaLogin}>
+                Entrar no SIGO (opcional)
               </Button>
             </div>
           )}

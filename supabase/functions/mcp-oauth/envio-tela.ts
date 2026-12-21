@@ -6,19 +6,24 @@
  *                   token de upload assinado gerado na hora (só para os que faltam);
  *   concluir_envio  {link_id, aceitar_parcial?} → registrarEnvio (a mesma rotina do Claude Code).
  *
- * COM sessão do SIGO: tem de ser quem GEROU o link, de novo com o vínculo ativo na empresa do link
- * e a permissão do alvo (spec 25/09 §4.6; decisão 13 do contrato do Plano 2).
- *
- * SEM sessão: o link responde por si (`acaoAbreSoComLink`, em envio-regras.ts, explica por quê), e
- * o registro entra em nome de quem gerou o link. Todo o resto continua: situação do link, uso
- * único, nomes e caminhos fixos e a conferência de cada objeto no registrarEnvio.
+ * Quem autoriza é o LINK (`acaoAbreSoComLink`, em envio-regras.ts, explica por quê), com ou sem
+ * sessão. O que se confere a cada chamada é o DONO dele, quem o gerou: conexão do conector não
+ * revogada (nem pela troca de senha), usuário e vínculo ativos, empresa com o conector e a permissão
+ * do alvo. Quem perdeu o acesso perde os links na hora, e a sessão de outra pessoa no navegador não
+ * atrapalha. O registro entra em nome do dono; sem a sessão dele, a nota do histórico diz "(sem
+ * login)", a auditoria marca `sem_login`, e um link usado ou vencido só devolve a situação.
  *
  * O upload não depende da empresa ativa da sessão (vai por URL assinada); só a gravação do texto,
  * feita depois pela tela, passa pela RLS — sem sessão ela não acontece e a página manda usar o
  * "Preparar para o Claude" na aba Arquivos. Importável no Node (sem Deno.*): o index.ts liga a rede.
  */
 import { fail, ok } from "../_shared/cors.ts";
-import type { Vinculo } from "../_shared/conector/acesso.ts";
+import {
+  negacaoDoDono,
+  type EmpresaConector,
+  type EntradaDono,
+  type Vinculo,
+} from "../_shared/conector/acesso.ts";
 import {
   camadaDaEmpresa,
   type Admin,
@@ -62,46 +67,89 @@ const STATUS_DO_ERRO: Record<CodigoErroEnvio, number> = {
   arquivos_invalidos: 409,
 };
 
-/**
- * Com sessão: o link é do usuário, ele segue com vínculo ativo na empresa do link e tem a permissão
- * do alvo. Sem sessão (uc null): vale o próprio link, que já carrega empresa, alvo e arquivos.
- */
-async function linkDaPagina(
-  body: Obj,
-  uc: UsuarioTela | null,
-  admin: Admin
-): Promise<{ link: Obj; alvo: AlvoEnvio; db: CamadaEmpresa } | Response> {
+/** Uma frase só para todos os motivos: a página é aberta sem login e não conta o que mudou. */
+const MSG_DONO_SEM_ACESSO =
+  "Este link não vale mais: quem o gerou não está com acesso ao conector do SIGO. Peça um link novo.";
+
+interface Dono {
+  id: string;
+  email: string;
+  nome: string;
+}
+
+interface LinkDaPagina {
+  link: Obj;
+  alvo: AlvoEnvio;
+  db: CamadaEmpresa;
+  dono: Dono;
+  empresaNome: string;
+}
+
+/** O link existe e o dono dele ainda tem acesso agora (ver o cabeçalho); senão, a recusa pronta. */
+async function linkDaPagina(body: Obj, admin: Admin): Promise<LinkDaPagina | Response> {
   const linkId = uuidOuNull(body.link_id);
   const link = linkId ? await lerLinkPorId(admin, linkId) : null;
   if (!link) return fail("Link não encontrado", 404);
-  if (!uc) {
-    return {
-      link,
-      alvo: link.alvo as AlvoEnvio,
-      db: camadaDaEmpresa(admin, String(link.empresa_id)),
-    };
-  }
-  if (link.usuario_custom_id !== uc.id) return fail("Este link foi gerado para outro usuário", 403);
-  const { data: vinculo, error } = await admin
+  const semAcesso = () => fail(MSG_DONO_SEM_ACESSO, 403, { codigo: "dono_sem_acesso" });
+  const [autorizacao, usuario, empresa] = await Promise.all([
+    admin
+      .from("conector_autorizacao")
+      .select("id, usuario_email, criado_em, revogado_em")
+      .eq("id", link.autorizacao_id)
+      .maybeSingle(),
+    admin
+      .from("usuario_custom")
+      .select("id, email, nome_completo, ativo, deleted_at, senha_alterada_em")
+      .eq("id", link.usuario_custom_id)
+      .maybeSingle(),
+    admin
+      .from("empresa")
+      .select("id, nome, nome_fantasia, ativo, deleted_at, conector_claude")
+      .eq("id", link.empresa_id)
+      .maybeSingle(),
+  ]);
+  // falha do banco nunca vira negação (withCors → 500)
+  for (const r of [autorizacao, usuario, empresa]) if (r.error) throw new Error(r.error.message);
+  if (!autorizacao.data || !usuario.data) return semAcesso();
+  const vinculo = await admin
     .from("usuario_empresa")
     .select("id, perfil, is_owner, permissoes, ativo, deleted_at")
-    .eq("usuario_email", uc.email)
+    .eq("usuario_email", String(usuario.data.email).toLowerCase())
     .eq("empresa_id", link.empresa_id)
     .eq("ativo", true)
     .is("deleted_at", null)
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!vinculo) return fail("Você não tem mais acesso à empresa deste link.", 403);
+  if (vinculo.error) throw new Error(vinculo.error.message);
+  const negado = negacaoDoDono({
+    autorizacao: autorizacao.data as EntradaDono["autorizacao"],
+    usuario: usuario.data as EntradaDono["usuario"],
+    vinculo: vinculo.data as Vinculo | null,
+    empresa: empresa.data as EmpresaConector | null,
+  });
+  if (negado) return semAcesso();
   const alvo = link.alvo as AlvoEnvio;
   const exigencia = exigenciaDoAlvo(alvo);
-  if (!atendeExigencia(vinculo as Vinculo, exigencia)) {
-    return fail(`Seu usuário não tem a permissão ${rotuloExigencia(exigencia)} no SIGO.`, 403, {
-      codigo: "sem_permissao",
-    });
+  if (!atendeExigencia(vinculo.data as Vinculo, exigencia)) {
+    return fail(
+      `Quem gerou este link não tem a permissão ${rotuloExigencia(exigencia)} no SIGO.`,
+      403,
+      { codigo: "sem_permissao" }
+    );
   }
-  return { link, alvo, db: camadaDaEmpresa(admin, String(link.empresa_id)) };
+  const email = String(usuario.data.email).toLowerCase();
+  return {
+    link,
+    alvo,
+    db: camadaDaEmpresa(admin, String(link.empresa_id)),
+    dono: {
+      id: String(usuario.data.id),
+      email,
+      nome: String(usuario.data.nome_completo ?? "").trim() || email,
+    },
+    empresaNome: String(empresa.data?.nome_fantasia || empresa.data?.nome || ""),
+  };
 }
 
 async function existeNoStorage(
@@ -118,41 +166,42 @@ async function existeNoStorage(
   return (data ?? []).some((o) => o.name === nome);
 }
 
-/** Sem sessão o autor do registro é quem gerou o link (o nome vai para a linha do arquivo). */
-async function nomeDeQuemGerou(admin: Admin, usuarioCustomId: unknown): Promise<string> {
-  const id = uuidOuNull(usuarioCustomId);
-  if (!id) return "Conector do Claude";
-  const { data, error } = await admin
-    .from("usuario_custom")
-    .select("nome_completo, email")
-    .eq("id", id)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return String(data?.nome_completo || data?.email || "Conector do Claude");
-}
-
 export async function acaoLinkEnvio(
   body: Obj,
   uc: UsuarioTela | null,
   admin: Admin,
   agora: Date = new Date()
 ): Promise<Response> {
-  const r = await linkDaPagina(body, uc, admin);
+  const r = await linkDaPagina(body, admin);
   if (r instanceof Response) return r;
-  const { link, alvo, db } = r;
+  const { link, alvo, db, dono, empresaNome } = r;
+  const situacao = situacaoDoLink(link as { expira_em: string; usado_em: string | null }, agora);
+  // Link usado ou vencido não serve para mais nada: sem a sessão do dono, só a situação
+  if (situacao !== "pendente" && uc?.id !== dono.id) {
+    return ok({
+      link_id: link.id,
+      empresa: { id: null, nome: "" },
+      alvo,
+      alvo_nome: null,
+      situacao,
+      expira_em: link.expira_em,
+      arquivos: [],
+    });
+  }
   const bucket = String(link.bucket);
   const storage: StorageConector = admin.storage;
-  const [{ data: empresa, error: erroEmpresa }, doAlvo] = await Promise.all([
-    admin.from("empresa").select("id, nome, nome_fantasia").eq("id", link.empresa_id).maybeSingle(),
+  const doAlvo =
     alvo === "oportunidade"
-      ? db.porId<{ nome: string | null }>("oportunidade", String(link.oportunidade_id), "id, nome")
-      : db.porId<{ numero: string | null; objeto: string | null }>(
+      ? await db.porId<{ nome: string | null }>(
+          "oportunidade",
+          String(link.oportunidade_id),
+          "id, nome"
+        )
+      : await db.porId<{ numero: string | null; objeto: string | null }>(
           "acervo_atestado",
           String(link.atestado_id),
           "id, numero, objeto"
-        ),
-  ]);
-  if (erroEmpresa) throw new Error(erroEmpresa.message);
+        );
   const alvoNome =
     alvo === "oportunidade"
       ? ((doAlvo as { nome: string | null } | null)?.nome ?? null)
@@ -161,7 +210,6 @@ export async function acaoLinkEnvio(
           if (!at) return null;
           return at.numero ? `CAT/Atestado ${at.numero}` : at.objeto;
         })();
-  const situacao = situacaoDoLink(link as { expira_em: string; usado_em: string | null }, agora);
   const registrados = (Array.isArray(link.registrados) ? link.registrados : []) as Obj[];
   const arquivos = [];
   for (const a of arquivosDoLink(link.arquivos)) {
@@ -187,10 +235,7 @@ export async function acaoLinkEnvio(
   }
   return ok({
     link_id: link.id,
-    empresa: {
-      id: link.empresa_id,
-      nome: empresa ? String(empresa.nome_fantasia || empresa.nome) : "",
-    },
+    empresa: { id: link.empresa_id, nome: empresaNome },
     alvo,
     alvo_nome: alvoNome,
     situacao,
@@ -204,22 +249,33 @@ export async function acaoConcluirEnvio(
   uc: UsuarioTela | null,
   admin: Admin,
   fetchFn: typeof fetch = fetch,
-  agora: Date = new Date()
+  agora: Date = new Date(),
+  auditar: (linha: Obj) => Promise<void> = async () => {}
 ): Promise<Response> {
-  const r = await linkDaPagina(body, uc, admin);
+  const r = await linkDaPagina(body, admin);
   if (r instanceof Response) return r;
+  const { link, db, dono } = r;
+  const semLogin = uc?.id !== dono.id;
   try {
-    const resultado = await registrarEnvio(r.db, admin.storage, {
-      linkId: String(r.link.id),
+    const resultado = await registrarEnvio(db, admin.storage, {
+      linkId: String(link.id),
       origem: "pagina",
       autorizacaoId: null,
-      usuarioCustomId: uc ? uc.id : String(r.link.usuario_custom_id ?? ""),
-      usuarioNome: uc
-        ? uc.nome || uc.email
-        : await nomeDeQuemGerou(admin, r.link.usuario_custom_id),
+      usuarioCustomId: dono.id,
+      usuarioNome: dono.nome,
       aceitarParcial: body.aceitar_parcial === true,
       agora,
       fetchFn,
+      semLogin,
+    });
+    await auditar({
+      empresa_id: link.empresa_id,
+      usuario_email: dono.email,
+      autorizacao_id: link.autorizacao_id,
+      cliente: "Página de envio",
+      ferramenta: "concluir_envio",
+      alvo: resultado.alvo_id,
+      motivo: semLogin ? "sem_login" : null,
     });
     return ok(resultado);
   } catch (e) {

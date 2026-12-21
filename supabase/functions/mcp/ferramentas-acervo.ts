@@ -501,7 +501,7 @@ export const PROMPTS_ACERVO: PromptDef[] = [
         '3. Quantitativos: uma linha por serviço ou material, com a categoria da lista abaixo (fora dela, "outro"), a descrição como está no documento, a quantidade (número) e a unidade. na_atividade_tecnica = true quando a quantidade consta na atividade técnica da ART (não só nas observações). Em cada categoria marque UMA linha com sintese: true — o total da obra naquela categoria; as outras são detalhe e não somam de novo.',
         "4. Mostre no chat uma tabela de conferência por documento (dados e quantitativos, com a síntese de cada categoria) e espere o usuário confirmar ou corrigir. O valor do contrato não é cadastrado.",
         "5. Só então chame cadastrar_atestado com confirmado_pelo_usuario: true, um documento por vez. criado: false (duplicado) = a CAT já está no acervo: não grave de novo e avise. Leia os avisos.",
-        '6. Anexe o PDF: gerar_link_envio com alvo "atestado", o atestado_id e o nome do arquivo .pdf. No chat, peça ao usuário para abrir a página, entrar no SIGO, clicar em Escolher arquivo e em Concluir, e confira com status_envio; no Claude Code do computador do usuário, envie pela upload_url e chame registrar_arquivos.',
+        '6. Anexe o PDF: gerar_link_envio com alvo "atestado", o atestado_id e o nome do arquivo .pdf. No chat, peça ao usuário para abrir a página (abre sem login), clicar em Escolher arquivo e em Concluir, e confira com status_envio; no Claude Code do computador do usuário, envie pela upload_url e chame registrar_arquivos.',
         "7. Resumo: o que foi cadastrado (tipo, nº, contratante e sínteses), o que já existia, os avisos e o que ficou pendente (PDF não anexado, dados faltando).",
         "",
         "Categorias (id — rótulo, unidade):",

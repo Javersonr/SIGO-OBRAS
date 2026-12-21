@@ -46,6 +46,17 @@ export function motivoSemTexto({ comSessao, trocar }) {
   return null;
 }
 
+/**
+ * Vale oferecer o login ANTES do envio? O link é de uso único e o texto dos PDFs do edital só é
+ * gravado com a sessão: depois de concluir já não dá. É opcional, os arquivos vão de qualquer jeito.
+ */
+export function ofereceLogin({ comSessao, dados }) {
+  if (comSessao || dados?.situacao !== "pendente" || dados.alvo !== "oportunidade") return false;
+  return (dados.arquivos || []).some(
+    (a) => !a.enviado && a.tipo === "pdf" && CATEGORIAS_COM_TEXTO.includes(a.categoria)
+  );
+}
+
 const megas = (bytes) => `${Math.round(bytes / 1024 / 1024)} MB`;
 
 /** O arquivo escolhido cabe na vaga? (extensão do tipo esperado e tamanho) */

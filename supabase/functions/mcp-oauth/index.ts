@@ -614,11 +614,25 @@ async function acaoDaTela(req: Request, admin: Admin): Promise<Response> {
   }
   const acao = String(body.acao ?? "");
   const uc = await usuarioDaSessao(req, admin);
-  // Página /EnviarArquivos: o próprio link autoriza, com ou sem sessão (acaoAbreSoComLink)
+  // Página /EnviarArquivos: o próprio link autoriza, com ou sem sessão (acaoAbreSoComLink). Sem
+  // sessão obrigatória, o limite é por IP: cada abertura gera tokens de upload e consulta o Storage.
   if (acaoAbreSoComLink(acao)) {
+    const ip = ipDaRequisicao(req);
+    const recusa = recusaDoLimite(
+      await consumirTentativa(
+        admin,
+        "mcp-oauth:envio",
+        3600,
+        [{ tipo: "ip", valor: ip, max: 300 }],
+        { falharFechado: true }
+      )
+    );
+    if (recusa) return recusa;
     return acao === "link_envio"
       ? await acaoLinkEnvio(body, uc, admin)
-      : await acaoConcluirEnvio(body, uc, admin);
+      : await acaoConcluirEnvio(body, uc, admin, fetch, new Date(), (linha) =>
+          auditar(admin, { ...linha, ip })
+        );
   }
   if (!uc) return sessaoInvalida();
   switch (acao) {

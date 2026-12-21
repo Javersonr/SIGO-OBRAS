@@ -2,7 +2,7 @@
  * Regras puras do link de envio de arquivos do conector do Claude (spec 25/09 §4.6) e do bloco de
  * texto do edital (§4.8 e §4.9).
  *
- * Não existe como passar ao conector um arquivo que está no chat. O conector gera um LINK DE ENVIO:
+ * Arquivo pequeno do chat vai por anexar_arquivo_do_chat; para os outros o conector gera um LINK DE ENVIO:
  * o servidor monta os caminhos no Storage (pasta da empresa da chave), o usuário solta os arquivos
  * na página /EnviarArquivos (ou o Claude Code envia pela URL assinada) e o registro confere cada
  * objeto (existe, tamanho, assinatura dos primeiros bytes) antes de gravar.
@@ -198,8 +198,8 @@ export function situacaoDoLink(
  *
  * O link_id é um UUID sorteado, vale 2 h, é de uso único, já traz os nomes, os caminhos e o alvo dos
  * arquivos, só aceita PDF/XLSX e nasce de uma ferramenta do conector, onde a permissão de quem gerou
- * já foi conferida. Exigir a sessão de novo barrava o caso de uso: o `custom_auth` do SIGO fica no
- * sessionStorage (por aba), então o link aberto em aba nova — ou no celular do cliente, que é quem o
+ * já foi conferida (envio-tela.ts confere de novo o acesso dele a cada chamada). Exigir a sessão
+ * barrava o caso de uso: o `custom_auth` do SIGO fica no sessionStorage (por aba), então o link aberto em aba nova — ou no celular do cliente, que é quem o
  * conector atende — caía sempre no login.
  */
 export const ACOES_SO_COM_LINK = ["link_envio", "concluir_envio"] as const;

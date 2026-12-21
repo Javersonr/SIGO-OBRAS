@@ -10,6 +10,7 @@ import {
   MAX_CARACTERES_PAGINA,
   montarLinhasTexto,
   motivoSemTexto,
+  ofereceLogin,
   precisaTrocarEmpresa,
 } from "./envio-arquivos";
 
@@ -53,6 +54,39 @@ describe("motivoSemTexto", () => {
     expect(motivoSemTexto({ comSessao: false, trocar: true })).toBe("sessao");
     expect(motivoSemTexto({ comSessao: true, trocar: true })).toBe("troca");
     expect(motivoSemTexto({ comSessao: true, trocar: false })).toBe(null);
+  });
+});
+
+describe("ofereceLogin", () => {
+  const pdf = (extra) => ({
+    indice: 1,
+    tipo: "pdf",
+    categoria: "edital",
+    enviado: false,
+    ...extra,
+  });
+  const dados = (extra) => ({
+    alvo: "oportunidade",
+    situacao: "pendente",
+    arquivos: [pdf()],
+    ...extra,
+  });
+  it("só com link pendente de oportunidade, sem sessão e com PDF do edital por enviar", () => {
+    expect(ofereceLogin({ comSessao: false, dados: dados() })).toBe(true);
+    expect(ofereceLogin({ comSessao: true, dados: dados() })).toBe(false);
+    expect(ofereceLogin({ comSessao: false, dados: null })).toBe(false);
+    expect(ofereceLogin({ comSessao: false, dados: dados({ situacao: "usado" }) })).toBe(false);
+    expect(ofereceLogin({ comSessao: false, dados: dados({ alvo: "atestado" }) })).toBe(false);
+  });
+  it("planilha, PDF sem categoria do edital ou já enviado não pedem o texto", () => {
+    for (const a of [
+      pdf({ tipo: "xlsx" }),
+      pdf({ categoria: null }),
+      pdf({ categoria: "outra" }),
+      pdf({ enviado: true }),
+    ]) {
+      expect(ofereceLogin({ comSessao: false, dados: dados({ arquivos: [a] }) })).toBe(false);
+    }
   });
 });
 

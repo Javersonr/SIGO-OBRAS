@@ -1,7 +1,7 @@
 /**
  * Arquivos que o SERVIDOR grava nos Arquivos da oportunidade (spec 2026-10-09 §4 e §5): cópia da
- * biblioteca de habilitação e do acervo, documentos gerados e o edital baixado pelo link. O Claude
- * nunca manda bytes nem ref: aqui só entram ids já conferidos na empresa da chave.
+ * biblioteca de habilitação e do acervo, documentos gerados, o edital baixado pelo link e o
+ * arquivo da conversa (anexar_arquivo_do_chat, bytes já conferidos lá). O Claude nunca manda ref.
  *
  * Origem e destino ficam sempre na pasta `<empresa_id>/` do bucket (caminhoDaEmpresa); a gravação
  * é atômica pela RPC conector_gravar_arquivo (0161): a mesma `origem` troca o arquivo no lugar, e

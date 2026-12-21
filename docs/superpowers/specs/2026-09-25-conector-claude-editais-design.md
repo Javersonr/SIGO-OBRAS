@@ -240,6 +240,14 @@ Owner e Admin liberam tudo, **depois** dos passos 1–4 do §4.4. Nos demais cas
   - atestado: `certificados`, 25 MB, o mesmo do `DocumentoSheet`.
 
 - **Página de envio `/EnviarArquivos?link=<id>`:**
+  - desde 21/12/2026 abre **só com o link, sem login** (troca a decisão 13 do plano de 08/10, "só o usuário
+    que gerou o link"; OK do dono em 21/12). A cada chamada o servidor confere se **quem gerou o link** ainda
+    tem acesso: conexão não revogada (nem pela troca de senha), usuário e vínculo ativos, empresa com o
+    conector e a permissão do alvo. Quem está logado no navegador não importa. Limite de 300 chamadas por
+    hora por IP; o envio fica em `mcp_auditoria` (`concluir_envio`, motivo `sem_login`) e a nota do histórico
+    diz "(sem login)". Link usado ou vencido, sem a sessão do dono, só devolve a situação;
+  - o texto do PDF (§4.8) só é gravado com o login feito **antes** do envio (a página oferece, é opcional);
+    sem ele, usa-se "Preparar para o Claude" na aba Arquivos;
   - usa a empresa **do link**; se a sessão web estiver em outra, pede a troca antes;
   - faz o upload normal do usuário e grava `arquivo_oportunidade` com a categoria (ou o
     `arquivo_ref` do atestado);
