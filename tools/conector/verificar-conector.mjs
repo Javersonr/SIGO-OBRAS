@@ -20,12 +20,13 @@ const pular = (nome, motivo) => {
   console.log(`PULEI ${nome} ${motivo}`);
   puladas++;
 };
-// As 23 ferramentas e os 4 roteiros (Plano 2 + habilitação), na ordem do registro
+// As 24 ferramentas e os 4 roteiros (Plano 2 + habilitação + arquivo da conversa), na ordem do registro
 const FERRAMENTAS_ESPERADAS = [
   "empresa_atual",
   "gerar_link_envio",
   "status_envio",
   "registrar_arquivos",
+  "anexar_arquivo_do_chat",
   "ler_edital_anexado",
   "buscar_oportunidades",
   "obter_oportunidade",

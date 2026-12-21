@@ -255,6 +255,28 @@ returning …`);
   - grava os registros e `edital_analise.arquivos`. O texto fica pendente até alguém usar
     "Preparar para o Claude".
 - Categorias de `arquivo_oportunidade`: `edital`, `termo_referencia`, `anexo_edital`, `errata`.
+- **`anexar_arquivo_do_chat`** (acrescentada em 18/11/2026). Em 16 e 17/11 o Claude do chat gerou 5 links
+  de envio com 39 arquivos e nenhum chegou ao Storage: a rede do ambiente do claude.ai/Cowork bloqueia o
+  domínio do Supabase (o mesmo 403 de 09/10) e a página de envio não foi usada. O curl só funciona no Claude
+  Code no computador do usuário (29/10 a 03/11). Por isso:
+  - o Claude lê o arquivo na execução de código e manda o **base64** e o **SHA-256** do arquivo inteiro; o
+    servidor confere o SHA-256 (base64 transcrito com erro não grava nada: `conteudo_divergente`), o tipo
+    pelos bytes (PDF, .xlsx, .docx) e o teto de 256 KB, e grava pela RPC `conector_gravar_arquivo` com a
+    origem `chat:<hash de pasta e nome>` (mesmo nome na mesma pasta troca no lugar o que veio antes por esta
+    ferramenta; idêntico não troca nem muda nome e categoria). Nome até 150 caracteres (o corte do
+    `nomeParaExibir`): acima disso dois nomes longos virariam a mesma origem;
+  - cada caractere do base64 passa duas vezes pela conversa (saída da execução de código e argumento da
+    chamada): o recomendado ao Claude é até uns 60 KB; maior que 256 KB vai pelo link;
+  - base64 acima de 40.000 caracteres vai em partes (`parte`, `total_partes` até 10, `tamanho` do arquivo e
+    `sha256_parte` de cada uma), uma por vez; a parte com SHA errado é recusada sozinha
+    (`parte_divergente`). Cada parte é guardada antes de se olhar as outras (duas chamadas ao mesmo tempo
+    se enxergam) em `anexos-oportunidade/<empresa>/conector-partes/<autorização>/<sha256>-<total>/`, e as
+    partes são apagadas quando o arquivo é gravado ou recusado (falha do Storage ou do banco as mantém,
+    para tentar de novo). Parte abandonada fica lá: não há limpeza automática;
+  - permissão igual à das ferramentas que gravam pelo servidor (Lista e Arquivos → criar);
+  - continua valendo a regra da habilitação: proposta, declarações, habilitação e CATs saem do servidor;
+    pelo chat só vai o que existe apenas na conversa. A página de envio fica para quem não tem execução de
+    código e para arquivo grande sem link público.
 
 ### 4.7 Auditoria
 

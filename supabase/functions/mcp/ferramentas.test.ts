@@ -29,6 +29,7 @@ const NOMES_QUE_GRAVAM_ARQUIVO = [
   "gerar_documentos_proposta",
   "gerar_declaracoes",
   "anexar_edital_por_url",
+  "anexar_arquivo_do_chat",
 ];
 
 function ctx(vinculo: ContextoMcp["vinculo"]): ContextoMcp {
@@ -198,6 +199,8 @@ const DO_CONTRATO: Record<string, [boolean, boolean, string[]]> = {
   gerar_link_envio: [false, false, ["alvo", "arquivos"]],
   status_envio: [true, true, ["link_id"]],
   registrar_arquivos: [false, false, ["link_id"]],
+  // 18/11/2026: o arquivo que só existe na conversa chega em base64 (a rede do chat bloqueia a upload_url)
+  anexar_arquivo_do_chat: [false, true, ["oportunidade_id", "nome", "conteudo_base64", "sha256"]],
   ler_edital_anexado: [true, true, ["oportunidade_id", "arquivo_id"]],
   buscar_oportunidades: [true, true, []],
   obter_oportunidade: [true, true, ["oportunidade_id"]],
@@ -224,7 +227,7 @@ const DO_CONTRATO: Record<string, [boolean, boolean, string[]]> = {
   checklist_habilitacao: [true, true, ["oportunidade_id"]],
 };
 
-test("Plano 2 + habilitação: as 23 ferramentas na ordem de NOMES_FERRAMENTAS, como no §5, e os 4 prompts", () => {
+test("Plano 2 + habilitação + arquivo da conversa: as 24 ferramentas na ordem de NOMES_FERRAMENTAS, como no §5, e os 4 prompts", () => {
   assert.deepEqual(
     FERRAMENTAS.map((f) => f.def.name),
     [...NOMES_FERRAMENTAS]
@@ -249,6 +252,6 @@ test("Plano 2 + habilitação: as 23 ferramentas na ordem de NOMES_FERRAMENTAS, 
       "montar_licitacao_completa",
     ]
   );
-  assert.equal(FERRAMENTAS.length, 23);
+  assert.equal(FERRAMENTAS.length, 24);
   assert.equal(PROMPTS.length, 4);
 });
