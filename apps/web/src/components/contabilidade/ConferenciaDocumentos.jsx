@@ -9,7 +9,15 @@ import { formatBRL } from "@/lib/formatters";
 import { chaveDoEvento } from "@/lib/contabil/eventos";
 import { SITUACOES } from "@/lib/contabil/documentos";
 import { soDigitos } from "@/lib/contabil/dinheiro";
-import { garantirEvento, vincularNotas, vincularOutroDocumento, justificar, sincronizarMes } from "@/lib/contabil/dados";
+import {
+  garantirEvento,
+  vincularNotas,
+  vincularOutroDocumento,
+  justificar,
+  sincronizarMes,
+  buscarNotasNaReceita,
+  sugerirNotaPorIA,
+} from "@/lib/contabil/dados";
 
 const dataBR = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
 const COR = {
@@ -33,6 +41,9 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
   const [modo, setModo] = useState(null); // 'nota' | 'outro' | 'justificar'
   const [texto, setTexto] = useState("");
   const [busca, setBusca] = useState("");
+  const [sugestoesIA, setSugestoesIA] = useState({}); // chave do evento -> sugestão da IA
+  const [pensando, setPensando] = useState(null);
+  const [erroIA, setErroIA] = useState(null);
 
   const linhas = useMemo(() => {
     if (!dados) return [];
@@ -102,6 +113,31 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
       return n;
     }, (n) => `${n} nota(s) vinculada(s) e contabilidade atualizada.`);
 
+  // A IA só sugere: a sugestão aparece na linha e a pessoa decide se aceita.
+  const pedirIA = async (d) => {
+    const chave = chaveDoEvento(d.evento);
+    setPensando(chave);
+    setErroIA(null);
+    try {
+      const eventoId = await garantirEvento(empresaId, d);
+      const s = await sugerirNotaPorIA(eventoId);
+      setSugestoesIA((atual) => ({ ...atual, [chave]: s }));
+    } catch (e) {
+      setErroIA(e.message || String(e));
+    } finally {
+      setPensando(null);
+    }
+  };
+
+  const buscarNaReceita = () =>
+    executar(
+      () => buscarNotasNaReceita(),
+      (r) =>
+        `Receita consultada: ${r.notas_novas} nota(s) nova(s)` +
+        (r.notas_canceladas ? `, ${r.notas_canceladas} cancelada(s)` : "") +
+        (r.ha_mais ? ". Ainda há mais documentos: consulte de novo." : ". Próxima consulta liberada em 1 hora.")
+    );
+
   const altas = linhas.filter((d) => dados.sugestoes.get(chaveDoEvento(d.evento))?.confianca === "alta").length;
 
   return (
@@ -119,6 +155,15 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                 {rotulo}
               </Button>
             ))}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={ocupado}
+              title="Consulta as notas emitidas contra o CNPJ da empresa. Não envia nem declara nada."
+              onClick={buscarNaReceita}
+            >
+              Buscar notas na Receita
+            </Button>
             {altas > 0 && !fechado && (
               <Button size="sm" variant="outline" disabled={ocupado} onClick={aceitarAltas}>
                 Aceitar {altas} sugestão(ões) de confiança alta
@@ -127,6 +172,11 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
           </div>
         </CardHeader>
         <CardContent>
+          {erroIA && (
+            <p className="mb-3 text-sm text-red-700" role="alert">
+              {erroIA}
+            </p>
+          )}
           {fechado && (
             <p className="mb-3 text-sm text-slate-600">
               Mês fechado: documentos vinculados agora geram ajuste no mês aberto.
@@ -193,12 +243,61 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                               <Button size="sm" variant="outline" onClick={() => abrir(chave, "nota")}>
                                 Escolher nota
                               </Button>
+                              {!sugestao && (
+                                <Button size="sm" variant="outline" disabled={pensando === chave} onClick={() => pedirIA(d)}>
+                                  {pensando === chave ? "Consultando a IA..." : "Pedir sugestão à IA"}
+                                </Button>
+                              )}
                               <Button size="sm" variant="outline" onClick={() => abrir(chave, "outro")}>
                                 Outro documento
                               </Button>
                               <Button size="sm" variant="outline" onClick={() => abrir(chave, "justificar")}>
                                 Justificar
                               </Button>
+                            </div>
+                          )}
+                          {pendente && sugestoesIA[chave] && (
+                            <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-2 text-xs text-slate-700">
+                              {sugestoesIA[chave].nota ? (
+                                <>
+                                  <p>
+                                    Sugestão da IA: nota nº {sugestoesIA[chave].nota.numero || "—"} de{" "}
+                                    {sugestoesIA[chave].nota.emitente || "—"}, {formatBRL(sugestoesIA[chave].nota.valor)},{" "}
+                                    emitida em {dataBR(sugestoesIA[chave].nota.data_emissao)}.
+                                  </p>
+                                  <p>
+                                    {sugestoesIA[chave].motivo} ({CONFIANCA[sugestoesIA[chave].confianca].toLowerCase()}).
+                                  </p>
+                                  <Button
+                                    size="sm"
+                                    className="mt-1"
+                                    disabled={ocupado}
+                                    onClick={() =>
+                                      comEvento(
+                                        d,
+                                        (id) =>
+                                          vincularNotas(
+                                            empresaId,
+                                            id,
+                                            [
+                                              {
+                                                nota_id: sugestoesIA[chave].nota.id,
+                                                valor: Math.min(Number(sugestoesIA[chave].nota.valor), Number(d.evento.valor)),
+                                              },
+                                            ],
+                                            "ia",
+                                            sugestoesIA[chave]
+                                          ),
+                                        "Nota vinculada."
+                                      )
+                                    }
+                                  >
+                                    Aceitar sugestão da IA
+                                  </Button>
+                                </>
+                              ) : (
+                                <p>IA: {sugestoesIA[chave].motivo}</p>
+                              )}
                             </div>
                           )}
                           {sugestao && pendente && (

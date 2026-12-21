@@ -36,6 +36,8 @@ export const ACOES_GERAIS = [
   "financeiro_ler_documento",
   "ler_documento_atestado",
   "ler_documento_certidao",
+  // contabilidade: a IA sugere a nota de um pagamento (contabil-sugerir-vinculo)
+  "contabil_sugerir_vinculo",
 ] as const;
 
 export const ehAcaoGeral = (acao: unknown): boolean =>

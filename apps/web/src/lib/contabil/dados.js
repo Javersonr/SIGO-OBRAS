@@ -1,7 +1,7 @@
 // Leitura e gravação da contabilidade. Única parte do módulo que fala com o
 // backend; todo cálculo fica nas funções puras ao lado.
 
-import { supabase } from "@/api/sigoClient";
+import { sigo, supabase } from "@/api/sigoClient";
 import { montarDesejados, resumoDoMes } from "./montagem";
 import { planejarSincronizacao } from "./sincronizacao";
 import { chaveDoEvento, ORIGEM_TRANSACAO } from "./eventos";
@@ -356,3 +356,21 @@ export async function ligarContabilidade(empresaId, ligar) {
 }
 
 export { ORIGEM_TRANSACAO, soDigitos };
+
+// ---------------------------------------------------------------------------
+// Funções de servidor: busca de notas na Receita e sugestão por IA
+// ---------------------------------------------------------------------------
+async function chamar(nome, payload) {
+  const { data } = await sigo.functions.invoke(nome, payload);
+  if (!data || data.success === false || data.error) {
+    throw new Error(data?.error || "A função do servidor não respondeu.");
+  }
+  return data.data ?? data;
+}
+
+// Consulta (não declara nada): traz o resumo das notas emitidas contra o CNPJ.
+export const situacaoDaReceita = () => chamar("dfeConsultar", { acao: "situacao" });
+export const buscarNotasNaReceita = () => chamar("dfeConsultar", { acao: "consultar" });
+
+// A IA só sugere; quem vincula é a pessoa.
+export const sugerirNotaPorIA = (eventoId) => chamar("contabilSugerirVinculo", { evento_id: eventoId });
