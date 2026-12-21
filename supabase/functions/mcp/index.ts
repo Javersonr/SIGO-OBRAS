@@ -18,20 +18,27 @@ import { createAdminClient } from "../_shared/supabase-admin.ts";
 import { consumirTentativa, ipDaRequisicao } from "../_shared/limite-tentativas.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
 import { origemPermitida } from "../_shared/conector/origem.ts";
+import { portaDaRequisicao, RECURSO_DIRETORIO } from "../_shared/conector/porta.ts";
+import { envioDiretoLigado } from "../_shared/conector/envio-direto.ts";
 import { camadaDaEmpresa, storageDaEmpresa } from "../_shared/conector/camada-empresa.ts";
 import { MENSAGEM_NEGACAO } from "../_shared/conector/acesso.ts";
 import { ISSUER } from "../_shared/conector/oauth-regras.ts";
 import { tratarPostMcp, type ServidorMcp } from "../_shared/mcp/protocolo.ts";
 import { resolverChave } from "./contexto.ts";
-import { despachar, LIMITE_GRAVACAO_HORA, LIMITE_LEITURA_HORA } from "./despacho.ts";
-import { FERRAMENTAS, INSTRUCOES, PROMPTS } from "./ferramentas.ts";
+import { despachar, limiteDaHora } from "./despacho.ts";
+import { catalogoDaPorta } from "./catalogo.ts";
 import { carregarLibs, resolverDns } from "./gerador.ts";
 
 // deno-lint-ignore no-explicit-any
 type Admin = any;
 
-const RECURSO = recursoDoConector(Deno.env.get("SUPABASE_URL"));
-const URL_PRM = `${RECURSO}/.well-known/oauth-protected-resource`;
+const RECURSO_DIRETO = recursoDoConector(Deno.env.get("SUPABASE_URL"));
+/** O endereço que a pessoa conectou: cada porta responde com o dela (porta.ts). */
+const recursoDe = (req: Request) =>
+  portaDaRequisicao(req.headers) === "diretorio" ? RECURSO_DIRETORIO : RECURSO_DIRETO;
+const urlPrm = (req: Request) => `${recursoDe(req)}/.well-known/oauth-protected-resource`;
+/** Envio direto de arquivo: vazio = desligado; "todos"; ou os e-mails de teste, com vírgula. */
+const ENVIO_DIRETO = Deno.env.get("CONECTOR_ENVIO_DIRETO");
 const INFO = { name: "sigo-obras", title: "SIGO Obras", version: "1.0.0" };
 
 // Origin: ausente passa (servidor a servidor); presente, só a lista de origem.ts (MCP exige validar)
@@ -65,7 +72,7 @@ function responder(
 }
 
 function naoAutorizado(req: Request, invalida: boolean) {
-  const partes = [`resource_metadata="${URL_PRM}"`, `scope="conector"`];
+  const partes = [`resource_metadata="${urlPrm(req)}"`, `scope="conector"`];
   if (invalida) partes.unshift(`error="invalid_token"`);
   return responder(
     req,
@@ -106,7 +113,7 @@ async function atender(req: Request): Promise<Response> {
       req,
       200,
       {
-        resource: RECURSO,
+        resource: recursoDe(req),
         authorization_servers: [ISSUER],
         scopes_supported: ["conector"],
         bearer_methods_supported: ["header"],
@@ -171,20 +178,28 @@ async function atender(req: Request): Promise<Response> {
     cliente: ctx.cliente,
     ip,
   };
+  const porta = portaDaRequisicao(req.headers);
+  const envio = envioDiretoLigado(ENVIO_DIRETO, ctx.usuario.email);
+  const doDiretorio = porta === "diretorio";
+  const catalogo = catalogoDaPorta(porta, envio.paraEstaConta);
   const servidor: ServidorMcp = {
     info: INFO,
-    instructions: INSTRUCOES,
-    tools: FERRAMENTAS.map((f) => f.def),
-    prompts: PROMPTS,
-    chamarTool: (nome, args) =>
+    instructions: catalogo.instrucoes,
+    tools: catalogo.ferramentas.map((f) => f.def),
+    prompts: catalogo.prompts,
+    recebeArquivos: doDiretorio && envio.anuncia,
+    listaPorConta: doDiretorio && envio.porConta,
+    chamarTool: (nome, args, chamada) =>
       despachar(nome, args, {
-        ferramentas: FERRAMENTAS,
+        ferramentas: catalogo.ferramentas,
         deps: {
           ctx,
           db: camadaDaEmpresa(admin, ctx.empresa.id),
           storage: storageDaEmpresa(admin.storage, ctx.empresa.id),
           fetchFn: fetch,
           agora: new Date(),
+          chamada,
+          catalogo: catalogo.ferramentas.map((f) => f.def.name),
           libs: carregarLibs,
           resolverDns,
         },
@@ -197,7 +212,7 @@ async function atender(req: Request): Promise<Response> {
               {
                 tipo: "conta",
                 valor: ctx.usuario.id,
-                max: leitura ? LIMITE_LEITURA_HORA : LIMITE_GRAVACAO_HORA,
+                max: limiteDaHora(n, leitura),
               },
             ],
             { falharFechado: true }

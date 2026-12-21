@@ -48,9 +48,10 @@ import {
 } from "./registro.ts";
 import { assistenteDo } from "./ferramentas-comum.ts";
 
-const GRAVACAO = (idempotente: boolean) => ({
+/** `modifica`: troca o que já está gravado; registrar_proposta só acrescenta uma versão. */
+const GRAVACAO = (idempotente: boolean, modifica = true) => ({
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: modifica,
   idempotentHint: idempotente,
   openWorldHint: false,
 });
@@ -547,7 +548,7 @@ const REGISTRAR_PROPOSTA: Ferramenta = {
       properties: { oportunidade_id: ID_OPORTUNIDADE },
       required: ["oportunidade_id"],
     },
-    annotations: GRAVACAO(false),
+    annotations: GRAVACAO(false, false),
   },
   async executar(args, deps) {
     const id = uuidOuNull(args.oportunidade_id);

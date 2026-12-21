@@ -293,7 +293,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
     },
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: false,
       openWorldHint: false,
     },
@@ -456,7 +456,7 @@ const REGISTRAR_ATENDE: Ferramenta = {
     },
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
     },

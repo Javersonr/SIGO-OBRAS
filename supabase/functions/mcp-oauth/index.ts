@@ -32,11 +32,7 @@ import {
   type Consumo,
 } from "../_shared/limite-tentativas.ts";
 import { gerarSegredo, hashSegredo, pkceS256Confere, PREFIXO } from "../_shared/conector/cripto.ts";
-import {
-  destinoDoRedirect,
-  recursoCanonico,
-  redirectConfere,
-} from "../_shared/conector/redirect.ts";
+import { destinoDoRedirect, redirectConfere } from "../_shared/conector/redirect.ts";
 import {
   empresaLiberada,
   modulosDoPlano,
@@ -63,6 +59,7 @@ import {
   validarPedidoAutorizacao,
   validarRegistro,
 } from "../_shared/conector/oauth-regras.ts";
+import { mesmoRecurso } from "../_shared/conector/porta.ts";
 import { acaoAbreSoComLink } from "../_shared/conector/envio-regras.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
 import { revogarAutorizacao } from "../_shared/conector/revogar.ts";
@@ -342,7 +339,7 @@ async function trocarCodigo(f: Record<string, string>, admin: Admin): Promise<Re
     return await queimar();
   }
   if (!(await pkceS256Confere(code_verifier, cod.code_challenge))) return await queimar();
-  if (f.resource !== undefined && recursoCanonico(f.resource) !== cod.resource) {
+  if (f.resource !== undefined && !mesmoRecurso(f.resource, cod.resource)) {
     return await queimar("invalid_target");
   }
   const aut = await autorizacaoAtiva(admin, cod.autorizacao_id);
@@ -389,7 +386,7 @@ async function renovar(f: Record<string, string>, admin: Admin): Promise<Respons
     .maybeSingle();
   if (erroCli) throw new Error(erroCli.message);
   if (!cli || cli.client_id !== client_id) return jsonOAuth(erroOAuth("invalid_grant"), 400);
-  if (f.resource !== undefined && recursoCanonico(f.resource) !== aut.resource) {
+  if (f.resource !== undefined && !mesmoRecurso(f.resource, aut.resource)) {
     return jsonOAuth(erroOAuth("invalid_target"), 400);
   }
   const decisao = decidirRenovacao(

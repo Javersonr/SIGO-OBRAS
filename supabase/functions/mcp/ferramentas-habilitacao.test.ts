@@ -2057,7 +2057,7 @@ test("anexar_edital_por_url: def com openWorldHint true, terceira ferramenta da 
       def.annotations.idempotentHint,
       def.annotations.openWorldHint,
     ],
-    [false, false, true, true]
+    [false, true, true, true]
   );
 });
 

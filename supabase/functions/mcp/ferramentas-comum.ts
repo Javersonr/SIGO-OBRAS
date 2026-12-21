@@ -9,10 +9,14 @@ import type { DepsFerramenta } from "./registro.ts";
 
 export const ID_OPORTUNIDADE = { type: "string", description: "UUID da oportunidade" };
 
-/** Anotações das ferramentas que gravam: não apagam nada e repetir a chamada dá o mesmo resultado. */
+/**
+ * Anotações das ferramentas que gravam arquivo pelo servidor: repetir a chamada dá o mesmo resultado, e o
+ * arquivo que já estava lá é trocado no lugar (por isso destructiveHint: a especificação MCP reserva o
+ * false para quem só acrescenta). Nenhuma apaga nada.
+ */
 export const GRAVACAO = {
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
   idempotentHint: true,
   openWorldHint: false,
 };

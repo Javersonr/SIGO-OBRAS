@@ -75,8 +75,9 @@ test("todo def: title, anotações certas e inputSchema fechado em todos os obje
     assert.equal(def.annotations.openWorldHint, def.name === "anexar_edital_por_url", def.name);
     assert.equal(typeof def.annotations.idempotentHint, "boolean", def.name);
     assert.equal(typeof def.annotations.readOnlyHint, "boolean", def.name);
+    // o valor certo de cada uma é conferido em catalogo.test.ts
     if (!def.annotations.readOnlyHint)
-      assert.equal(def.annotations.destructiveHint, false, def.name);
+      assert.equal(typeof def.annotations.destructiveHint, "boolean", def.name);
     assert.equal(def.inputSchema.type, "object", def.name);
     assert.ok(Array.isArray(def.inputSchema.required), `${def.name}: sem required`);
     assert.deepEqual(objetosAbertos(def.inputSchema), [], def.name);

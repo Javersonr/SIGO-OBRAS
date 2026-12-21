@@ -39,6 +39,8 @@ export interface ArquivoPedido {
   categoria: string | null;
   pasta: string | null;
   tipo: TipoArquivoEnvio;
+  /** Só no envio direto (envio-direto.ts): o que a 2ª chamada tem de repetir e o arquivo confirmar. */
+  envio_direto?: { pedido: string; tamanho: number; sha256: string };
 }
 export interface ArquivoDoLink extends ArquivoPedido {
   indice: number;

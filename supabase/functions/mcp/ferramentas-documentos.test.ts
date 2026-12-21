@@ -230,9 +230,9 @@ test("defs: nomes, obrigatórios e anotações", () => {
   );
 });
 
-test("defs: gravação sem destruir, fora da internet e todo objeto do schema fechado", () => {
+test("defs: gravação que troca no lugar, fora da internet e todo objeto do schema fechado", () => {
   for (const f of FERRAMENTAS_DOCUMENTOS) {
-    assert.equal(f.def.annotations.destructiveHint, false, f.def.name);
+    assert.equal(f.def.annotations.destructiveHint, true, f.def.name);
     assert.equal(f.def.annotations.openWorldHint, false, f.def.name);
     const abertos: string[] = [];
     const varrer = (no: unknown, caminho: string) => {

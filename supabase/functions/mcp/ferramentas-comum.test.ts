@@ -49,7 +49,7 @@ test("ID_OPORTUNIDADE e GRAVACAO: o esquema do id e as anotações das ferrament
   assert.deepEqual(ID_OPORTUNIDADE, { type: "string", description: "UUID da oportunidade" });
   assert.deepEqual(GRAVACAO, {
     readOnlyHint: false,
-    destructiveHint: false,
+    destructiveHint: true, // troca o arquivo no lugar
     idempotentHint: true,
     openWorldHint: false,
   });

@@ -796,7 +796,9 @@ test("defs: anotações do §5, schemas fechados, instruções curtas e o prompt
     assert.equal(f.def.annotations.readOnlyHint, leitura, f.def.name);
     assert.equal(f.def.annotations.idempotentHint, idempotente, f.def.name);
     assert.equal(f.def.annotations.openWorldHint, false, f.def.name);
-    if (!leitura) assert.equal(f.def.annotations.destructiveHint, false, f.def.name);
+    // só adicionar_nota é aditiva; as outras duas podem trocar o que está gravado
+    if (!leitura)
+      assert.equal(f.def.annotations.destructiveHint, f.def.name !== "adicionar_nota", f.def.name);
     assert.equal(f.def.inputSchema.additionalProperties, false, f.def.name);
     assert.ok(Array.isArray(f.def.inputSchema.required), f.def.name);
   }

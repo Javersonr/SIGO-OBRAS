@@ -6,6 +6,11 @@
  *   • legada 2025-11-25 / 2025-06-18: initialize + notifications/initialized + ping.
  * O claude.ai já fala 2026-07-28 e manda esse header até em requisições
  * legadas — por isso a tolerância no header. Puro: Deno e Node (node --test).
+ *
+ * Envio direto de arquivo: extensão experimental io.modelcontextprotocol/files (só na era moderna).
+ * A ferramenta devolve `pedidoDeEnvio` na 1ª chamada (vira resultType "input_required" com o alvo do
+ * upload em _meta) e é chamada de novo, com o mesmo pedido e o `requestState`, depois que o arquivo
+ * chegou ao Storage. Ver claude.com/docs/connectors/building/files.
  */
 
 export const VERSAO_MODERNA = "2026-07-28";
@@ -14,6 +19,8 @@ export const VERSOES_SUPORTADAS = [VERSAO_MODERNA, ...VERSOES_LEGADAS];
 const HEADERS_TOLERADOS = new Set([...VERSOES_SUPORTADAS, "2025-03-26"]);
 const META_VERSAO = "io.modelcontextprotocol/protocolVersion";
 const META_SERVIDOR = "io.modelcontextprotocol/serverInfo";
+const META_CLIENTE = "io.modelcontextprotocol/clientCapabilities";
+export const EXTENSAO_ARQUIVOS = "io.modelcontextprotocol/files";
 const TTL_MS = 300_000;
 
 export const ERRO = {
@@ -23,6 +30,7 @@ export const ERRO = {
   PARAMS: -32602,
   INTERNO: -32603,
   CABECALHO: -32020,
+  CAPACIDADE: -32021,
   VERSAO: -32022,
 } as const;
 
@@ -47,10 +55,28 @@ export interface PromptDef {
   montar(args: Record<string, string>): string;
 }
 
+/** Para onde o Claude manda os bytes de um arquivo (um alvo por arquivo). */
+export interface AlvoDeEnvio {
+  fileId: string;
+  url: string;
+  headers: Record<string, string>;
+  credentials: "omit";
+}
+
 export interface ResultadoTool {
   content: { type: "text"; text: string }[];
   structuredContent?: unknown;
   isError?: boolean;
+  /** Pede o arquivo antes de rodar: o resultado vira "input_required" e o resto é ignorado. */
+  pedidoDeEnvio?: { requestState: string; uploads: AlvoDeEnvio[] };
+  /** Erro do protocolo (não da ferramenta), com a mensagem de content[0]. */
+  erroProtocolo?: "sem_envio" | "estado_invalido";
+}
+
+/** O que a chamada declara, além dos argumentos. Na era legada, nada. */
+export interface ChamadaMcp {
+  enviaArquivo: boolean; // o app sabe mandar arquivo (extensão de arquivos, upload)
+  requestState: string | null; // 2ª chamada de um envio
 }
 
 export interface ServidorMcp {
@@ -58,7 +84,15 @@ export interface ServidorMcp {
   instructions: string;
   tools: ToolDef[];
   prompts: PromptDef[];
-  chamarTool(nome: string, args: Record<string, unknown>): Promise<ResultadoTool>;
+  /** Anuncia o envio direto de arquivo no server/discover (igual para todas as contas). */
+  recebeArquivos?: boolean;
+  /** A lista de ferramentas muda por conta: o cache dela não pode ser compartilhado. */
+  listaPorConta?: boolean;
+  chamarTool(
+    nome: string,
+    args: Record<string, unknown>,
+    chamada: ChamadaMcp
+  ): Promise<ResultadoTool>;
 }
 
 export interface RespostaHttp {
@@ -112,9 +146,25 @@ const listarPrompts = (srv: ServidorMcp) =>
     arguments: a ?? [],
   }));
 
-type Execucao = { ok: true; result: Obj } | { ok: false; code: number; message: string };
+type Execucao =
+  | { ok: true; result: Obj }
+  | { ok: false; code: number; message: string; data?: unknown };
 
-async function executarMetodo(metodo: string, params: Obj, srv: ServidorMcp): Promise<Execucao> {
+const objeto = (v: unknown): Obj | null =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null;
+
+/** O app declara o envio de arquivo? Com um `revision` que não conhecemos, conta como não declarado. */
+function declaraEnvio(meta: Obj): boolean {
+  const ext = objeto(objeto(objeto(meta[META_CLIENTE])?.extensions)?.[EXTENSAO_ARQUIVOS]);
+  return !!ext && !("revision" in ext) && !!objeto(ext.upload);
+}
+
+async function executarMetodo(
+  metodo: string,
+  params: Obj,
+  srv: ServidorMcp,
+  chamada: ChamadaMcp
+): Promise<Execucao> {
   if (metodo === "tools/list") return { ok: true, result: { tools: listarTools(srv) } };
   if (metodo === "prompts/list") return { ok: true, result: { prompts: listarPrompts(srv) } };
   if (metodo === "tools/call") {
@@ -128,14 +178,36 @@ async function executarMetodo(metodo: string, params: Obj, srv: ServidorMcp): Pr
     }
     let r: ResultadoTool;
     try {
-      r = await srv.chamarTool(nome, args as Obj);
+      r = await srv.chamarTool(nome, args as Obj, chamada);
     } catch {
       r = {
         content: [{ type: "text", text: "Erro interno ao executar a ferramenta." }],
         isError: true,
       };
     }
-    return { ok: true, result: { ...r } };
+    const { pedidoDeEnvio, erroProtocolo, ...resultado } = r;
+    if (erroProtocolo) {
+      const message = r.content[0]?.text ?? "Chamada recusada";
+      return erroProtocolo === "sem_envio"
+        ? {
+            ok: false,
+            code: ERRO.CAPACIDADE,
+            message,
+            data: { requiredCapabilities: { extensions: { [EXTENSAO_ARQUIVOS]: { upload: {} } } } },
+          }
+        : { ok: false, code: ERRO.PARAMS, message };
+    }
+    if (pedidoDeEnvio) {
+      return {
+        ok: true,
+        result: {
+          resultType: "input_required",
+          requestState: pedidoDeEnvio.requestState,
+          _meta: { [EXTENSAO_ARQUIVOS]: { uploads: pedidoDeEnvio.uploads } },
+        },
+      };
+    }
+    return { ok: true, result: { ...resultado } };
   }
   if (metodo === "prompts/get") {
     const p = srv.prompts.find((x) => x.name === params.name);
@@ -218,17 +290,33 @@ export async function tratarPostMcp(
       return sucesso(id, {
         resultType: "complete",
         supportedVersions: VERSOES_SUPORTADAS,
-        capabilities: { tools: {}, prompts: {} },
+        capabilities: {
+          tools: {},
+          prompts: {},
+          ...(srv.recebeArquivos ? { extensions: { [EXTENSAO_ARQUIVOS]: { upload: {} } } } : {}),
+        },
         instructions: srv.instructions,
         ttlMs: TTL_MS,
         cacheScope: "public",
         _meta,
       });
     }
-    const r = await executarMetodo(metodo, params, srv);
-    if (!r.ok) return erro(r.code === ERRO.METODO ? 404 : 200, id, r.code, r.message);
-    const cache = metodo.endsWith("/list") ? { ttlMs: TTL_MS, cacheScope: "public" } : {};
-    return sucesso(id, { resultType: "complete", ...r.result, ...cache, _meta });
+    const r = await executarMetodo(metodo, params, srv, {
+      enviaArquivo: declaraEnvio(meta),
+      requestState: typeof params.requestState === "string" ? params.requestState : null,
+    });
+    if (!r.ok) {
+      const status = r.code === ERRO.METODO ? 404 : r.code === ERRO.CAPACIDADE ? 400 : 200;
+      return erro(status, id, r.code, r.message, r.data);
+    }
+    const cacheScope = metodo === "tools/list" && srv.listaPorConta ? "private" : "public";
+    const cache = metodo.endsWith("/list") ? { ttlMs: TTL_MS, cacheScope } : {};
+    return sucesso(id, {
+      resultType: "complete",
+      ...r.result,
+      ...cache,
+      _meta: { ..._meta, ...objeto(r.result._meta) },
+    });
   }
 
   // ── Era legada (2025-11-25 / 2025-06-18)
@@ -247,7 +335,7 @@ export async function tratarPostMcp(
     return erro(400, id, ERRO.REQUISICAO, `Unsupported MCP-Protocol-Version: ${cabVersao}`);
   }
   if (metodo === "ping") return sucesso(id, {});
-  const r = await executarMetodo(metodo, params, srv);
-  if (!r.ok) return erro(200, id, r.code, r.message);
+  const r = await executarMetodo(metodo, params, srv, { enviaArquivo: false, requestState: null });
+  if (!r.ok) return erro(200, id, r.code, r.message, r.data);
   return sucesso(id, r.result);
 }

@@ -108,10 +108,10 @@ test("defs: nomes, obrigatórios e anotações do §5 (linhas 2 a 5)", () => {
   assert.ok(total <= 800, `INSTRUCOES_ARQUIVOS com ${total}`);
 });
 
-test("INSTRUCOES_ARQUIVOS: servidor primeiro; arquivo da conversa por base64; página sem execução de código; curl só no Claude Code", () => {
+test("INSTRUCOES_ARQUIVOS: servidor primeiro; arquivo pequeno por base64; o resto pela página", () => {
   assert.equal(
     INSTRUCOES_ARQUIVOS[0],
-    "Anexo do chat não chega ao conector. Prefira o servidor (gerar_documentos_proposta, gerar_declaracoes, anexar_habilitacao, anexar_acervo, anexar_edital_por_url)."
+    "O SIGO gera ou copia no servidor: gerar_documentos_proposta, gerar_declaracoes, anexar_habilitacao, anexar_acervo, anexar_edital_por_url. Prefira essas a mandar arquivo."
   );
   const tudo = INSTRUCOES_ARQUIVOS.join("\n");
   assert.match(tudo, /anexar_arquivo_do_chat, com base64 e SHA-256/);
@@ -119,12 +119,13 @@ test("INSTRUCOES_ARQUIVOS: servidor primeiro; arquivo da conversa por base64; p�
   // a página não tem área de soltar: o texto manda clicar em Escolher arquivo
   assert.match(tudo, /Escolher arquivo/);
   assert.ok(!tudo.includes("soltar"));
-  // no chat a rede do ambiente do Claude bloqueia o Storage do SIGO (16 e 17/11/2026: nenhum PUT chegou)
-  assert.match(tudo, /No chat o curl volta 403/);
+  assert.match(tudo, /gerar_link_envio/);
+  // regra do diretório da Anthropic: nada sobre bloqueio de rede nem jeito de contornar
+  assert.doesNotMatch(tudo, /curl|403|bloquei/);
   assert.ok(!tudo.includes("Para anexar PDF ou Excel ao SIGO"));
 });
 
-test("gerar_link_envio: como_enviar manda o chat usar anexar_arquivo_do_chat e a página com Escolher arquivo", async () => {
+test("gerar_link_envio: como_enviar traz a página primeiro (sem login) e o terminal depois", async () => {
   const { deps } = montar((c) => {
     if (c.tabela === "oportunidade") return { data: { id: OP } };
     if (c.tabela === "mcp_link_envio" && c.op === "insert") return { data: [{ id: LINK }] };
@@ -135,7 +136,9 @@ test("gerar_link_envio: como_enviar manda o chat usar anexar_arquivo_do_chat e a
     deps
   );
   const como = String(sc(r).como_enviar);
-  assert.match(como, /anexar_arquivo_do_chat/);
+  assert.ok(como.indexOf("EnviarArquivos?link=") < como.indexOf("curl"));
+  assert.match(como, /sem login/);
+  assert.doesNotMatch(como, /403|bloquei/);
   assert.match(como, /Escolher arquivo/);
   assert.ok(!como.includes("soltar"));
   assert.ok(!ferramenta("gerar_link_envio").def.description.includes("soltar"));
