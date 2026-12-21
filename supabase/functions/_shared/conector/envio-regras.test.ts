@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  acaoAbreSoComLink,
   AVISO_CONTEUDO,
   BUCKET_DO_ALVO,
   caminhoDoEnvio,
@@ -302,4 +303,15 @@ test("validarPedidoLink: quebra de linha e caractere de controle no nome ou na p
     arquivos: [{ nome: "a.pdf", pasta: "Credenciamento\t Geral" }],
   });
   assert.equal(ok.ok && ok.arquivos[0].pasta, "Credenciamento Geral");
+});
+
+test("acaoAbreSoComLink: só as duas ações da página de envio dispensam a sessão", () => {
+  assert.equal(acaoAbreSoComLink("link_envio"), true);
+  assert.equal(acaoAbreSoComLink("concluir_envio"), true);
+  for (const acao of ["contexto", "aprovar", "negar", "listar", "revogar", "gerar_manual"]) {
+    assert.equal(acaoAbreSoComLink(acao), false);
+  }
+  assert.equal(acaoAbreSoComLink(""), false);
+  assert.equal(acaoAbreSoComLink(null), false);
+  assert.equal(acaoAbreSoComLink(undefined), false);
 });

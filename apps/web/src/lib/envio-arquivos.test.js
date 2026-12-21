@@ -9,6 +9,7 @@ import {
   lotesDeTexto,
   MAX_CARACTERES_PAGINA,
   montarLinhasTexto,
+  motivoSemTexto,
   precisaTrocarEmpresa,
 } from "./envio-arquivos";
 
@@ -43,6 +44,15 @@ describe("precisaTrocarEmpresa", () => {
     expect(precisaTrocarEmpresa(OUTRA, E)).toBe(true);
     expect(precisaTrocarEmpresa(null, E)).toBe(true);
     expect(precisaTrocarEmpresa(E, null)).toBe(false);
+  });
+});
+
+describe("motivoSemTexto", () => {
+  it("sem sessão vem antes da troca de empresa; com sessão na empresa certa, grava", () => {
+    expect(motivoSemTexto({ comSessao: false, trocar: false })).toBe("sessao");
+    expect(motivoSemTexto({ comSessao: false, trocar: true })).toBe("sessao");
+    expect(motivoSemTexto({ comSessao: true, trocar: true })).toBe("troca");
+    expect(motivoSemTexto({ comSessao: true, trocar: false })).toBe(null);
   });
 });
 

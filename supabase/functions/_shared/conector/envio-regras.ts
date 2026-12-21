@@ -193,6 +193,21 @@ export function situacaoDoLink(
   return new Date(l.expira_em).getTime() <= agora.getTime() ? "expirado" : "pendente";
 }
 
+/**
+ * Ações da página /EnviarArquivos que o próprio link autoriza, sem sessão do SIGO.
+ *
+ * O link_id é um UUID sorteado, vale 2 h, é de uso único, já traz os nomes, os caminhos e o alvo dos
+ * arquivos, só aceita PDF/XLSX e nasce de uma ferramenta do conector, onde a permissão de quem gerou
+ * já foi conferida. Exigir a sessão de novo barrava o caso de uso: o `custom_auth` do SIGO fica no
+ * sessionStorage (por aba), então o link aberto em aba nova — ou no celular do cliente, que é quem o
+ * conector atende — caía sempre no login.
+ */
+export const ACOES_SO_COM_LINK = ["link_envio", "concluir_envio"] as const;
+
+export function acaoAbreSoComLink(acao: unknown): boolean {
+  return (ACOES_SO_COM_LINK as readonly unknown[]).includes(acao);
+}
+
 const CATEGORIAS = new Set<string>(CATEGORIAS_EDITAL);
 const chavePasta = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 

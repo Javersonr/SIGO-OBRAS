@@ -6,10 +6,16 @@
  *                   token de upload assinado gerado na hora (só para os que faltam);
  *   concluir_envio  {link_id, aceitar_parcial?} → registrarEnvio (a mesma rotina do Claude Code).
  *
- * Só quem GEROU o link usa a página, e de novo com o vínculo ativo na empresa do link e a
- * permissão do alvo (spec 25/09 §4.6; decisão 13 do contrato do Plano 2). O upload não depende da
- * empresa ativa da sessão (vai por URL assinada); só a gravação do texto, feita depois pela tela,
- * passa pela RLS. Importável no Node (sem Deno.*): o index.ts liga a rede.
+ * COM sessão do SIGO: tem de ser quem GEROU o link, de novo com o vínculo ativo na empresa do link
+ * e a permissão do alvo (spec 25/09 §4.6; decisão 13 do contrato do Plano 2).
+ *
+ * SEM sessão: o link responde por si (`acaoAbreSoComLink`, em envio-regras.ts, explica por quê), e
+ * o registro entra em nome de quem gerou o link. Todo o resto continua: situação do link, uso
+ * único, nomes e caminhos fixos e a conferência de cada objeto no registrarEnvio.
+ *
+ * O upload não depende da empresa ativa da sessão (vai por URL assinada); só a gravação do texto,
+ * feita depois pela tela, passa pela RLS — sem sessão ela não acontece e a página manda usar o
+ * "Preparar para o Claude" na aba Arquivos. Importável no Node (sem Deno.*): o index.ts liga a rede.
  */
 import { fail, ok } from "../_shared/cors.ts";
 import type { Vinculo } from "../_shared/conector/acesso.ts";
@@ -56,15 +62,25 @@ const STATUS_DO_ERRO: Record<CodigoErroEnvio, number> = {
   arquivos_invalidos: 409,
 };
 
-/** O link é do usuário, ele segue com vínculo ativo na empresa do link e tem a permissão do alvo. */
-async function linkDoUsuario(
+/**
+ * Com sessão: o link é do usuário, ele segue com vínculo ativo na empresa do link e tem a permissão
+ * do alvo. Sem sessão (uc null): vale o próprio link, que já carrega empresa, alvo e arquivos.
+ */
+async function linkDaPagina(
   body: Obj,
-  uc: UsuarioTela,
+  uc: UsuarioTela | null,
   admin: Admin
 ): Promise<{ link: Obj; alvo: AlvoEnvio; db: CamadaEmpresa } | Response> {
   const linkId = uuidOuNull(body.link_id);
   const link = linkId ? await lerLinkPorId(admin, linkId) : null;
   if (!link) return fail("Link não encontrado", 404);
+  if (!uc) {
+    return {
+      link,
+      alvo: link.alvo as AlvoEnvio,
+      db: camadaDaEmpresa(admin, String(link.empresa_id)),
+    };
+  }
   if (link.usuario_custom_id !== uc.id) return fail("Este link foi gerado para outro usuário", 403);
   const { data: vinculo, error } = await admin
     .from("usuario_empresa")
@@ -102,13 +118,26 @@ async function existeNoStorage(
   return (data ?? []).some((o) => o.name === nome);
 }
 
+/** Sem sessão o autor do registro é quem gerou o link (o nome vai para a linha do arquivo). */
+async function nomeDeQuemGerou(admin: Admin, usuarioCustomId: unknown): Promise<string> {
+  const id = uuidOuNull(usuarioCustomId);
+  if (!id) return "Conector do Claude";
+  const { data, error } = await admin
+    .from("usuario_custom")
+    .select("nome_completo, email")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return String(data?.nome_completo || data?.email || "Conector do Claude");
+}
+
 export async function acaoLinkEnvio(
   body: Obj,
-  uc: UsuarioTela,
+  uc: UsuarioTela | null,
   admin: Admin,
   agora: Date = new Date()
 ): Promise<Response> {
-  const r = await linkDoUsuario(body, uc, admin);
+  const r = await linkDaPagina(body, uc, admin);
   if (r instanceof Response) return r;
   const { link, alvo, db } = r;
   const bucket = String(link.bucket);
@@ -172,20 +201,22 @@ export async function acaoLinkEnvio(
 
 export async function acaoConcluirEnvio(
   body: Obj,
-  uc: UsuarioTela,
+  uc: UsuarioTela | null,
   admin: Admin,
   fetchFn: typeof fetch = fetch,
   agora: Date = new Date()
 ): Promise<Response> {
-  const r = await linkDoUsuario(body, uc, admin);
+  const r = await linkDaPagina(body, uc, admin);
   if (r instanceof Response) return r;
   try {
     const resultado = await registrarEnvio(r.db, admin.storage, {
       linkId: String(r.link.id),
       origem: "pagina",
       autorizacaoId: null,
-      usuarioCustomId: uc.id,
-      usuarioNome: uc.nome || uc.email,
+      usuarioCustomId: uc ? uc.id : String(r.link.usuario_custom_id ?? ""),
+      usuarioNome: uc
+        ? uc.nome || uc.email
+        : await nomeDeQuemGerou(admin, r.link.usuario_custom_id),
       aceitarParcial: body.aceitar_parcial === true,
       agora,
       fetchFn,

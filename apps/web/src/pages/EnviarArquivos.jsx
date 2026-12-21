@@ -22,13 +22,20 @@ import {
   LIMITE_ANEXO_ATESTADO,
   LIMITE_ANEXO_OPORTUNIDADE,
   lerParametroLink,
+  motivoSemTexto,
   precisaTrocarEmpresa,
 } from "@/lib/envio-arquivos";
 
 /**
  * Página de envio de arquivos do conector do Claude (/EnviarArquivos?link=<id>), spec 2026-09-25
- * §4.6. Pública no Layout: confere sozinha a sessão (a do Supabase E o custom_auth desta aba, do
- * mesmo usuário, como a /AutorizarConector); sem isso, vai ao login com ?voltar=.
+ * §4.6. Pública no Layout e aberta SÓ COM O LINK: o link_id vale 2 h, é de uso único e já traz os
+ * arquivos esperados (mcp-oauth, acaoAbreSoComLink). Login aqui barrava o caso de uso — o
+ * custom_auth fica no sessionStorage, que é por aba, então o link aberto em aba nova (ou no celular
+ * de quem conversa com o Claude) caía sempre em /EntrarSistema.
+ *
+ * Com a sessão do SIGO desta aba (Supabase + custom_auth do mesmo usuário, como a
+ * /AutorizarConector) a página ainda grava o texto dos PDFs do edital; sem ela, anexa os arquivos e
+ * manda usar o "Preparar para o Claude" na aba Arquivos.
  *
  * O Claude gerou o link (gerar_link_envio) com os arquivos esperados. Cada vaga sobe direto para o
  * Storage por URL assinada (o token vem do mcp-oauth na hora); "Concluir" registra os arquivos na
@@ -64,6 +71,7 @@ export default function EnviarArquivos() {
   const [erro, setErro] = useState("");
   const [erroSessao, setErroSessao] = useState(false);
   const [dados, setDados] = useState(null);
+  const [comSessao, setComSessao] = useState(false);
   const [empresaSessao, setEmpresaSessao] = useState(null);
   const [locais, setLocais] = useState({}); // indice → File enviado por esta página
   const [vagas, setVagas] = useState({}); // indice → { status: "enviando" | "enviado" | "erro", msg? }
@@ -81,12 +89,13 @@ export default function EnviarArquivos() {
         setEstado("erro");
         return;
       }
+      // Sem sessão a página continua: quem autoriza é o link (mcp-oauth, acaoAbreSoComLink). A
+      // sessão só serve para gravar o texto dos PDFs depois, que passa pela RLS.
       const sessao = supabase ? (await supabase.auth.getSession()).data?.session : null;
-      if (!sessao || !sessaoCustomConfere(lerCustomAuth(), sessao.user?.email)) {
-        irParaLogin();
-        return;
-      }
-      setEmpresaSessao(sessao.user?.app_metadata?.empresa_id ?? null);
+      const logado = !!sessao && sessaoCustomConfere(lerCustomAuth(), sessao.user?.email);
+      if (cancelado) return;
+      setComSessao(logado);
+      setEmpresaSessao(logado ? (sessao.user?.app_metadata?.empresa_id ?? null) : null);
       const { data } = await sigo.functions.invoke("mcpOauth", {
         acao: "link_envio",
         link_id: linkId,
@@ -108,6 +117,7 @@ export default function EnviarArquivos() {
 
   // Só a oportunidade grava texto (RLS): o atestado envia o PDF sem depender da empresa da sessão
   const trocar =
+    comSessao &&
     !!dados &&
     dados.alvo === "oportunidade" &&
     precisaTrocarEmpresa(empresaSessao, dados.empresa?.id);
@@ -161,8 +171,9 @@ export default function EnviarArquivos() {
       return r.arquivo_id && slot?.tipo === "pdf" && CATEGORIAS_COM_TEXTO.includes(slot.categoria);
     });
     if (!doEdital.length) return;
-    if (trocar) {
-      setTexto({ status: "troca" });
+    const motivo = motivoSemTexto({ comSessao, trocar });
+    if (motivo) {
+      setTexto({ status: motivo });
       return;
     }
     setTexto({ status: "gravando", msg: "Preparando o texto dos PDFs para o Claude…" });
@@ -210,7 +221,7 @@ export default function EnviarArquivos() {
         aceitar_parcial: aceitarParcial,
       });
       if (data?.success === false) {
-        if (erroDeSessao(data)) {
+        if (comSessao && erroDeSessao(data)) {
           irParaLogin();
           return;
         }
@@ -424,6 +435,13 @@ export default function EnviarArquivos() {
               {(texto?.status === "ok" || texto?.status === "erro") && (
                 <p className={texto.status === "erro" ? "text-amber-800" : "text-slate-600"}>
                   {texto.msg}
+                </p>
+              )}
+              {texto?.status === "sessao" && (
+                <p className="text-amber-800">
+                  O texto dos PDFs não foi preparado para o Claude porque esta página foi aberta só
+                  com o link, sem login. Entre no SIGO e use &quot;Preparar para o Claude&quot; na
+                  aba Arquivos da oportunidade.
                 </p>
               )}
               {texto?.status === "troca" && (
