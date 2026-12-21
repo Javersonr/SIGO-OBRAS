@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -6,9 +6,11 @@ import {
   diaCalendario,
   diaDaSemana,
   diasAte,
+  hojeLocalISO,
   idadeEmAnos,
   lerData,
   noPeriodo,
+  somarDias,
   temHora,
 } from "./data-calendario";
 
@@ -73,6 +75,24 @@ describe("diaCalendario", () => {
   });
 });
 
+describe("hojeLocalISO", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("à noite continua sendo hoje: das 21h à meia-noite o dia em UTC já é o seguinte", () => {
+    vi.useFakeTimers();
+    for (const [agora, dia] of [
+      [new Date(2026, 11, 21, 0, 5), "2026-12-21"],
+      [new Date(2026, 11, 21, 20, 59), "2026-12-21"],
+      [new Date(2026, 11, 21, 22, 0), "2026-12-21"],
+      [new Date(2026, 11, 31, 23, 59), "2026-12-31"], // em UTC já seria outro ano
+    ]) {
+      vi.setSystemTime(agora);
+      expect(hojeLocalISO()).toBe(dia);
+    }
+    expect(new Date().toISOString().slice(0, 10)).toBe("2027-01-01"); // o defeito
+  });
+});
+
 describe("temHora", () => {
   it("só é verdadeiro para instante de verdade", () => {
     expect(temHora("2026-12-21T15:10:00+00:00")).toBe(true);
@@ -130,6 +150,16 @@ describe("diasAte", () => {
   it("sem data devolve null (não é zero dias)", () => {
     expect(diasAte(null, manha)).toBe(null);
     expect(diasAte("", manha)).toBe(null);
+  });
+});
+
+describe("somarDias", () => {
+  it("anda dias de calendário a partir da data gravada, sem perder um dia no fuso do Brasil", () => {
+    expect(somarDias("2026-12-21", 3)).toBe("2026-12-24");
+    expect(somarDias("2026-12-30", 2)).toBe("2027-01-01");
+    expect(somarDias("2026-03-01", -1)).toBe("2026-02-28");
+    expect(somarDias(MEIA_NOITE_UTC, 1)).toBe("2026-12-22");
+    expect(somarDias("", 3)).toBe("");
   });
 });
 
@@ -242,6 +272,19 @@ describe("nenhuma tela lê data sem hora com new Date()", () => {
     for (const arquivo of arquivos) {
       const fonte = readFileSync(raiz + arquivo, "utf8");
       for (const m of fonte.matchAll(vazia)) achados.push(`${arquivo}:${linhaDe(fonte, m.index)}`);
+    }
+    expect(achados).toEqual([]);
+  });
+
+  it("ninguém corta toISOString() para achar o dia: isso é o dia em UTC, amanhã depois das 21h", () => {
+    const achados = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(raiz + arquivo, "utf8");
+      for (const m of fonte.matchAll(/(\w+|\))\s*\.toISOString\(\)\s*\.(?:split|slice|substr)/g)) {
+        // parseData recebe Date de planilha, que já vem em UTC
+        if (arquivo === "components/financeiro/utils.jsx" && m[1] === "dataStr") continue;
+        achados.push(`${arquivo}:${linhaDe(fonte, m.index)}`);
+      }
     }
     expect(achados).toEqual([]);
   });

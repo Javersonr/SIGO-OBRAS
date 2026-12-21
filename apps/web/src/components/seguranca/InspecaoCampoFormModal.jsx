@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function InspecaoCampoFormModal({
   open,
@@ -26,7 +27,7 @@ export default function InspecaoCampoFormModal({
   const [form, setForm] = useState({
     checklist_id: "",
     checklist_nome: "",
-    data_inspecao: new Date().toISOString().split("T")[0],
+    data_inspecao: hojeLocalISO(),
     local: "",
     responsavel_nome: "",
     responsavel_email: "",
@@ -44,7 +45,7 @@ export default function InspecaoCampoFormModal({
       setForm({
         checklist_id: inspecao.checklist_id || "",
         checklist_nome: inspecao.checklist_nome || "",
-        data_inspecao: inspecao.data_inspecao || new Date().toISOString().split("T")[0],
+        data_inspecao: inspecao.data_inspecao || hojeLocalISO(),
         local: inspecao.local || "",
         responsavel_nome: inspecao.responsavel_nome || "",
         responsavel_email: inspecao.responsavel_email || "",
@@ -55,7 +56,7 @@ export default function InspecaoCampoFormModal({
       setForm({
         checklist_id: "",
         checklist_nome: "",
-        data_inspecao: new Date().toISOString().split("T")[0],
+        data_inspecao: hojeLocalISO(),
         local: "",
         responsavel_nome: "",
         responsavel_email: "",

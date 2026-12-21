@@ -8,7 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronLeft, ChevronRight, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import EditarTarefas from "./EditarTarefas";
-import { lerData } from "@/lib/data-calendario";
+import { hojeLocalISO, lerData } from "@/lib/data-calendario";
 
 export default function TarefasTimeline({ projetoId, empresaAtiva, usuariosEmpresa }) {
   const [tarefas, setTarefas] = useState([]);
@@ -150,7 +150,7 @@ export default function TarefasTimeline({ projetoId, empresaAtiva, usuariosEmpre
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `tarefas_timeline_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `tarefas_timeline_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -205,7 +205,7 @@ export default function TarefasTimeline({ projetoId, empresaAtiva, usuariosEmpre
       y += 5;
     });
 
-    doc.save(`tarefas_timeline_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`tarefas_timeline_${hojeLocalISO()}.pdf`);
   };
 
   const periodos = getPeriodos();

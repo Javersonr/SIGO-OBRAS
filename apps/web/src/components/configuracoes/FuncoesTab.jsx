@@ -27,6 +27,7 @@ import FuncaoModal from "./FuncaoModal";
 import TreinamentoModal from "./TreinamentoModal";
 import VisualizarTreinamentoModal from "./VisualizarTreinamentoModal";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function FuncoesTab({ empresaAtiva }) {
   const [funcoes, setFuncoes] = useState([]);
@@ -228,7 +229,7 @@ export default function FuncoesTab({ empresaAtiva }) {
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `funcoes_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `funcoes_${hojeLocalISO()}.csv`;
     link.click();
 
     toast.success(`✅ ${funcoes.length} funções exportadas`);

@@ -74,6 +74,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import ObrigatoriosUnificadosTab from "@/components/ferramental/ObrigatoriosUnificadosTab";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const ferramentaSchema = {
   empresa_id: "",
@@ -620,7 +621,7 @@ export default function Ferramental() {
           usuario_email: user.email,
           destino: entradaForm.localizacao || "Almoxarifado",
           observacoes: entradaForm.observacoes || "Entrada manual de estoque",
-          data_movimentacao: new Date().toISOString().split("T")[0],
+          data_movimentacao: hojeLocalISO(),
           status: "Realizada",
         });
       }
@@ -668,7 +669,7 @@ export default function Ferramental() {
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `modelo_entrada_estoque_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `modelo_entrada_estoque_${hojeLocalISO()}.csv`;
     link.click();
     toast.success("Modelo de entrada exportado");
   };
@@ -938,7 +939,7 @@ export default function Ferramental() {
             usuario_email: user.email,
             destino: "Almoxarifado",
             observacoes: item.observacoes || "Entrada via importação",
-            data_movimentacao: new Date().toISOString().split("T")[0],
+            data_movimentacao: hojeLocalISO(),
             status: "Realizada",
           });
           totalItens++;

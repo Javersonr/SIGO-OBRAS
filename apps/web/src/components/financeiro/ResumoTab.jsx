@@ -3,9 +3,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Wallet } from "lucide-react";
 import { formatCurrency } from "./utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ResumoTab({ empresaAtiva, transacoes, contas }) {
-  const hoje = new Date().toISOString().split("T")[0];
+  const hoje = hojeLocalISO();
 
   // Calcular tudo em uma única passagem
   const resumo = React.useMemo(() => {

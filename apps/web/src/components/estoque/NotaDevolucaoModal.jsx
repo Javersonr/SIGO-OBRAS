@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { X, Plus, Trash2, FileText, RefreshCw, ExternalLink } from "lucide-react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const CFOP_OPTIONS = [
   { value: "5202", label: "5202 - Dev. compra mercadoria (mesmo estado)" },
@@ -200,7 +201,7 @@ export default function NotaDevolucaoModal({
         valor_total: totalNota,
         informacoes_adicionais: form.informacoes_adicionais,
         usuario_nome: user?.full_name || "",
-        data_emissao: new Date().toISOString().split("T")[0],
+        data_emissao: hojeLocalISO(),
       });
 
       setNotaEmitida(nota);

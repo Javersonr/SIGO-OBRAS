@@ -15,6 +15,7 @@ import {
   desconciliarTransacao,
   estornarLancamento,
 } from "@/lib/baixa-financeira";
+import { diaCalendario } from "@/lib/data-calendario";
 
 const formatCurrency = (v) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v || 0);
@@ -282,7 +283,7 @@ export default function CalendarioFinanceiro() {
           {/* Células dos dias */}
           <div className="grid grid-cols-7 gap-1">
             {days.map((day, idx) => {
-              const dateStr = day.toISOString().split("T")[0];
+              const dateStr = diaCalendario(day);
               const items = transacoesPorData[dateStr] || [];
               const receitas = items.filter((t) => (t.tipo || "").toLowerCase() === "receita");
               const despesas = items.filter((t) => (t.tipo || "").toLowerCase() === "despesa");

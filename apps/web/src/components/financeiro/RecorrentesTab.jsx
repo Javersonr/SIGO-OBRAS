@@ -16,6 +16,7 @@ import { Plus, Edit, Trash2, Calendar, RefreshCw } from "lucide-react";
 import { sigo, supabase } from "@/api/sigoClient";
 import { Switch } from "@/components/ui/switch";
 import { formatFullDate } from "@/lib/formatters";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function RecorrentesTab({
   empresaAtiva,
@@ -93,7 +94,7 @@ export default function RecorrentesTab({
         cliente_id: "",
         projeto_id: "",
         frequencia: "mensal",
-        data_inicio: new Date().toISOString().split("T")[0],
+        data_inicio: hojeLocalISO(),
         data_fim: "",
         dia_vencimento: "",
         forma_pagamento: "",

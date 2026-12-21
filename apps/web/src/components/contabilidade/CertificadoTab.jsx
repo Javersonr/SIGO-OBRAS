@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Shield, Upload, AlertTriangle, CheckCircle2, X, Trash2 } from "lucide-react";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { diasAte } from "@/lib/data-calendario";
+import { diasAte, hojeLocalISO } from "@/lib/data-calendario";
 
 /**
  * Upload e gestão do certificado digital A1 (.pfx) da empresa.
@@ -109,7 +109,7 @@ export default function CertificadoTab({ empresaAtiva }) {
         arquivo_url: ref,
         senha_encriptada: senha,
         tipo: "A1",
-        data_emissao: new Date().toISOString().slice(0, 10),
+        data_emissao: hojeLocalISO(),
         data_validade: dataValidade,
         emissora: emissora || null,
         ativo: true,

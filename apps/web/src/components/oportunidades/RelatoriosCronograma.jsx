@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FileText, Download, Printer } from "lucide-react";
 import { resolveStorageUrl } from "@/api/sigoClient";
-import { diaCalendario } from "@/lib/data-calendario";
+import { diaCalendario, hojeLocalISO } from "@/lib/data-calendario";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function RelatoriosCronograma({
@@ -310,7 +310,7 @@ export default function RelatoriosCronograma({
         }
       }
 
-      const filename = `cronograma_${(nomeObra || "obra").replace(/[^a-zA-Z0-9]/g, "_")}_${new Date().toISOString().split("T")[0]}.pdf`;
+      const filename = `cronograma_${(nomeObra || "obra").replace(/[^a-zA-Z0-9]/g, "_")}_${hojeLocalISO()}.pdf`;
       console.log("💾 Salvando arquivo:", filename);
       doc.save(filename);
       console.log("✅ PDF gerado com sucesso!");
@@ -732,7 +732,7 @@ export default function RelatoriosCronograma({
         198
       );
 
-      const filename = `cronograma_gantt_${(nomeObra || "projeto").replace(/[^a-zA-Z0-9]/g, "_")}_${new Date().toISOString().split("T")[0]}.pdf`;
+      const filename = `cronograma_gantt_${(nomeObra || "projeto").replace(/[^a-zA-Z0-9]/g, "_")}_${hojeLocalISO()}.pdf`;
       doc.save(filename);
     } catch (error) {
       console.error("Erro ao gerar Gantt PDF:", error);
@@ -889,7 +889,7 @@ export default function RelatoriosCronograma({
 
       XLSX.utils.book_append_sheet(wb, ws, "Cronograma");
 
-      const filename = `cronograma_gantt_${(nomeObra || "obra").replace(/[^a-zA-Z0-9]/g, "_")}_${new Date().toISOString().split("T")[0]}.xlsx`;
+      const filename = `cronograma_gantt_${(nomeObra || "obra").replace(/[^a-zA-Z0-9]/g, "_")}_${hojeLocalISO()}.xlsx`;
       XLSX.writeFile(wb, filename);
     } catch (error) {
       console.error("Erro ao exportar Excel:", error);

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import JSZip from "jszip";
 import { saveAs } from "file-saver";
 import { gerarCertificadoDoc } from "./certificadoLayout";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ExportacaoMassaModal({
   open,
@@ -200,7 +201,7 @@ export default function ExportacaoMassaModal({
 
       setProgresso("Gerando arquivo ZIP...");
       const conteudo = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
-      saveAs(conteudo, `treinamentos_${new Date().toISOString().split("T")[0]}.zip`);
+      saveAs(conteudo, `treinamentos_${hojeLocalISO()}.zip`);
       toast.success(
         `✅ ${totalFuncionarios} funcionário(s) exportados com ${totalCertificados} certificados`
       );

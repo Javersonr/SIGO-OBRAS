@@ -1,14 +1,7 @@
 // Utilitários compartilhados para o módulo financeiro
-import { dataPorExtenso } from "@/lib/data-calendario";
+import { dataPorExtenso, hojeLocalISO } from "@/lib/data-calendario";
 
-/**
- * Hoje (YYYY-MM-DD) no fuso do navegador. `toISOString()` é UTC: depois das
- * 21h no Brasil ele já devolve o dia seguinte.
- */
-export const hojeLocalISO = () => {
-  const d = new Date();
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
+export { hojeLocalISO };
 
 /**
  * Data para a tela (DD/MM/AAAA). "2026-09-22" é DATA, sem hora: `new Date()` leria como meia-noite
@@ -21,7 +14,7 @@ export const estaVencido = (dataVencimento, hoje = hojeLocalISO()) =>
   !!dataVencimento && String(dataVencimento).slice(0, 10) < hoje;
 
 export const parseData = (dataStr) => {
-  if (!dataStr) return new Date().toISOString().split("T")[0];
+  if (!dataStr) return hojeLocalISO();
 
   // Converter para string caso seja número ou objeto Date (data serial do Excel)
   if (dataStr instanceof Date) {
@@ -36,7 +29,7 @@ export const parseData = (dataStr) => {
 
     // Validação: número muito pequeno ou muito grande não é data válida
     if (numero < 1 || numero > 100000) {
-      return new Date().toISOString().split("T")[0];
+      return hojeLocalISO();
     }
 
     // Excel serial date: 1 = 1900-01-01, 2 = 1900-01-02, etc
@@ -82,7 +75,7 @@ export const parseData = (dataStr) => {
     return `${ano}-${mes.padStart(2, "0")}-${dia.padStart(2, "0")}`;
   }
 
-  return new Date().toISOString().split("T")[0];
+  return hojeLocalISO();
 };
 
 export const formatCurrency = (value) => {

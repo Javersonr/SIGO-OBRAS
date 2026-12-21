@@ -16,7 +16,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { isReceita, isDespesa, isStatusPago } from "@/lib/financeiro-utils";
-import { dataPorExtenso } from "@/lib/data-calendario";
+import { dataPorExtenso, diaCalendario, hojeLocalISO } from "@/lib/data-calendario";
 
 export default function FluxoCaixaRelatorio({
   transacoes,
@@ -40,7 +40,7 @@ export default function FluxoCaixaRelatorio({
   // Agrupar por mês
   const fluxoPorMes = {};
   transacoesPeriodo.forEach((t) => {
-    const mes = (t.data_vencimento || t.created_date)?.slice(0, 7);
+    const mes = diaCalendario(t.data_vencimento || t.created_date).slice(0, 7);
     if (!mes) return;
 
     if (!fluxoPorMes[mes]) {
@@ -120,7 +120,7 @@ export default function FluxoCaixaRelatorio({
       y += 7;
     });
 
-    doc.save(`fluxo_caixa_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`fluxo_caixa_${hojeLocalISO()}.pdf`);
   };
 
   return (

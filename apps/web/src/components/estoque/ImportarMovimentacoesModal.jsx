@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Download, Upload, FileText, AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ImportarMovimentacoesModal({
   open,
@@ -219,7 +220,7 @@ export default function ImportarMovimentacoesModal({
           quantidade: item.quantidade,
           valor_unitario: item.valor_unitario,
           valor_total: item.quantidade * item.valor_unitario,
-          data_movimento: new Date().toISOString().split("T")[0],
+          data_movimento: hojeLocalISO(),
           projeto_id: item.projeto_id || null,
           projeto_nome: item.projeto_nome || null,
           referencia_tipo: "Importação",

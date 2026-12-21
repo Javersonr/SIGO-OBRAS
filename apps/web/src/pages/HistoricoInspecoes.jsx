@@ -36,7 +36,7 @@ import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import InspecaoDetalheHistoricoModal from "@/components/ferramental/InspecaoDetalheHistoricoModal";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { lerData } from "@/lib/data-calendario";
+import { hojeLocalISO, lerData } from "@/lib/data-calendario";
 
 export default function HistoricoInspecoes() {
   const navigate = useNavigate();
@@ -130,7 +130,7 @@ export default function HistoricoInspecoes() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `relatorio_consolidado_${new Date().toISOString().split("T")[0]}.pdf`;
+      a.download = `relatorio_consolidado_${hojeLocalISO()}.pdf`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);

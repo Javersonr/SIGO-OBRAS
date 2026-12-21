@@ -5,6 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { X, Package, AlertCircle } from "lucide-react";
 import { useState, useEffect } from "react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ReservarItensOrcamentoModal({
   open,
@@ -100,7 +101,7 @@ export default function ReservarItensOrcamentoModal({
           projeto_nome: projeto.nome,
           quantidade_reservada: item.quantidade || 0,
           unidade: item.unidade,
-          data_reserva: new Date().toISOString().split("T")[0],
+          data_reserva: hojeLocalISO(),
           data_necessidade: dataNecessidade || null,
           solicitante_id: user?.id,
           solicitante_nome: user?.full_name,
@@ -121,7 +122,7 @@ export default function ReservarItensOrcamentoModal({
         quantidade: item.quantidade_necessaria,
         // referencia_id é uuid; numeroReserva é string ("RES-0001") → vai na observação
         referencia_tipo: "Reserva", // CHECK aceita 'Reserva' (não 'ReservaMaterial')
-        data_movimento: new Date().toISOString().split("T")[0],
+        data_movimento: hojeLocalISO(),
         observacoes: `Reserva ${numeroReserva} — projeto ${projeto.nome}`,
       }));
 

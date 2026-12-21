@@ -80,6 +80,7 @@ import { createPageUrl } from "../utils";
 import { useNavigate } from "react-router-dom";
 import { safeUrl } from "@/lib/safe-url";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function Estoque() {
   const { empresaAtiva, perfil, user, temPermissao } = useEmpresa();
@@ -373,7 +374,7 @@ export default function Estoque() {
         quantidade: movimentoForm.quantidade,
         valor_unitario: movimentoForm.valor_unitario,
         valor_total: movimentoForm.quantidade * movimentoForm.valor_unitario,
-        data_movimento: new Date().toISOString().split("T")[0],
+        data_movimento: hojeLocalISO(),
         projeto_id: movimentoForm.projeto_id || null,
         projeto_nome: projeto?.nome || null,
         referencia_tipo: "Manual",
@@ -1880,7 +1881,7 @@ export default function Estoque() {
                       projeto_nome: proj?.nome,
                       quantidade_reservada: qtdReservar,
                       unidade: reservaForm.unidade,
-                      data_reserva: new Date().toISOString().split("T")[0],
+                      data_reserva: hojeLocalISO(),
                       data_necessidade: reservaForm.data_necessidade || null,
                       solicitante_id: user?.id,
                       solicitante_nome: user?.full_name,

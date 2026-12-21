@@ -38,6 +38,7 @@ import RegrasNcmTab from "@/components/contabilidade/RegrasNcmTab";
 import CertificadoTab from "@/components/contabilidade/CertificadoTab";
 import ContabilidadeBase from "@/components/contabilidade/ContabilidadeBase";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const TIPOS_NFE = {
   NFe_recebida: { label: "NFe Recebida", cor: "bg-blue-100 text-blue-700" },
@@ -228,7 +229,7 @@ export default function Contabilidade() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `nfes_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `nfes_${hojeLocalISO()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

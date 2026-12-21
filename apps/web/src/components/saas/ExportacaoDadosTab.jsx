@@ -14,6 +14,7 @@ import {
 import { Label } from "@/components/ui/label";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const ENTIDADES = [
   { key: "Empresa", label: "Empresas" },
@@ -134,7 +135,7 @@ export default function ExportacaoDadosTab() {
     setExportandoTudo(true);
     try {
       const empresa = empresas.find((e) => e.id === empresaId);
-      const nomeArquivo = `backup_${empresa?.nome || empresaId}_${new Date().toISOString().split("T")[0]}`;
+      const nomeArquivo = `backup_${empresa?.nome || empresaId}_${hojeLocalISO()}`;
 
       if (formato === "json") {
         const backup = {};
@@ -181,7 +182,7 @@ export default function ExportacaoDadosTab() {
     setExportandoTodasEmpresas(true);
     setProgressoTodasEmpresas("Iniciando...");
     try {
-      const nomeArquivo = `backup_todas_empresas_${new Date().toISOString().split("T")[0]}`;
+      const nomeArquivo = `backup_todas_empresas_${hojeLocalISO()}`;
 
       if (formato === "json") {
         const backupGeral = {};

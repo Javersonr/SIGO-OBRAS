@@ -28,7 +28,7 @@ import ChecklistManagerModal from "./ChecklistManagerModal";
 import InspecaoCampoFormModal from "./InspecaoCampoFormModal";
 import InspecaoCampoDetalheModal from "./InspecaoCampoDetalheModal";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { dataPorExtenso } from "@/lib/data-calendario";
+import { dataPorExtenso, hojeLocalISO } from "@/lib/data-calendario";
 
 export default function InspecaoCampoTab({ empresaAtiva }) {
   const [inspecoes, setInspecoes] = useState([]);
@@ -87,7 +87,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Inspeções de Campo");
-    XLSX.writeFile(wb, `inspecoes_campo_${new Date().toISOString().split("T")[0]}.xlsx`);
+    XLSX.writeFile(wb, `inspecoes_campo_${hojeLocalISO()}.xlsx`);
     toast.success("Excel exportado");
   };
 
@@ -133,7 +133,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
       doc.text(`${insp.total_conformes || 0}`, 245, y);
       y += 6;
     });
-    doc.save(`inspecoes_campo_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`inspecoes_campo_${hojeLocalISO()}.pdf`);
     toast.success("PDF exportado");
   };
 

@@ -24,6 +24,7 @@ import {
 import SheetModalComponent from "@/components/ui/sheet-modal";
 import InspecaoDetalheModal from "./InspecaoDetalheModal";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function InspecaoCampoTab({ caminhoes: caminhoesProps = [] }) {
   const { empresaAtiva, user } = useEmpresa();
@@ -157,7 +158,7 @@ export default function InspecaoCampoTab({ caminhoes: caminhoesProps = [] }) {
 
       const inspecao = await sigo.entities.InspecaoFerramenta.create({
         empresa_id: empresaAtiva.id,
-        data_inspecao: new Date().toISOString().split("T")[0],
+        data_inspecao: hojeLocalISO(),
         funcionario_id: tipoInspecao === "funcionario" ? novaInspecaoForm.funcionario_id : "",
         funcionario_nome: tipoInspecao === "funcionario" ? novaInspecaoForm.funcionario_nome : "",
         caminhao_localizacao:

@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { estaVencido } from "@/lib/financeiro-utils";
-import { diasAte } from "@/lib/data-calendario";
+import { diaCalendario, diasAte } from "@/lib/data-calendario";
 
 export default function WidgetDashFinanceiro({ onDadosCarregados }) {
   const { empresaAtiva } = useEmpresa();
@@ -26,19 +26,15 @@ export default function WidgetDashFinanceiro({ onDadosCarregados }) {
   const load = async () => {
     try {
       const hoje = new Date();
-      const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1)
-        .toISOString()
-        .split("T")[0];
-      const fimMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0)
-        .toISOString()
-        .split("T")[0];
+      const inicioMes = diaCalendario(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
+      const fimMes = diaCalendario(new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0));
 
       const transacoes = await sigo.entities.TransacaoFinanceira.filter({
         empresa_id: empresaAtiva.id,
       });
 
       const doMes = transacoes.filter((t) => {
-        const d = t.data_lancamento || t.created_date?.split("T")[0];
+        const d = diaCalendario(t.data_lancamento || t.created_date);
         return d >= inicioMes && d <= fimMes;
       });
 

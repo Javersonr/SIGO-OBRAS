@@ -1,6 +1,7 @@
 import { normalizarTexto } from "@/lib/busca";
 import { toast } from "sonner";
 import { resolveStorageUrl } from "@/api/sigoClient";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export async function exportarLaudos(ferramentas, caminhoes, onProgress) {
   const ferramentasComLaudo = ferramentas.filter((f) => f.laudo_url);
@@ -77,7 +78,7 @@ export async function exportarLaudos(ferramentas, caminhoes, onProgress) {
   });
 
   const { saveAs } = await import("file-saver");
-  saveAs(content, `laudos_${new Date().toISOString().split("T")[0]}.zip`);
+  saveAs(content, `laudos_${hojeLocalISO()}.zip`);
 
   onProgress?.(null);
   if (indisponiveis > 0) {

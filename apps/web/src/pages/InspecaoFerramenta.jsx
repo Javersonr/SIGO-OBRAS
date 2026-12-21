@@ -28,10 +28,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const inspecaoSchema = {
   empresa_id: "",
-  data_inspecao: new Date().toISOString().split("T")[0],
+  data_inspecao: hojeLocalISO(),
   placa: "",
   modelo: "",
   km_atual: "",

@@ -16,6 +16,7 @@ import {
 import { Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { safeParseJSON } from "@/lib/json-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ManutencaoEditarModal({
   open,
@@ -81,7 +82,7 @@ export default function ManutencaoEditarModal({
           ferramentaIds.map((fid) =>
             sigo.entities.Ferramenta.update(fid, {
               status: "Disponível",
-              ultima_manutencao: form.data_manutencao || new Date().toISOString().split("T")[0],
+              ultima_manutencao: form.data_manutencao || hojeLocalISO(),
               ...(form.proxima_manutencao_prevista
                 ? { proxima_manutencao: form.proxima_manutencao_prevista }
                 : {}),

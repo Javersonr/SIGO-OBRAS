@@ -27,6 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PackageCheck, Loader2 } from "lucide-react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const num = (v) => Number(v) || 0;
 
@@ -38,7 +39,7 @@ export default function ConferirRecebimentoModal({ open, onOpenChange, pedido, u
   const [almoxarifados, setAlmoxarifados] = useState([]);
   const [almoxarifadoId, setAlmoxarifadoId] = useState("");
   const [nfeChave, setNfeChave] = useState("");
-  const [dataRecebimento, setDataRecebimento] = useState(new Date().toISOString().slice(0, 10));
+  const [dataRecebimento, setDataRecebimento] = useState(hojeLocalISO());
   // pedido_item_id -> string (quantidade a receber agora)
   const [quantidades, setQuantidades] = useState({});
   const [carregando, setCarregando] = useState(false);
@@ -78,7 +79,7 @@ export default function ConferirRecebimentoModal({ open, onOpenChange, pedido, u
   useEffect(() => {
     if (open) {
       setNfeChave("");
-      setDataRecebimento(new Date().toISOString().slice(0, 10));
+      setDataRecebimento(hojeLocalISO());
       setAlmoxarifadoId("");
       carregar();
     }

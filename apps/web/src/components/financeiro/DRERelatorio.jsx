@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { FileDown, FileSpreadsheet } from "lucide-react";
 import { calcularDRE } from "@/lib/relatorios-financeiros";
 import { formatarDataBR } from "./utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function DRERelatorio({ transacoes, versao = "real", dataInicio, dataFim }) {
   // antes: custos = despesas com tipo_despesa "material" (coluna inexistente →
@@ -44,7 +45,7 @@ export default function DRERelatorio({ transacoes, versao = "real", dataInicio, 
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `dre_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `dre_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -85,7 +86,7 @@ export default function DRERelatorio({ transacoes, versao = "real", dataInicio, 
       y += 8;
     });
 
-    doc.save(`dre_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`dre_${hojeLocalISO()}.pdf`);
   };
 
   const LinhaRelatorio = ({ label, valor, destaque = false, negrito = false, identacao = 0 }) => (
