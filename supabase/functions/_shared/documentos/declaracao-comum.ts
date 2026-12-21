@@ -33,11 +33,12 @@ export function linhasDaEmpresa(d: DadosDeclaracao): string[] {
   ].filter(Boolean);
 }
 
-/** Bloco de assinatura: nome, cargo e CPF do representante e a empresa; a linha vazia não entra. */
+/** Bloco de assinatura: nome, cargo, registro (do responsável técnico), CPF e a empresa; a linha vazia não entra. */
 export function linhasDaAssinatura(d: DadosDeclaracao): string[] {
   return [
     d.representante.nome,
     d.representante.cargo,
+    d.representante.registro ?? "",
     d.representante.cpf ? `CPF: ${d.representante.cpf}` : "",
     d.empresa.nome,
   ].filter(Boolean);

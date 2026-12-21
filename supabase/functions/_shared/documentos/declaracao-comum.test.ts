@@ -41,6 +41,14 @@ test("linhasDaEmpresa e linhasDaAssinatura: dados do papel timbrado e da assinat
     representante: { nome: "Fulana de Tal", cargo: "", cpf: "" },
   };
   assert.deepEqual(linhasDaEmpresa(vazio), ["Empresa Teste Construções & Serviços Ltda"]);
+  // responsável técnico: o registro vem depois do cargo, e não há CPF
+  assert.deepEqual(
+    linhasDaAssinatura({
+      ...DADOS,
+      representante: { nome: "RT", cargo: "Responsável técnico", cpf: "", registro: "CREA 1" },
+    }),
+    ["RT", "Responsável técnico", "CREA 1", DADOS.empresa.nome]
+  );
   assert.deepEqual(linhasDaAssinatura(vazio), [
     "Fulana de Tal",
     "Empresa Teste Construções & Serviços Ltda",

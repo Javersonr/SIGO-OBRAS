@@ -29,6 +29,8 @@ export interface Representante {
   nome: string;
   cargo: string;
   cpf: string;
+  /** Registro no conselho: só quando quem assina a declaração é o responsável técnico. */
+  registro?: string;
 }
 
 export interface CabecalhoLicitacao {
