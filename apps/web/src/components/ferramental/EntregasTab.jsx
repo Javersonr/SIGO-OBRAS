@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { format } from "date-fns";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 import {
   PackageCheck,
   Clock,
@@ -89,7 +89,7 @@ export default function EntregasTab({ empresaAtiva, user }) {
     try {
       await sigo.entities.EntregaFerramental.update(entrega.id, {
         status: "Pendente",
-        data_entrega: "",
+        data_entrega: null,
         responsavel_entrega_nome: "",
         responsavel_entrega_email: "",
       });
@@ -250,14 +250,11 @@ export default function EntregasTab({ empresaAtiva, user }) {
                       <div className="flex gap-4 mt-1 text-xs text-slate-400">
                         <span>
                           Solicitado por: {entrega.solicitante_nome} em{" "}
-                          {entrega.data_solicitacao
-                            ? format(new Date(entrega.data_solicitacao + "T12:00:00"), "dd/MM/yyyy")
-                            : "-"}
+                          {formatarDataBR(entrega.data_solicitacao)}
                         </span>
                         {entrega.data_entrega && (
                           <span>
-                            Entregue em:{" "}
-                            {format(new Date(entrega.data_entrega + "T12:00:00"), "dd/MM/yyyy")} por{" "}
+                            Entregue em: {formatarDataBR(entrega.data_entrega)} por{" "}
                             {entrega.responsavel_entrega_nome}
                           </span>
                         )}

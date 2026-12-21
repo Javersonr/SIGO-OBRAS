@@ -24,8 +24,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import ChecklistManagerModal from "./ChecklistManagerModal";
 import InspecaoCampoFormModal from "./InspecaoCampoFormModal";
 import InspecaoCampoDetalheModal from "./InspecaoCampoDetalheModal";
@@ -235,13 +233,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
                       </Badge>
                     </div>
                     <div className="text-sm text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
-                      {insp.data_inspecao && (
-                        <span>
-                          {format(new Date(insp.data_inspecao + "T00:00:00"), "dd/MM/yyyy", {
-                            locale: ptBR,
-                          })}
-                        </span>
-                      )}
+                      {insp.data_inspecao && <span>{formatarDataBR(insp.data_inspecao)}</span>}
                       {insp.local && <span>📍 {insp.local}</span>}
                       {insp.responsavel_nome && <span>👤 {insp.responsavel_nome}</span>}
                     </div>

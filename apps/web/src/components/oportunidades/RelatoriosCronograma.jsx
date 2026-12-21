@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FileText, Download, Printer } from "lucide-react";
 import { resolveStorageUrl } from "@/api/sigoClient";
+import { diaCalendario } from "@/lib/data-calendario";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function RelatoriosCronograma({
   etapas = [],
@@ -131,15 +133,7 @@ export default function RelatoriosCronograma({
             y
           );
           x += 35;
-          doc.text(
-            tarefa.data_conclusao || tarefa.data_fim_planejada
-              ? new Date(
-                  (tarefa.data_conclusao || tarefa.data_fim_planejada) + "T00:00:00"
-                ).toLocaleDateString("pt-BR")
-              : "-",
-            x,
-            y
-          );
+          doc.text(formatarDataBR(tarefa.data_conclusao || tarefa.data_fim_planejada), x, y);
           x += 35;
         }
         if (incluirPercentual) {
@@ -245,7 +239,7 @@ export default function RelatoriosCronograma({
             const dataInicio = tarefa.data_inicio || tarefa.data_inicio_planejada;
             const dataConclusao = tarefa.data_conclusao || tarefa.data_fim_planejada;
             doc.text(
-              `Período: ${new Date(dataInicio + "T00:00:00").toLocaleDateString("pt-BR")} até ${dataConclusao ? new Date(dataConclusao + "T00:00:00").toLocaleDateString("pt-BR") : "-"}`,
+              `Período: ${new Date(dataInicio + "T00:00:00").toLocaleDateString("pt-BR")} até ${formatarDataBR(dataConclusao)}`,
               18,
               y
             );
@@ -808,7 +802,7 @@ export default function RelatoriosCronograma({
           tarefa.titulo || tarefa.etapa || "",
           tarefa.status || "",
           tarefa.data_inicio || tarefa.data_inicio_planejada || "",
-          tarefa.data_conclusao || tarefa.data_fim_planejada || "",
+          diaCalendario(tarefa.data_conclusao || tarefa.data_fim_planejada),
           (tarefa.progresso || tarefa.percentual_conclusao || 0) + "%",
         ];
 
@@ -1081,11 +1075,7 @@ export default function RelatoriosCronograma({
                             : "-"}
                         </td>
                         <td className="border border-slate-300 p-2">
-                          {tarefa.data_conclusao || tarefa.data_fim_planejada
-                            ? new Date(
-                                (tarefa.data_conclusao || tarefa.data_fim_planejada) + "T00:00:00"
-                              ).toLocaleDateString("pt-BR")
-                            : "-"}
+                          {formatarDataBR(tarefa.data_conclusao || tarefa.data_fim_planejada)}
                         </td>
                       </>
                     )}

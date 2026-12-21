@@ -205,6 +205,47 @@ describe("nenhuma tela lê data sem hora com new Date()", () => {
   const PARECE_DATA =
     /(data|dataAso|venc|validade|valido|proxim|ultim|aso_|competencia|\.mes$|^val$)/i;
 
+  // Colunas timestamptz: o valor já vem com hora, e somar outra dá "Invalid Date" (erro no `format`).
+  // `data_inspecao` é timestamptz em duas tabelas e date em outras duas: `formatarDataBR` lê as duas formas.
+  const COLUNAS_TIMESTAMPTZ = [
+    ...CAMPOS_COM_HORA,
+    "data_solicitacao",
+    "data_entrega",
+    "data_inspecao",
+    "data_conclusao",
+    "dataConclusao",
+    "data_movimentacao",
+    "data_movimento",
+    "data_limite",
+  ];
+  const linhaDe = (fonte, indice) => fonte.slice(0, indice).split("\n").length;
+
+  it("ninguém soma hora a uma coluna que já tem hora", () => {
+    const achados = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(raiz + arquivo, "utf8");
+      for (const m of fonte.matchAll(/\+\s*["'`]T\d\d:/g)) {
+        // o que vem logo antes do "+": campo, ou (campo || outro campo)
+        const antes = /[\w$.?|\s]+\)?\s*$/.exec(fonte.slice(Math.max(0, m.index - 120), m.index));
+        const campos = (antes?.[0].match(/[\w$]+(?=\s*(?:\||\)|$))/g) || []).filter((c) =>
+          COLUNAS_TIMESTAMPTZ.includes(c)
+        );
+        if (campos.length) achados.push(`${arquivo}:${linhaDe(fonte, m.index)} ${campos}`);
+      }
+    }
+    expect(achados).toEqual([]);
+  });
+
+  it('data apagada vai como null: o banco recusa "" em coluna de data', () => {
+    const vazia = /entities\.\w+\.(?:update|create)\([^;]*?\bdata_\w+: ""/g;
+    const achados = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(raiz + arquivo, "utf8");
+      for (const m of fonte.matchAll(vazia)) achados.push(`${arquivo}:${linhaDe(fonte, m.index)}`);
+    }
+    expect(achados).toEqual([]);
+  });
+
   it("a busca pelo padrão só encontra campos com hora", () => {
     expect(arquivos.length).toBeGreaterThan(300);
     const achados = [];
@@ -218,8 +259,7 @@ describe("nenhuma tela lê data sem hora com new Date()", () => {
             (c) => PARECE_DATA.test(c) && !CAMPOS_COM_HORA.includes(c.split(".").pop())
           );
           if (!suspeito) continue;
-          const linha = fonte.slice(0, m.index).split("\n").length;
-          achados.push(`${arquivo}:${linha} ${m[0].replace(/\s+/g, " ")}`);
+          achados.push(`${arquivo}:${linhaDe(fonte, m.index)} ${m[0].replace(/\s+/g, " ")}`);
         }
       }
     }
