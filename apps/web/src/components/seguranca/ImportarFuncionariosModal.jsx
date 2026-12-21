@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import * as XLSX from "xlsx";
 import { Upload, Download, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
@@ -11,6 +11,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { CAMPOS_DE_LISTA, ajustarListasDaLinha, motivoDaFalha } from "@/lib/funcionario-listas";
 
 // Colunas da planilha modelo (campos simples, sem JSON)
 const COLUNAS = [
@@ -106,6 +107,18 @@ function baixarPlanilhaModelo() {
   ws["!cols"] = COLUNAS.map(() => ({ wch: 30 }));
 
   XLSX.utils.book_append_sheet(wb, ws, "Funcionários");
+
+  // Aba com as opções aceitas nos campos de lista (o banco só grava o texto exato delas)
+  const maiorLista = Math.max(...CAMPOS_DE_LISTA.map(([, , , opcoes]) => opcoes.length));
+  const opcoes = [
+    CAMPOS_DE_LISTA.map(([, rotulo]) => rotulo),
+    ...Array.from({ length: maiorLista }, (_, i) =>
+      CAMPOS_DE_LISTA.map(([, , , lista]) => lista[i] ?? "")
+    ),
+  ];
+  const wsOpcoes = XLSX.utils.aoa_to_sheet(opcoes);
+  wsOpcoes["!cols"] = CAMPOS_DE_LISTA.map(() => ({ wch: 30 }));
+  XLSX.utils.book_append_sheet(wb, wsOpcoes, "Opções");
   XLSX.writeFile(wb, "modelo_importacao_funcionarios.xlsx");
 }
 
@@ -121,6 +134,15 @@ export default function ImportarFuncionariosModal({
   const [erros, setErros] = useState([]);
   const [importando, setImportando] = useState(false);
   const [resultado, setResultado] = useState(null);
+  // Importação parcial: a janela fica aberta com os motivos e a lista da tela é atualizada ao fechar
+  const recarregarAoFechar = useRef(false);
+
+  const limpar = () => {
+    setArquivo(null);
+    setPreview([]);
+    setErros([]);
+    setResultado(null);
+  };
 
   const handleArquivo = (e) => {
     const file = e.target.files?.[0];
@@ -184,7 +206,11 @@ export default function ImportarFuncionariosModal({
           novosErros.push(`Linha ${r + 1}: CPF é obrigatório.`);
         }
 
-        dadosParseados.push({ linha: r + 1, ...obj });
+        // Estado civil, raça/cor, grau de instrução e tipo de conta: só o texto exato da lista
+        const listas = ajustarListasDaLinha(obj, r + 1);
+        novosErros.push(...listas.erros);
+
+        dadosParseados.push({ linha: r + 1, ...listas.linha });
       }
 
       setErros(novosErros);
@@ -203,12 +229,16 @@ export default function ImportarFuncionariosModal({
 
     setImportando(true);
     let importados = 0;
-    let falhas = 0;
+    const falhas = [];
 
     for (const row of preview) {
       // Ignorar linha se faltam obrigatórios
       if (!row.nome_completo || !row.cpf) {
-        falhas++;
+        falhas.push({
+          linha: row.linha,
+          nome: row.nome_completo,
+          motivo: "Nome e CPF são obrigatórios",
+        });
         continue;
       }
 
@@ -364,27 +394,34 @@ export default function ImportarFuncionariosModal({
         importados++;
       } catch (e) {
         console.error("Erro ao importar linha", linha, e);
-        falhas++;
+        falhas.push({ linha, nome: row.nome_completo, motivo: motivoDaFalha(e) });
       }
     }
 
     setImportando(false);
-    setResultado({ importados, falhas });
     if (importados > 0) {
       toast.success(`${importados} funcionário(s) importado(s) com sucesso`);
+    }
+    if (falhas.length === 0) {
+      // Tudo entrou: fecha e atualiza a lista da tela
+      limpar();
+      onOpenChange(false);
       onSuccess?.();
+      return;
     }
-    if (falhas > 0) {
-      toast.error(`${falhas} linha(s) com falha`);
-    }
+    // Alguma linha foi recusada: quem chama fecha a janela no onSuccess, então ele só é chamado
+    // quando a pessoa fechar, depois de ver o motivo de cada linha.
+    recarregarAoFechar.current = importados > 0;
+    setResultado({ importados, falhas });
+    toast.error(`${falhas.length} linha(s) com falha. Veja o motivo de cada uma na janela.`);
   };
 
   const handleFechar = () => {
-    setArquivo(null);
-    setPreview([]);
-    setErros([]);
-    setResultado(null);
+    const recarregar = recarregarAoFechar.current;
+    recarregarAoFechar.current = false;
+    limpar();
     onOpenChange(false);
+    if (recarregar) onSuccess?.();
   };
 
   return (
@@ -400,7 +437,8 @@ export default function ImportarFuncionariosModal({
             <div>
               <p className="text-sm font-medium text-blue-800">1. Baixe a planilha modelo</p>
               <p className="text-xs text-blue-600 mt-0.5">
-                Preencha os dados e faça o upload abaixo. Células em branco serão ignoradas.
+                Preencha os dados e faça o upload abaixo. Células em branco serão ignoradas. Estado
+                civil, raça/cor, grau de instrução e tipo de conta: use as opções da aba "Opções".
               </p>
             </div>
             <Button
@@ -487,9 +525,31 @@ export default function ImportarFuncionariosModal({
                 <p className="text-sm font-medium text-green-800">Importação concluída</p>
                 <p className="text-xs text-green-700 mt-0.5">
                   {resultado.importados} importado(s) com sucesso
-                  {resultado.falhas > 0 && ` · ${resultado.falhas} com falha`}
+                  {resultado.falhas.length > 0 && ` · ${resultado.falhas.length} com falha`}
                 </p>
               </div>
+            </div>
+          )}
+
+          {resultado?.falhas.length > 0 && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+              <p className="text-sm font-medium text-red-700 flex items-center gap-1 mb-2">
+                <AlertCircle className="w-4 h-4" /> Linhas não importadas
+              </p>
+              {resultado.importados > 0 && (
+                <p className="text-xs text-red-700 mb-2">
+                  As outras linhas já foram importadas. Para não cadastrar ninguém em dobro, corrija
+                  e envie uma planilha só com as linhas abaixo.
+                </p>
+              )}
+              <ul className="space-y-0.5">
+                {resultado.falhas.map((f) => (
+                  <li key={f.linha} className="text-xs text-red-600">
+                    • Linha {f.linha}
+                    {f.nome ? ` (${f.nome})` : ""}: {f.motivo}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </div>
