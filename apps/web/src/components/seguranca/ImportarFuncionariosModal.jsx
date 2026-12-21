@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import * as XLSX from "xlsx";
 import { Upload, Download, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
@@ -11,49 +11,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { CAMPOS_DE_LISTA, ajustarListasDaLinha, motivoDaFalha } from "@/lib/funcionario-listas";
-
-// Colunas da planilha modelo (campos simples, sem JSON)
-const COLUNAS = [
-  { key: "nome_completo", label: "Nome Completo *", obrigatorio: true },
-  { key: "cpf", label: "CPF *", obrigatorio: true },
-  { key: "data_admissao", label: "Data de Admissão (AAAA-MM-DD)" },
-  { key: "funcao_nome", label: "Função (Nome)" },
-  { key: "aso_vencimento", label: "ASO Vencimento (AAAA-MM-DD)" },
-  { key: "email", label: "Email" },
-  { key: "telefone", label: "Telefone" },
-  { key: "numero_registro", label: "Número de Registro" },
-  { key: "rg", label: "RG" },
-  { key: "rg_data_expedicao", label: "RG Data de Expedição (AAAA-MM-DD)" },
-  { key: "rg_uf", label: "RG UF" },
-  { key: "pis", label: "PIS" },
-  { key: "data_nascimento", label: "Data de Nascimento (AAAA-MM-DD)" },
-  { key: "naturalidade", label: "Naturalidade" },
-  { key: "nome_mae", label: "Nome da Mãe" },
-  { key: "nome_pai", label: "Nome do Pai" },
-  { key: "titulo_eleitor", label: "Título de Eleitor" },
-  { key: "titulo_eleitor_zona", label: "Zona Eleitoral" },
-  { key: "titulo_eleitor_secao", label: "Seção Eleitoral" },
-  { key: "reservista", label: "Reservista" },
-  {
-    key: "estado_civil",
-    label: "Estado Civil (Solteiro/Casado/Divorciado/Viúvo/União Estável/Outros)",
-  },
-  { key: "raca_cor", label: "Raça/Cor (Indígena/Branca/Negra/Amarela/Parda/Outros)" },
-  { key: "grau_instrucao", label: "Grau de Instrução" },
-  { key: "cep", label: "CEP" },
-  { key: "endereco", label: "Endereço" },
-  { key: "numero", label: "Número" },
-  { key: "complemento", label: "Complemento" },
-  { key: "bairro", label: "Bairro" },
-  { key: "cidade", label: "Cidade" },
-  { key: "estado", label: "Estado (UF)" },
-  { key: "banco_codigo", label: "Banco Código" },
-  { key: "banco_tipo_conta", label: "Banco Tipo Conta (Conta Corrente/Conta Poupança)" },
-  { key: "banco_agencia", label: "Agência" },
-  { key: "banco_conta", label: "Número da Conta" },
-  { key: "observacoes", label: "Observações" },
-];
+import { CAMPOS_DE_LISTA, motivoDaFalha } from "@/lib/funcionario-listas";
+import { COLUNAS, lerArquivoDeFuncionarios } from "@/lib/funcionario-planilha";
 
 function baixarPlanilhaModelo() {
   const wb = XLSX.utils.book_new();
@@ -134,8 +93,6 @@ export default function ImportarFuncionariosModal({
   const [erros, setErros] = useState([]);
   const [importando, setImportando] = useState(false);
   const [resultado, setResultado] = useState(null);
-  // Importação parcial: a janela fica aberta com os motivos e a lista da tela é atualizada ao fechar
-  const recarregarAoFechar = useRef(false);
 
   const limpar = () => {
     setArquivo(null);
@@ -153,68 +110,9 @@ export default function ImportarFuncionariosModal({
 
     const reader = new FileReader();
     reader.onload = (evt) => {
-      const wb = XLSX.read(evt.target.result, { type: "array" });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-
-      if (rows.length < 2) {
-        setErros(["Planilha vazia ou sem dados além do cabeçalho."]);
-        setPreview([]);
-        return;
-      }
-
-      const cabecalho = rows[0];
-      const novosErros = [];
-      const dadosParseados = [];
-
-      // Mapear colunas pelo label
-      const colMap = {};
-      COLUNAS.forEach((col) => {
-        const idx = cabecalho.findIndex(
-          (h) =>
-            String(h).toLowerCase().trim().startsWith(col.key) ||
-            String(h).toLowerCase().trim() ===
-              col.label.toLowerCase().split(" (")[0].replace(" *", "").trim().toLowerCase()
-        );
-        if (idx >= 0) colMap[col.key] = idx;
-      });
-
-      // Tentar mapear por posição (ordem da planilha modelo)
-      COLUNAS.forEach((col, i) => {
-        if (colMap[col.key] === undefined && cabecalho[i] !== undefined) {
-          colMap[col.key] = i;
-        }
-      });
-
-      for (let r = 1; r < rows.length; r++) {
-        const row = rows[r];
-        // Ignorar linhas completamente vazias
-        if (row.every((c) => c === "" || c === null || c === undefined)) continue;
-
-        const obj = {};
-        COLUNAS.forEach((col) => {
-          const idx = colMap[col.key];
-          const val = idx !== undefined ? String(row[idx] ?? "").trim() : "";
-          if (val !== "") obj[col.key] = val;
-        });
-
-        // Validar obrigatórios
-        if (!obj.nome_completo) {
-          novosErros.push(`Linha ${r + 1}: Nome Completo é obrigatório.`);
-        }
-        if (!obj.cpf) {
-          novosErros.push(`Linha ${r + 1}: CPF é obrigatório.`);
-        }
-
-        // Estado civil, raça/cor, grau de instrução e tipo de conta: só o texto exato da lista
-        const listas = ajustarListasDaLinha(obj, r + 1);
-        novosErros.push(...listas.erros);
-
-        dadosParseados.push({ linha: r + 1, ...listas.linha });
-      }
-
-      setErros(novosErros);
-      setPreview(dadosParseados);
+      const lida = lerArquivoDeFuncionarios(evt.target.result);
+      setErros(lida.erros);
+      setPreview(lida.linhas);
     };
     reader.readAsArrayBuffer(file);
     e.target.value = "";
@@ -401,27 +299,23 @@ export default function ImportarFuncionariosModal({
     setImportando(false);
     if (importados > 0) {
       toast.success(`${importados} funcionário(s) importado(s) com sucesso`);
+      onSuccess?.(); // atualiza a lista da tela; quem fecha a janela é ela mesma, logo abaixo
     }
     if (falhas.length === 0) {
-      // Tudo entrou: fecha e atualiza a lista da tela
       limpar();
       onOpenChange(false);
-      onSuccess?.();
       return;
     }
-    // Alguma linha foi recusada: quem chama fecha a janela no onSuccess, então ele só é chamado
-    // quando a pessoa fechar, depois de ver o motivo de cada linha.
-    recarregarAoFechar.current = importados > 0;
+    // Alguma linha foi recusada: a janela fica aberta para mostrar o motivo de cada uma
     setResultado({ importados, falhas });
-    toast.error(`${falhas.length} linha(s) com falha. Veja o motivo de cada uma na janela.`);
+    toast.error(
+      `${falhas.length} linha(s) com falha. Veja o motivo de cada uma na janela de importação.`
+    );
   };
 
   const handleFechar = () => {
-    const recarregar = recarregarAoFechar.current;
-    recarregarAoFechar.current = false;
     limpar();
     onOpenChange(false);
-    if (recarregar) onSuccess?.();
   };
 
   return (

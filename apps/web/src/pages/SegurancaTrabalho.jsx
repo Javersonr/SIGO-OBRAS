@@ -2424,10 +2424,7 @@ export default function SegurancaTrabalho() {
         onOpenChange={setShowImportarFuncionarios}
         empresaAtiva={empresaAtiva}
         funcoes={funcoes}
-        onSuccess={() => {
-          loadData();
-          setShowImportarFuncionarios(false);
-        }}
+        onSuccess={loadData}
       />
 
       {/* Modal Importar Certificados */}
