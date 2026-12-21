@@ -12,6 +12,7 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Plus } from "lucide-react";
 import { sigo, supabase } from "@/api/sigoClient";
+import { formatarDataBR } from "./utils";
 
 export default function TransferenciasTab({ empresaAtiva, contas, onReload }) {
   const [showModal, setShowModal] = useState(false);
@@ -136,9 +137,7 @@ export default function TransferenciasTab({ empresaAtiva, contas, onReload }) {
           <tbody>
             {transferencias.map((t) => (
               <tr key={t.id} className="border-b hover:bg-slate-50">
-                <td className="px-4 py-3 text-sm">
-                  {new Date(t.data).toLocaleDateString("pt-BR")}
-                </td>
+                <td className="px-4 py-3 text-sm">{formatarDataBR(t.data)}</td>
                 <td className="px-4 py-3 text-sm">{t.conta_origem_nome}</td>
                 <td className="px-4 py-3 text-sm">{t.conta_destino_nome}</td>
                 <td className="px-4 py-3 text-sm font-semibold text-blue-600">

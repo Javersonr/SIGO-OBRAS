@@ -20,6 +20,7 @@ import {
 import { sigo, supabase, resolveStorageUrl } from "@/api/sigoClient";
 import { ehBase44, ehImagem, ehPdf, nomeDoArquivo } from "@/lib/anexo-ref";
 import { isStatusPago } from "@/lib/financeiro-utils";
+import { formatarDataBR } from "./utils";
 import {
   PERGUNTA_DESCONCILIAR,
   desconciliarTransacao,
@@ -61,14 +62,7 @@ export default function DetalheDespesaModal({
     );
   };
 
-  // "2026-09-22" é DATA (sem hora): new Date() leria como meia-noite UTC e,
-  // no fuso do Brasil, mostraria o dia anterior (21/09).
-  const formatDate = (date) => {
-    if (!date) return "-";
-    const soData = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date));
-    if (soData) return `${soData[3]}/${soData[2]}/${soData[1]}`;
-    return new Date(date).toLocaleDateString("pt-BR");
-  };
+  const formatDate = formatarDataBR;
 
   const handleVisualizarAnexo = (anexo) => {
     setAnexoSelecionado(anexo);

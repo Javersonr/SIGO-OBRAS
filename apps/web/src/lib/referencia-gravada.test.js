@@ -48,8 +48,10 @@ describe("comContaGravada", () => {
   });
 
   it("sem nome gravado ainda mostra algo; lista ausente não quebra", () => {
-    expect(comContaGravada(undefined, { conta_id: "velha" })).toEqual([
-      { id: "velha", nome: "Conta (fora do cadastro)" },
+    expect(comContaGravada(contas, { conta_id: "velha" })[2].nome).toBe("Conta (fora do cadastro)");
+    // lista vazia (carregando) não acusa "fora do cadastro"
+    expect(comContaGravada(undefined, { conta_id: "velha", conta_nome: "Banco X" })).toEqual([
+      { id: "velha", nome: "Banco X" },
     ]);
   });
 });
@@ -75,6 +77,12 @@ describe("rotuloGravado", () => {
 
   it("aceita o texto legado `centro_custo`", () => {
     expect(rotuloGravado({ centro_custo: "Legado" }, {}, "centro_custo")).toBe("Legado");
+  });
+
+  it("nome trocado no formulário sem id (fornecedor lido do documento) é o que aparece", () => {
+    const item = { fornecedor_id: null, fornecedor_nome: "Antigo" };
+    const form = { fornecedor_id: "", fornecedor_nome: "Lido" };
+    expect(rotuloGravado(item, form, "fornecedor", [])).toBe("Lido");
   });
 
   it("some quando o campo é trocado ou o lançamento é novo", () => {

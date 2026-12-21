@@ -62,7 +62,7 @@ import FiltroRapido from "./FiltroRapido";
 import CardsResumo from "./CardsResumo";
 import BarraProgressoImportacao from "./BarraProgressoImportacao";
 import DetalheDespesaModal from "./DetalheDespesaModal";
-import { parseData, parseValor, formatCurrency, hojeLocalISO } from "./utils";
+import { parseData, parseValor, formatCurrency, formatarDataBR, hojeLocalISO } from "./utils";
 import SortableTableHeader from "../shared/SortableTableHeader";
 import DespesaModal from "./DespesaModal";
 
@@ -1028,14 +1028,44 @@ export default function DespesasTab({
     // Usada depois pra criar EstoqueMovimento (entrada via NFe).
     let transacaoSalva = null;
 
+    // A despesa já está gravada quando os anexos vão para o banco: se um falhar, segue, fecha,
+    // recarrega e avisa no fim. Antes o erro subia, a tela dizia "Nada foi gravado" e ficava aberta —
+    // a lista mostrava o valor antigo e, na criação, salvar de novo duplicava a despesa.
+    const falhasDeAnexo = [];
+    const tentarAnexo = async (nome, gravar) => {
+      try {
+        return await gravar();
+      } catch (err) {
+        console.error("[DespesasTab] despesa salva, mas o anexo falhou:", nome, err);
+        falhasDeAnexo.push(`${nome}: ${err?.message || err}`);
+        return null;
+      }
+    };
+    const criarAnexos = async (transacaoId, lista) => {
+      for (const anexo of lista) {
+        await tentarAnexo(anexo.nome || "anexo", () =>
+          sigo.entities.TransacaoAnexo.create({
+            empresa_id: empresaAtiva.id,
+            transacao_id: transacaoId,
+            nome: anexo.nome,
+            url: anexo.url,
+            tipo: anexo.tipo || "comprovante",
+          })
+        );
+      }
+    };
+
     // Edição (cenários 2 e 3): grava os anexos novos (sem id) e remove os que saíram da lista.
     // O que vai para o banco é a REFERÊNCIA "bucket/caminho" do upload (anexo.url), nunca a URL
     // assinada; o recibo quitado gerado pelo servidor nunca é removido daqui.
     const sincronizarAnexos = async (transacaoId) => {
-      const anexosExistentes = await sigo.entities.TransacaoAnexo.filter({
-        empresa_id: empresaAtiva.id,
-        transacao_id: transacaoId,
-      });
+      const anexosExistentes = await tentarAnexo("conferência dos anexos", () =>
+        sigo.entities.TransacaoAnexo.filter({
+          empresa_id: empresaAtiva.id,
+          transacao_id: transacaoId,
+        })
+      );
+      if (!anexosExistentes) return;
       const { remover, criar, remocaoPulada } = planejarSincronizacaoAnexos(
         anexosExistentes,
         anexos,
@@ -1045,41 +1075,11 @@ export default function DespesasTab({
         toast.warning("Os anexos anteriores não puderam ser conferidos; nenhum foi removido");
       }
 
+      await criarAnexos(transacaoId, criar);
+      // um novo não entrou: os retirados ficam, para a troca não deixar a despesa sem nenhum
+      if (falhasDeAnexo.length > 0) return;
       for (const id of remover) {
-        await sigo.entities.TransacaoAnexo.delete(id);
-      }
-
-      for (const anexo of criar) {
-        await sigo.entities.TransacaoAnexo.create({
-          empresa_id: empresaAtiva.id,
-          transacao_id: transacaoId,
-          ...anexo,
-        });
-      }
-    };
-
-    // A despesa já está gravada quando os anexos vão para o banco: se eles falharem, avisa e segue
-    // (fecha e recarrega). Antes o erro subia, a tela dizia "Nada foi gravado" e ficava aberta —
-    // a lista mostrava o valor antigo e, na criação, salvar de novo duplicava a despesa.
-    const gravarAnexos = async (gravar) => {
-      try {
-        await gravar();
-      } catch (err) {
-        console.error("[DespesasTab] despesa salva, mas os anexos falharam:", err);
-        toast.error(
-          "A despesa foi salva, mas houve falha ao gravar os anexos. Abra a despesa e confira."
-        );
-      }
-    };
-    const criarAnexos = async (transacaoId) => {
-      for (const anexo of anexos) {
-        await sigo.entities.TransacaoAnexo.create({
-          empresa_id: empresaAtiva.id,
-          transacao_id: transacaoId,
-          nome: anexo.nome,
-          url: anexo.url,
-          tipo: anexo.tipo || "comprovante",
-        });
+        await tentarAnexo("remoção de anexo", () => sigo.entities.TransacaoAnexo.delete(id));
       }
     };
 
@@ -1096,7 +1096,7 @@ export default function DespesasTab({
       });
       transacaoSalva = transacao;
 
-      await gravarAnexos(() => criarAnexos(transacao.id));
+      await criarAnexos(transacao.id, anexos);
 
       // Extrato: NÃO lançar aqui. O banco (0155) lança cada parcela quando ela
       // é paga — antes as parcelas futuras saíam do saldo já na criação.
@@ -1147,7 +1147,7 @@ export default function DespesasTab({
       transacaoSalva = { ...selectedItem, ...dataBase, id: selectedItem.id };
 
       // Anexos: os novos (ex.: o documento do "Ler documento") e os retirados, como no cenário 3
-      await gravarAnexos(() => sincronizarAnexos(selectedItem.id));
+      await sincronizarAnexos(selectedItem.id);
     }
     // CENÁRIO 3: Edição simples (sem parcelamento)
     // O extrato acompanha sozinho (0155): pago → lança; em aberto → retira;
@@ -1157,14 +1157,14 @@ export default function DespesasTab({
       transacaoSalva = { ...selectedItem, ...dataBase, id: selectedItem.id };
 
       // Gerenciar anexos - remover os retirados e criar os novos
-      await gravarAnexos(() => sincronizarAnexos(selectedItem.id));
+      await sincronizarAnexos(selectedItem.id);
     }
     // CENÁRIO 4: Nova despesa simples (sem parcelamento)
     else {
       const transacao = await sigo.entities.TransacaoFinanceira.create(dataBase);
       transacaoSalva = transacao;
 
-      await gravarAnexos(() => criarAnexos(transacao.id));
+      await criarAnexos(transacao.id, anexos);
 
       // já paga: o banco (0155) lança no extrato na mesma gravação
     }
@@ -1219,9 +1219,16 @@ export default function DespesasTab({
         }
 
         if (sucesso > 0) {
-          await sigo.entities.TransacaoFinanceira.update(transacaoSalva.id, {
-            gerou_entrada_estoque: true,
-          });
+          // o estoque já entrou: se esta marca falhar, não pode virar "Nada foi gravado" (salvar de
+          // novo lançaria as entradas em dobro)
+          try {
+            await sigo.entities.TransacaoFinanceira.update(transacaoSalva.id, {
+              gerou_entrada_estoque: true,
+            });
+          } catch (err) {
+            console.error("[DespesasTab] entrada de estoque sem a marca na despesa:", err);
+            erros.push(`marcar a despesa como lançada no estoque: ${err?.message || err}`);
+          }
         }
 
         if (erros.length > 0) {
@@ -1241,6 +1248,14 @@ export default function DespesasTab({
     setAnexos([]);
 
     await onReload();
+
+    if (falhasDeAnexo.length > 0) {
+      alert(
+        "A despesa foi salva, mas houve falha nos anexos:\n• " +
+          falhasDeAnexo.join("\n• ") +
+          "\n\nAbra a despesa, confira e envie de novo o que faltar."
+      );
+    }
   };
 
   const handleDelete = async (id) => {
@@ -1415,7 +1430,7 @@ export default function DespesasTab({
       doc.text(`Fornecedor: ${despesa.fornecedor_nome || "-"}`, 20, y);
       y += 7;
       doc.text(
-        `Data de Pagamento: ${despesa.data_pagamento ? new Date(despesa.data_pagamento).toLocaleDateString("pt-BR") : new Date().toLocaleDateString("pt-BR")}`,
+        `Data de Pagamento: ${formatarDataBR(despesa.data_pagamento || hojeLocalISO())}`,
         20,
         y
       );
@@ -1897,23 +1912,13 @@ export default function DespesasTab({
                       />
                     </td>
                     {colunasVisiveis.includes("data") && (
-                      <td className="px-4 py-3 text-sm">
-                        {d.data ? new Date(d.data).toLocaleDateString("pt-BR") : "-"}
-                      </td>
+                      <td className="px-4 py-3 text-sm">{formatarDataBR(d.data)}</td>
                     )}
                     {colunasVisiveis.includes("vencimento") && (
-                      <td className="px-4 py-3 text-sm">
-                        {d.data_vencimento
-                          ? new Date(d.data_vencimento).toLocaleDateString("pt-BR")
-                          : "-"}
-                      </td>
+                      <td className="px-4 py-3 text-sm">{formatarDataBR(d.data_vencimento)}</td>
                     )}
                     {colunasVisiveis.includes("pagamento") && (
-                      <td className="px-4 py-3 text-sm">
-                        {d.data_pagamento
-                          ? new Date(d.data_pagamento).toLocaleDateString("pt-BR")
-                          : "-"}
-                      </td>
+                      <td className="px-4 py-3 text-sm">{formatarDataBR(d.data_pagamento)}</td>
                     )}
                     {colunasVisiveis.includes("descricao") && (
                       <td className="px-4 py-3 text-sm">{d.descricao || "-"}</td>

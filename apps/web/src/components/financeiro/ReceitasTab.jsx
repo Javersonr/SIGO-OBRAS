@@ -59,7 +59,7 @@ import NovoClienteModal from "../clientes/NovoClienteModal";
 import FiltroRapido from "./FiltroRapido";
 import CardsResumo from "./CardsResumo";
 import BarraProgressoImportacao from "./BarraProgressoImportacao";
-import { parseData, parseValor, formatCurrency, hojeLocalISO } from "./utils";
+import { parseData, parseValor, formatCurrency, formatarDataBR, hojeLocalISO } from "./utils";
 import SortButton from "../shared/SortButton";
 import SortableTableHeader from "../shared/SortableTableHeader";
 import AnexoViewer from "../shared/AnexoViewer";
@@ -1261,11 +1261,7 @@ export default function ReceitasTab({
                       </Badge>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-sm">
-                    {r.data_vencimento
-                      ? new Date(r.data_vencimento).toLocaleDateString("pt-BR")
-                      : "-"}
-                  </td>
+                  <td className="px-4 py-3 text-sm">{formatarDataBR(r.data_vencimento)}</td>
                   <td className="px-4 py-3 text-sm font-semibold text-green-600">
                     {formatCurrency(r.valor)}
                   </td>

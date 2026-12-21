@@ -49,7 +49,7 @@ import {
 } from "@/lib/documento-financeiro";
 import { dadosIniciaisCadastro } from "@/lib/ler-documento";
 import { comContaGravada, rotuloGravado } from "@/lib/referencia-gravada";
-import { formularioAlterado } from "@/lib/alteracao-nao-salva";
+import { assinaturaDasParcelas, formularioAlterado } from "@/lib/alteracao-nao-salva";
 import AssociarMateriaisModal from "./AssociarMateriaisModal";
 import LerDocumentoButton, { ConferirLeitura, PessoaNaoCadastrada } from "./LerDocumentoButton";
 import NovoFornecedorConfigSheet from "../fornecedores/NovoFornecedorConfigSheet";
@@ -157,19 +157,45 @@ export default function DespesaModal({
   };
 
   // Formulário como abriu, para saber se há troca ainda não salva. Muda junto com a despesa aberta.
-  const [aoAbrir, setAoAbrir] = useState({ item: selectedItem, form });
-  if (aoAbrir.item !== selectedItem) setAoAbrir({ item: selectedItem, form });
+  const fotografar = () => ({
+    item: selectedItem,
+    form,
+    parcelas: assinaturaDasParcelas(parcelas),
+  });
+  const [aoAbrir, setAoAbrir] = useState(fotografar);
+  const [anexoRemovido, setAnexoRemovido] = useState(false);
+  if (aoAbrir.item !== selectedItem) {
+    setAoAbrir(fotografar());
+    setAnexoRemovido(false);
+  }
+
+  // Anexo ainda subindo só entra na lista no fim do envio: fechar antes disso o perdia em silêncio.
+  const [enviandoAnexos, setEnviandoAnexos] = useState(0);
+  const enviarAnexos = async (e) => {
+    setEnviandoAnexos((n) => n + 1);
+    try {
+      await handleAnexoUpload(e);
+    } finally {
+      setEnviandoAnexos((n) => n - 1);
+    }
+  };
+  const removerAnexo = (index) => {
+    if (anexos[index]?.id) setAnexoRemovido(true);
+    handleRemoverAnexo(index);
+  };
+
+  const temAlteracaoPendente = () =>
+    enviandoAnexos > 0 ||
+    anexoRemovido ||
+    anexos.some((a) => !a.id) ||
+    formularioAlterado(aoAbrir.form, form) ||
+    assinaturaDasParcelas(parcelas) !== aoAbrir.parcelas ||
+    dadosBancarios.trim() !== (dadosBancariosOriginal || "").trim();
 
   // Pagar, estornar, duplicar e desfazer conciliação usam a despesa GRAVADA e fecham o formulário:
   // sem este aviso, a conta/categoria/centro trocados se perdiam (e o pagamento saía da conta antiga).
   const semAlteracaoPendente = (acao) => {
-    const pendente =
-      formularioAlterado(aoAbrir.form, form) ||
-      anexos.some((a) => !a.id) ||
-      // parcelamento ligado agora (a despesa gravada não é parcelada)
-      (selectedItem?.parcelado !== true && parcelas.length > 0) ||
-      dadosBancarios.trim() !== (dadosBancariosOriginal || "").trim();
-    if (!pendente) return true;
+    if (!temAlteracaoPendente()) return true;
     alert(
       `Você alterou esta despesa e ainda não salvou.\n\nClique em "Salvar Despesa" antes de ${acao}, senão a alteração se perde.`
     );
@@ -290,6 +316,11 @@ export default function DespesaModal({
   }, [selectedItem]);
 
   const toggleParcelamento = (checked) => {
+    // o salvar recusa (as parcelas novas nascem em aberto): avisa já ao ligar
+    if (checked && selectedItem?.parcelado !== true && isStatusPago(selectedItem?.status)) {
+      alert("Esta despesa já está paga. Marque como pendente antes de parcelar.");
+      return;
+    }
     setPermitirParcelamento(checked);
     if (!checked) {
       handleNumeroParcelasChange(1);
@@ -400,6 +431,14 @@ export default function DespesaModal({
         open={showModal}
         onOpenChange={(open) => {
           if (!open) {
+            // clique fora, Esc ou X com alteração na tela: fechava e a troca sumia sem aviso
+            if (
+              selectedItem &&
+              temAlteracaoPendente() &&
+              !confirm("Há alterações não salvas nesta despesa. Fechar sem salvar?")
+            ) {
+              return;
+            }
             setShowModal(false);
             setAnexoAberto(null);
           }
@@ -522,7 +561,9 @@ export default function DespesaModal({
                           value={form.fornecedor_id}
                           onValueChange={(id, f) => {
                             // Categoria vazia → usa a do cadastro do fornecedor
-                            const cat = form.categoria_id
+                            const temCategoria =
+                              form.categoria_id || rotuloGravado(selectedItem, form, "categoria");
+                            const cat = temCategoria
                               ? null
                               : categoriaDoFornecedor(f, categoriasOrdenadas);
                             setForm({
@@ -539,6 +580,12 @@ export default function DespesaModal({
                               <span className="font-medium">{f.nome_razao}</span>
                               {f.cnpj && <span className="text-xs text-slate-500">{f.cnpj}</span>}
                             </div>
+                          )}
+                          rotuloGravado={rotuloGravado(
+                            selectedItem,
+                            form,
+                            "fornecedor",
+                            fornecedoresLocais
                           )}
                           placeholder="Selecione o fornecedor"
                           searchPlaceholder="Buscar fornecedor..."
@@ -937,7 +984,7 @@ export default function DespesaModal({
                         type="file"
                         multiple
                         accept="image/*,.pdf"
-                        onChange={handleAnexoUpload}
+                        onChange={enviarAnexos}
                         className="hidden"
                         id="upload-comprovantes"
                       />
@@ -1033,7 +1080,7 @@ export default function DespesaModal({
                                     variant="ghost"
                                     size="icon"
                                     className="h-8 w-8"
-                                    onClick={() => handleRemoverAnexo(index)}
+                                    onClick={() => removerAnexo(index)}
                                     title="Remover"
                                   >
                                     <Trash2 className="w-4 h-4 text-red-500" />
@@ -1053,8 +1100,10 @@ export default function DespesaModal({
                       <div className="flex items-center gap-2">
                         <Checkbox
                           id="parcelamento"
+                          // sempre true/false: com undefined o Checkbox se marca sozinho
                           checked={
-                            permitirParcelamento || (selectedItem?.parcelado && parcelas.length > 0)
+                            permitirParcelamento ||
+                            Boolean(selectedItem?.parcelado && parcelas.length > 0)
                           }
                           onCheckedChange={toggleParcelamento}
                           disabled={selectedItem?.parcelado && parcelas.length > 0}
@@ -1211,6 +1260,11 @@ export default function DespesaModal({
                                       : "w-full bg-green-600 hover:bg-green-700"
                                   }
                                   onClick={async () => {
+                                    // na edição, a parcela é paga na conta GRAVADA da despesa
+                                    const acao = isStatusPago(parcela.status)
+                                      ? "desfazer o pagamento da parcela"
+                                      : "pagar a parcela";
+                                    if (selectedItem?.id && !semAlteracaoPendente(acao)) return;
                                     if (isStatusPago(parcela.status)) {
                                       const conciliada = !!selectedItem?.conciliado;
                                       if (
@@ -1419,6 +1473,10 @@ export default function DespesaModal({
                   if (!form.valor) faltando.push("Valor");
                   if (!form.data_vencimento) faltando.push("Data de Vencimento");
                   if (!form.conta_id) faltando.push("Conta");
+                  if (enviandoAnexos > 0) {
+                    alert("Aguarde terminar o envio do anexo e clique em Salvar de novo.");
+                    return;
+                  }
                   if (faltando.length > 0) {
                     alert("Preencha antes de salvar:\n• " + faltando.join("\n• "));
                     return;

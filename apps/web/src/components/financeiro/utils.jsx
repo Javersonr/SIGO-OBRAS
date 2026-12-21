@@ -9,6 +9,21 @@ export const hojeLocalISO = () => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
 
+/**
+ * Data para a tela (DD/MM/AAAA). "2026-09-22" é DATA, sem hora: `new Date()` leria como meia-noite
+ * UTC e, no fuso do Brasil, mostraria o dia anterior (21/09).
+ */
+export const formatarDataBR = (valor) => {
+  if (!valor) return "-";
+  const soData = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(valor));
+  if (soData) return `${soData[3]}/${soData[2]}/${soData[1]}`;
+  return new Date(valor).toLocaleDateString("pt-BR");
+};
+
+/** Já venceu? Quem vence HOJE ainda não está atrasado; sem vencimento também não. */
+export const estaVencido = (dataVencimento, hoje = hojeLocalISO()) =>
+  !!dataVencimento && String(dataVencimento).slice(0, 10) < hoje;
+
 export const parseData = (dataStr) => {
   if (!dataStr) return new Date().toISOString().split("T")[0];
 

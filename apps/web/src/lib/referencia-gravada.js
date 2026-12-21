@@ -26,7 +26,9 @@ export function comContaGravada(contas, item) {
   const lista = contas || [];
   const id = item?.conta_id;
   if (!id || lista.some((c) => c.id === id)) return lista;
-  return [...lista, { id, nome: `${item.conta_nome || "Conta"} (fora do cadastro)` }];
+  const nome = item.conta_nome || "Conta";
+  // lista vazia = ainda carregando (ou a carga falhou): não dá para dizer que saiu do cadastro
+  return [...lista, { id, nome: lista.length ? `${nome} (fora do cadastro)` : nome }];
 }
 
 /**
@@ -41,7 +43,11 @@ export function rotuloGravado(item, form, campo, lista) {
   if (!item) return null;
   const id = item[`${campo}_id`] || null;
   if ((form?.[`${campo}_id`] || null) !== id) return null;
-  const nome = item[`${campo}_nome`] || (campo === "centro_custo" ? item.centro_custo : null);
+  // o nome do formulário vem primeiro: é ele que o salvar grava (fornecedor e centro de custo)
+  const nome =
+    form?.[`${campo}_nome`] ||
+    item[`${campo}_nome`] ||
+    (campo === "centro_custo" ? item.centro_custo : null);
   if (!nome) return null;
   if (!lista?.length) return nome;
   return `${nome} ${id ? "(fora do cadastro)" : "(sem vínculo com o cadastro)"}`;

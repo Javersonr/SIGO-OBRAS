@@ -2,6 +2,7 @@ import React from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { TrendingUp, TrendingDown, Clock, CheckCircle2, AlertCircle } from "lucide-react";
 import { isStatusPago, isStatusPendente, normalizeStatus } from "@/lib/financeiro-utils";
+import { estaVencido } from "./utils";
 
 export default function CardsResumo({ transacoes, tipo = "receitas" }) {
   const formatCurrency = (value) => {
@@ -18,9 +19,7 @@ export default function CardsResumo({ transacoes, tipo = "receitas" }) {
   const atrasados = transacoes.filter((t) => {
     const s = normalizeStatus(t.status);
     if (s === "atrasado") return true;
-    if (!isStatusPendente(t.status)) return false;
-    const vencimento = new Date(t.data_vencimento);
-    return vencimento < new Date();
+    return isStatusPendente(t.status) && estaVencido(t.data_vencimento);
   });
 
   const totalPendente = pendentes.reduce((sum, t) => sum + (t.valor || 0), 0);

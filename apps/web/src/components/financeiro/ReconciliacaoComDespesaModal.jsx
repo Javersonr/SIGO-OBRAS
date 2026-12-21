@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { sigo, refDoStorage } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
 import {
@@ -36,6 +36,9 @@ export default function ReconciliacaoComDespesaModal({
   const [anexos, setAnexos] = useState([]);
   const [form, setForm] = useState({});
   const [carregando, setCarregando] = useState(true);
+  // Despesa já criada por um salvar que falhou depois (anexo ou vínculo): o próximo "Salvar"
+  // continua nela. Antes a tela dizia "Nada foi gravado" e salvar de novo duplicava a despesa.
+  const criadaRef = useRef({ preLancamentoId: null, id: null, urls: new Set() });
 
   // Dados extraídos do pré-lançamento
   const dados = React.useMemo(
@@ -162,8 +165,12 @@ export default function ReconciliacaoComDespesaModal({
     const projeto = projetos.find((p) => p.id === form.projeto_id);
     const fornecedor = fornecedores.find((f) => f.id === form.fornecedor_id);
 
-    // Criar a despesa
-    const transacao = await sigo.entities.TransacaoFinanceira.create({
+    if (criadaRef.current.preLancamentoId !== preLancamento.id) {
+      criadaRef.current = { preLancamentoId: preLancamento.id, id: null, urls: new Set() };
+    }
+    const criada = criadaRef.current;
+
+    const campos = {
       empresa_id: preLancamento.empresa_id,
       tipo: "Despesa",
       conta_id: form.conta_id,
@@ -184,31 +191,50 @@ export default function ReconciliacaoComDespesaModal({
       status: form.status,
       forma_pagamento: form.forma_pagamento || null,
       pre_lancamento_id: preLancamento.id,
-    });
+    };
 
-    // Salvar anexos
-    for (const anexo of anexos) {
-      await sigo.entities.TransacaoAnexo.create({
-        empresa_id: preLancamento.empresa_id,
-        transacao_id: transacao.id,
-        nome: anexo.nome,
-        url: anexo.url,
-        tipo: anexo.tipo || "comprovante",
-      });
+    // Criar a despesa (ou atualizar a que o salvar anterior já criou)
+    if (criada.id) {
+      await sigo.entities.TransacaoFinanceira.update(criada.id, campos);
+    } else {
+      criada.id = (await sigo.entities.TransacaoFinanceira.create(campos)).id;
     }
 
-    // Atualizar pré-lançamento como Conciliado e linkar à transação
-    await sigo.entities.PreLancamento.update(preLancamento.id, {
-      status: "Conciliado",
-      transacao_id: transacao.id,
-    });
+    try {
+      // Salvar anexos
+      for (const anexo of anexos) {
+        if (criada.urls.has(anexo.url)) continue;
+        await sigo.entities.TransacaoAnexo.create({
+          empresa_id: preLancamento.empresa_id,
+          transacao_id: criada.id,
+          nome: anexo.nome,
+          url: anexo.url,
+          tipo: anexo.tipo || "comprovante",
+        });
+        criada.urls.add(anexo.url);
+      }
 
-    // Marcar a despesa como aguardando aprovação do pré-lançamento
-    // A despesa só aparecerá na lista quando o pré-lançamento for aprovado (pre_lancamento_aprovado=true)
-    await sigo.entities.TransacaoFinanceira.update(transacao.id, {
-      pre_lancamento_id: preLancamento.id,
-      pre_lancamento_aprovado: false,
-    });
+      // Atualizar pré-lançamento como Conciliado e linkar à transação
+      await sigo.entities.PreLancamento.update(preLancamento.id, {
+        status: "Conciliado",
+        transacao_id: criada.id,
+      });
+
+      // Marcar a despesa como aguardando aprovação do pré-lançamento
+      // A despesa só aparecerá na lista quando o pré-lançamento for aprovado (pre_lancamento_aprovado=true)
+      await sigo.entities.TransacaoFinanceira.update(criada.id, {
+        pre_lancamento_id: preLancamento.id,
+        pre_lancamento_aprovado: false,
+      });
+    } catch (err) {
+      console.error("[Reconciliacao] despesa criada, mas a conciliação não terminou:", err);
+      alert(
+        "A despesa foi criada, mas a conciliação não terminou.\n\nErro: " +
+          (err?.message || err) +
+          '\n\nClique em "Salvar Despesa" de novo para concluir: ela não será duplicada.'
+      );
+      return;
+    }
 
     onOpenChange(false);
     onReconciliado();

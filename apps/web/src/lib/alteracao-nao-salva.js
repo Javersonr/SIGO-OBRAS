@@ -6,6 +6,17 @@
  * num deles perdia a troca sem aviso (e o pagamento saía da conta antiga).
  */
 
+/**
+ * O que o usuário edita nas parcelas (quantidade, vencimento e valor), em texto. Precisa ser uma
+ * cópia: os campos alteram o objeto da parcela no lugar. O pagamento fica de fora — ele é gravado
+ * na hora, parcela a parcela, sem passar pelo "Salvar".
+ */
+export function assinaturaDasParcelas(parcelas) {
+  return JSON.stringify(
+    (parcelas || []).map((p) => [p?.data_vencimento || "", Number(p?.valor) || 0])
+  );
+}
+
 const texto = (v) => (v == null ? "" : String(v));
 
 export function formularioAlterado(aoAbrir, atual) {
