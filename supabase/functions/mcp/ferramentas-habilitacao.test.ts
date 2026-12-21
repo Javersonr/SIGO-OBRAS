@@ -4202,17 +4202,17 @@ test("prompt 'Montar a licitação completa': leva o método do edital, as regra
   assert.match(passo4, /passo 5/);
 });
 
-test("prompt 'Montar a licitação completa': registrar_proposta só se ainda não há versão (cada chamada cria uma nova)", () => {
+test("prompt 'Montar a licitação completa': registrar_proposta não repete a versão e ler_orcamento lista as que existem", () => {
   const passo5 =
     PROMPTS_HABILITACAO[0]
       .montar({})
       .split("\n")
       .find((l) => l.startsWith("5. ")) ?? "";
-  assert.match(passo5, /registrar_proposta só se ainda não há versão registrada desta proposta/);
-  assert.match(passo5, /cada chamada cria uma versão nova/);
+  assert.match(passo5, /ja_registrada: true/);
+  assert.match(passo5, /ler_orcamento lista as versões/);
   assert.ok(passo5.indexOf("registrar_proposta") < passo5.indexOf("gerar_documentos_proposta"));
   // os nomes citados existem
-  for (const nome of ["registrar_proposta", "gerar_documentos_proposta"]) {
+  for (const nome of ["registrar_proposta", "gerar_documentos_proposta", "ler_orcamento"]) {
     assert.ok(NOMES_FERRAMENTAS.includes(nome), nome);
   }
 });
@@ -4239,8 +4239,12 @@ test("prompt 'Montar a licitação completa': cada saída nova das ferramentas �
   // 6: habilitação (o conector nunca apaga arquivo)
   precisa(6, [
     "nao_processados",
-    // repetir CONTINUA de onde parou: sem tipos a chamada refaria os mesmos primeiros documentos
-    /chame de novo com tipos = os tipos de nao_processados/,
+    // repetir CONTINUA de onde parou: sem documento_ids a chamada refaria os mesmos primeiros documentos
+    /chame de novo com documento_ids = os documento_id de nao_processados/,
+    // vários do mesmo tipo: quem escolhe é o usuário
+    /escolher \(.*mostre a lista ao usuário/,
+    // o que o edital exige não se confunde com o que é recomendação
+    "exigido_no_edital",
     "vencidos",
     "faltam",
     "copias_desatualizadas",
@@ -4251,7 +4255,14 @@ test("prompt 'Montar a licitação completa': cada saída nova das ferramentas �
   // 7: CATs
   precisa(7, ["sem_pdf", "atestado_ids"]);
   // 8: declarações
-  precisa(8, ["mantidas_assinadas", "falhas", "variaveis_sem_valor", "gerar_declaracoes"]);
+  precisa(8, [
+    "mantidas_assinadas",
+    "falhas",
+    "variaveis_sem_valor",
+    "gerar_declaracoes",
+    "assinante: responsavel_tecnico",
+    "no_portal",
+  ]);
   // 9: edital pelo link
   precisa(9, [
     "ja_estava_anexado",
@@ -4272,6 +4283,7 @@ test("prompt 'Montar a licitação completa': cada saída nova das ferramentas �
     "sem_pendencia_do_sigo",
     "conferir_a_mao",
     "atende_negativo",
+    "no_portal",
     "avisos",
     "proximos_passos",
   ]);
@@ -4279,6 +4291,8 @@ test("prompt 'Montar a licitação completa': cada saída nova das ferramentas �
   assert.match(passo(10), /Só diga que a habilitação está pronta se resumo\.pronto for true/);
   assert.match(passo(10), /sem_pendencia_do_sigo for true/);
   const texto = linhas.join("\n");
+  // oportunidade ganha: avisar o usuário, e só gravar com o sim dele
+  assert.match(texto, /ja_virou_obra, nada foi gravado.*só use confirmar_ganha: true se ele/);
   assert.match(texto, /nunca afirme que um documento está anexado, gerado ou válido sem/i);
   assert.match(texto, /Não informe nome nem CPF de representante/);
   assert.match(texto, /Configurações → Empresa/);

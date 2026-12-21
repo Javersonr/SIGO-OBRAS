@@ -1,6 +1,7 @@
 // node --test supabase/functions/mcp/ferramentas-edital.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { camposForaDoSchema } from "../_shared/conector/entrada.ts";
 import { readFileSync } from "node:fs";
 import { FERRAMENTAS_EDITAL, INSTRUCOES_EDITAL, PROMPTS_EDITAL } from "./ferramentas-edital.ts";
 import { despachar, type LinhaAuditoria } from "./despacho.ts";
@@ -685,6 +686,36 @@ test("registrar_atende: grava o atende pela RPC e devolve sem os valores da empr
   const json = r.resultado.content[0].text;
   assert.equal(json.includes(brl(PL)), false);
   assert.equal(json.includes(fmtNum(PL)), false);
+  // as pendências que o SIGO criou voltam à parte: é o que o Claude não deve repetir com outras palavras
+  const s = estrutura(r) as {
+    atende: { pendencias: string[] };
+    pendencias_automaticas: string[];
+  };
+  assert.ok(s.pendencias_automaticas.length > 0);
+  for (const p of s.pendencias_automaticas) assert.ok(s.atende.pendencias.includes(p), p);
+});
+
+test("criar_ou_atualizar_oportunidade: aceita a marcação das exigências e a grava na análise", async () => {
+  const outros = [
+    { descricao: "Prova de regularidade com o FGTS", pagina: 3, tipos_documento: ["crf_fgts"] },
+    {
+      descricao: "Declaração do Anexo V",
+      pagina: 9,
+      declaracao_titulo: "Anexo V",
+      no_portal: true,
+    },
+  ];
+  const args = { edital: { ...EDITAL, habilitacao: { outros_documentos: outros } } };
+  const f = ferramenta("criar_ou_atualizar_oportunidade");
+  assert.deepEqual(camposForaDoSchema(args, f.def.inputSchema), []);
+  const { fake, deps } = montar(responderCriar([]));
+  assert.equal((await f.executar(args, deps)).resultado.isError, false);
+  const gravado = JSON.stringify(
+    fake.chamadas.filter((c) => c.op !== "select").map((c) => c.payload)
+  );
+  for (const trecho of ['"tipos_documento":["crf_fgts"]', '"declaracao_titulo":"Anexo V"']) {
+    assert.ok(gravado.includes(trecho), trecho);
+  }
 });
 
 test("registrar_atende: edital só com qualificação econômica aceita itens: [] e o SIGO calcula a parte econômica", async () => {
@@ -849,6 +880,17 @@ test("defs: anotações do §5, schemas fechados, instruções curtas e o prompt
     "antes de avaliar",
   ]) {
     assert.ok(passo5.includes(trecho), `o passo 5 não cita "${trecho}"`);
+  }
+  // a habilitação só é anexada e conferida se cada documento exigido estiver na análise, um por item e marcado
+  for (const trecho of [
+    "um item para CADA documento",
+    "tipos_documento",
+    "declaracao_modelo",
+    "declaracao_titulo",
+    "no_portal: true",
+    "pendencias_automaticas",
+  ]) {
+    assert.ok(texto.includes(trecho), trecho);
   }
   assert.equal(texto.includes("oportunidade_id ="), false);
   assert.ok(
