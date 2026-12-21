@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -161,12 +161,15 @@ export default function DespesaModal({
     item: selectedItem,
     form,
     parcelas: assinaturaDasParcelas(parcelas),
+    anexos: anexos.map((a) => a.url).join("|"),
   });
   const [aoAbrir, setAoAbrir] = useState(fotografar);
   const [anexoRemovido, setAnexoRemovido] = useState(false);
+  const [noPrimeiroToque, setNoPrimeiroToque] = useState(null);
   if (aoAbrir.item !== selectedItem) {
     setAoAbrir(fotografar());
     setAnexoRemovido(false);
+    setNoPrimeiroToque(null);
   }
 
   // Anexo ainda subindo só entra na lista no fim do envio: fechar antes disso o perdia em silêncio.
@@ -179,22 +182,58 @@ export default function DespesaModal({
       setEnviandoAnexos((n) => n - 1);
     }
   };
+  // "Ler documento" enviando ou lendo: salvar ou fechar agora descartaria o documento
+  const [lendoDocumento, setLendoDocumento] = useState(false);
   const removerAnexo = (index) => {
     if (anexos[index]?.id) setAnexoRemovido(true);
     handleRemoverAnexo(index);
   };
 
-  const temAlteracaoPendente = () =>
-    enviandoAnexos > 0 ||
-    anexoRemovido ||
-    anexos.some((a) => !a.id) ||
-    formularioAlterado(aoAbrir.form, form) ||
-    assinaturaDasParcelas(parcelas) !== aoAbrir.parcelas ||
-    dadosBancarios.trim() !== (dadosBancariosOriginal || "").trim();
+  // Lançamento novo, pré-lançamento e conciliação (sem selectedItem): o pai preenche o formulário
+  // depois de abrir, então a referência é como ele estava no primeiro toque ou tecla do usuário.
+  const marcarPrimeiroToque = () => {
+    if (!selectedItem && !noPrimeiroToque) setNoPrimeiroToque(fotografar());
+  };
+
+  const temAlteracaoPendente = () => {
+    if (enviandoAnexos > 0 || lendoDocumento) return true;
+    if (dadosBancarios.trim() !== (dadosBancariosOriginal || "").trim()) return true;
+    const antes = selectedItem ? aoAbrir : noPrimeiroToque;
+    if (!antes) return false;
+    if (formularioAlterado(antes.form, form)) return true;
+    if (assinaturaDasParcelas(parcelas) !== antes.parcelas) return true;
+    // na edição os anexos gravados chegam depois de abrir: vale o que é novo ou foi retirado
+    return selectedItem
+      ? anexoRemovido || anexos.some((a) => !a.id)
+      : fotografar().anexos !== antes.anexos;
+  };
+
+  // Salvar em andamento: um segundo clique criava a despesa (e a entrada de estoque) em dobro. A ref
+  // barra o clique que chega antes de o botão desabilitar.
+  const salvandoRef = useRef(false);
+  const [salvando, setSalvando] = useState(false);
+
+  // Esc, clique fora ou X com alteração na tela: fechava e a troca sumia sem aviso
+  const tentarFechar = () => {
+    if (salvandoRef.current) return; // o próprio salvar fecha ao terminar
+    if (
+      temAlteracaoPendente() &&
+      !confirm("Há alterações não salvas nesta despesa. Fechar sem salvar?")
+    ) {
+      return;
+    }
+    setShowModal(false);
+    setAnexoAberto(null);
+  };
 
   // Pagar, estornar, duplicar e desfazer conciliação usam a despesa GRAVADA e fecham o formulário:
   // sem este aviso, a conta/categoria/centro trocados se perdiam (e o pagamento saía da conta antiga).
   const semAlteracaoPendente = (acao) => {
+    if (salvandoRef.current) return false;
+    if (enviandoAnexos > 0 || lendoDocumento) {
+      alert(`Aguarde terminar o envio do documento e salve a despesa antes de ${acao}.`);
+      return false;
+    }
     if (!temAlteracaoPendente()) return true;
     alert(
       `Você alterou esta despesa e ainda não salvou.\n\nClique em "Salvar Despesa" antes de ${acao}, senão a alteração se perde.`
@@ -315,6 +354,11 @@ export default function DespesaModal({
     }
   }, [selectedItem]);
 
+  // objeto NOVO: alterar a parcela no lugar mudava também a despesa da lista, e "fechar sem salvar"
+  // não descartava a troca
+  const mudarParcela = (index, campos) =>
+    setParcelas((atuais) => atuais.map((p, i) => (i === index ? { ...p, ...campos } : p)));
+
   const toggleParcelamento = (checked) => {
     // o salvar recusa (as parcelas novas nascem em aberto): avisa já ao ligar
     if (checked && selectedItem?.parcelado !== true && isStatusPago(selectedItem?.status)) {
@@ -430,24 +474,15 @@ export default function DespesaModal({
       <Sheet
         open={showModal}
         onOpenChange={(open) => {
-          if (!open) {
-            // clique fora, Esc ou X com alteração na tela: fechava e a troca sumia sem aviso
-            if (
-              selectedItem &&
-              temAlteracaoPendente() &&
-              !confirm("Há alterações não salvas nesta despesa. Fechar sem salvar?")
-            ) {
-              return;
-            }
-            setShowModal(false);
-            setAnexoAberto(null);
-          }
+          if (!open) tentarFechar();
         }}
       >
         <SheetContent
           side="right"
           className="h-full overflow-y-auto p-0 flex flex-col lg:!inset-[auto_0_0_256px] lg:!w-[calc(100%-256px)] lg:!max-w-none"
           data-fullscreen-modal
+          onPointerDownCapture={marcarPrimeiroToque}
+          onKeyDownCapture={marcarPrimeiroToque}
         >
           <div className="sticky top-0 bg-white border-b p-6 z-10 flex-shrink-0 flex items-center justify-between">
             <SheetHeader className="flex-1">
@@ -455,7 +490,8 @@ export default function DespesaModal({
               <p className="text-sm text-slate-500">Registre uma nova despesa do sistema</p>
             </SheetHeader>
             <button
-              onClick={() => setShowModal(false)}
+              onClick={tentarFechar}
+              aria-label="Fechar"
               className="ml-4 p-2 hover:bg-slate-100 rounded-lg lg:hidden"
             >
               <X className="w-5 h-5 text-slate-600" />
@@ -470,6 +506,7 @@ export default function DespesaModal({
                   <LerDocumentoButton
                     tipo="despesa"
                     onLido={aplicarDocumentoLido}
+                    onOcupado={setLendoDocumento}
                     className="w-full border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
                   />
                   <p className="text-xs text-slate-500">
@@ -1214,9 +1251,7 @@ export default function DespesaModal({
                                   type="date"
                                   value={parcela.data_vencimento}
                                   onChange={(e) => {
-                                    const novasParcelas = [...parcelas];
-                                    novasParcelas[index].data_vencimento = e.target.value;
-                                    setParcelas(novasParcelas);
+                                    mudarParcela(index, { data_vencimento: e.target.value });
                                   }}
                                   className="h-9 text-sm mt-1"
                                 />
@@ -1227,9 +1262,9 @@ export default function DespesaModal({
                                   type="number"
                                   value={parcela.valor}
                                   onChange={(e) => {
-                                    const novasParcelas = [...parcelas];
-                                    novasParcelas[index].valor = parseFloat(e.target.value) || 0;
-                                    setParcelas(novasParcelas);
+                                    mudarParcela(index, {
+                                      valor: parseFloat(e.target.value) || 0,
+                                    });
                                   }}
                                   className="h-9 text-sm mt-1"
                                   step="0.01"
@@ -1241,12 +1276,17 @@ export default function DespesaModal({
                                   type="date"
                                   value={parcela.data_pagamento || ""}
                                   onChange={(e) => {
-                                    const novasParcelas = [...parcelas];
-                                    novasParcelas[index].data_pagamento = e.target.value;
-                                    setParcelas(novasParcelas);
+                                    mudarParcela(index, { data_pagamento: e.target.value });
                                   }}
                                   className="h-9 text-sm mt-1"
-                                  disabled={parcela.status !== "pago"}
+                                  // na edição o pagamento só muda pelos botões "Pagar"/"Pago" (vai
+                                  // ao extrato na hora): a data digitada aqui nunca era gravada
+                                  disabled={!!selectedItem?.id || !isStatusPago(parcela.status)}
+                                  title={
+                                    selectedItem?.id && isStatusPago(parcela.status)
+                                      ? "Para mudar a data, clique em Pago para desfazer e pague de novo com a data certa"
+                                      : undefined
+                                  }
                                 />
                               </div>
                               <div className="col-span-2 flex items-end">
@@ -1401,7 +1441,12 @@ export default function DespesaModal({
 
             {/* Botões Principais */}
             <div className="flex gap-3">
-              <Button variant="outline" onClick={() => setShowModal(false)} className="flex-1">
+              <Button
+                variant="outline"
+                onClick={() => setShowModal(false)}
+                disabled={salvando}
+                className="flex-1"
+              >
                 Cancelar
               </Button>
               {selectedItem && (
@@ -1464,7 +1509,9 @@ export default function DespesaModal({
                 </Button>
               )}
               <Button
+                disabled={salvando}
                 onClick={async () => {
+                  if (salvandoRef.current) return;
                   // Diz QUAL campo obrigatório falta, em vez de um botão morto
                   // (antes o botão ficava disabled e o clique não fazia nada → o
                   // usuário via "não salvou" sem entender o porquê).
@@ -1475,6 +1522,10 @@ export default function DespesaModal({
                   if (!form.conta_id) faltando.push("Conta");
                   if (enviandoAnexos > 0) {
                     alert("Aguarde terminar o envio do anexo e clique em Salvar de novo.");
+                    return;
+                  }
+                  if (lendoDocumento) {
+                    alert("Aguarde terminar a leitura do documento e clique em Salvar de novo.");
                     return;
                   }
                   if (faltando.length > 0) {
@@ -1508,6 +1559,8 @@ export default function DespesaModal({
                     );
                     return;
                   }
+                  salvandoRef.current = true;
+                  setSalvando(true);
                   try {
                     await salvarDadosBancariosSeMudou();
                     await handleSave({
@@ -1523,11 +1576,14 @@ export default function DespesaModal({
                         (err?.message || String(err)) +
                         "\n\nNada foi gravado. Tente de novo; se persistir, me mande este texto."
                     );
+                  } finally {
+                    salvandoRef.current = false;
+                    setSalvando(false);
                   }
                 }}
                 className="bg-red-600 hover:bg-red-700 flex-1"
               >
-                Salvar Despesa
+                {salvando ? "Salvando..." : "Salvar Despesa"}
               </Button>
             </div>
           </div>
@@ -1788,9 +1844,27 @@ export default function DespesaModal({
                 setParcelas(novasParcelas);
               }
             } else {
-              // Pagamento normal da despesa inteira
+              // Pagamento normal da despesa inteira (já gravado pelo ModalPagamento)
               setShowModalPagamento(false);
               setShowModal(false);
+              // a tela dizia "Comprovante anexado" e o arquivo não ficava na despesa
+              if (comprovanteUrl && despesaPagamento?.id) {
+                try {
+                  await sigo.entities.TransacaoAnexo.create({
+                    empresa_id: empresaAtiva.id,
+                    transacao_id: despesaPagamento.id,
+                    nome: "Comprovante de Pagamento",
+                    url: comprovanteUrl,
+                    tipo: "comprovante",
+                  });
+                } catch (err) {
+                  alert(
+                    "O pagamento foi registrado, mas o comprovante não foi anexado: " +
+                      (err?.message || err) +
+                      "\n\nAbra a despesa e envie o comprovante de novo."
+                  );
+                }
+              }
               onReload();
             }
           }}

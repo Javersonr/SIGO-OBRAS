@@ -57,9 +57,10 @@ import { normalizarTexto } from "./busca";
 import { isStatusPago, isStatusPendente, normalizeStatus } from "./financeiro-utils";
 export { normalizarTexto };
 
-// Vencido = vencimento ANTES de hoje (vencer hoje ainda não é atraso).
+// Vencido = vencimento ANTES de hoje (vencer hoje ainda não é atraso). Sem vencimento (ex.: a
+// retenção de medição) não há atraso: mesma regra do cartão "Atrasados" (estaVencido).
 function vencido(t, hoje) {
-  const ref = t.data_vencimento || t.data;
+  const ref = t.data_vencimento;
   if (!ref) return false;
   const inicioHoje = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
   return parseDataLocal(ref) < inicioHoje;

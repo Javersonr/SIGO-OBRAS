@@ -157,12 +157,12 @@ export default function DespesasTab({
   const [numeroParcelas, setNumeroParcelas] = useState(1);
   const [parcelas, setParcelas] = useState([]);
   const [anexos, setAnexos] = useState([]);
-  // true só depois que a lista de anexos DESTA edição veio do banco. É ESTADO (não ref) para chegar
+  // ids dos anexos que vieram do banco NESTA edição (null = ainda não vieram). É ESTADO (não ref) para chegar
   // ao handleSave junto com `anexos`, na mesma renderização: o salvar usa a lista do clique e não
-  // pode misturá-la com um sinal que mudou depois. Falha ou carga em andamento = false: a lista do
+  // pode misturá-la com um sinal que mudou depois. Falha ou carga em andamento = null: a lista do
   // formulário está vazia por falta de dados e o salvar não pode tomar isso por "retirou tudo"
   // (a remoção de anexos gravados é pulada; os novos continuam sendo criados).
-  const [anexosCarregados, setAnexosCarregados] = useState(false);
+  const [anexosCarregados, setAnexosCarregados] = useState(null);
   // Bloqueia clique duplo no toggle de status (criava 2 ExtratoBancario).
   const [togglingIds, setTogglingIds] = useState(() => new Set());
 
@@ -847,7 +847,7 @@ export default function DespesasTab({
     setSelectedItem(item);
     anexosFormRef.current = item?.id ?? null;
     sessaoFormRef.current += 1;
-    setAnexosCarregados(false);
+    setAnexosCarregados(null);
 
     if (item) {
       setForm({
@@ -879,7 +879,8 @@ export default function DespesasTab({
       if (item.parcelado && item.parcelas) {
         const parcelasCarregadas = safeParseJSON(item.parcelas, null);
         if (Array.isArray(parcelasCarregadas)) {
-          setParcelas(parcelasCarregadas);
+          // cópia: o JSON que já vem como objeto é o MESMO da lista de despesas
+          setParcelas(parcelasCarregadas.map((p) => ({ ...p })));
           setNumeroParcelas(parcelasCarregadas.length);
         } else {
           setNumeroParcelas(1);
@@ -935,12 +936,12 @@ export default function DespesasTab({
       // lista e sinal no mesmo lote (React 18); os anexos novos que o usuário já acrescentou
       // enquanto a consulta corria (upload, "Ler documento") não são descartados
       setAnexos((prev) => mesclarAnexosCarregados(carregados, prev));
-      setAnexosCarregados(true);
+      setAnexosCarregados(carregados.map((a) => a.id));
     } catch (err) {
       if (anexosFormRef.current === transacaoId) {
         console.error("[DespesasTab] erro ao carregar anexos:", err);
         setAnexos((prev) => mesclarAnexosCarregados([], prev));
-        setAnexosCarregados(false);
+        setAnexosCarregados(null);
         toast.error("Não foi possível carregar os anexos desta despesa");
       }
     }
@@ -950,7 +951,7 @@ export default function DespesasTab({
     // Sinal do clique: `anexos` e `anexosCarregados` são da mesma renderização e o salvar só usa
     // este valor. Não ler o estado/ref de novo depois de um await: uma carga que termina no meio
     // do salvar mudaria o sinal sem mudar a lista e apagaria os anexos gravados.
-    const listaCarregada = anexosCarregados;
+    const idsCarregados = anexosCarregados;
 
     if (!form.valor || !form.data_vencimento || !form.conta_id || !form.descricao) {
       alert(
@@ -1069,7 +1070,7 @@ export default function DespesasTab({
       const { remover, criar, remocaoPulada } = planejarSincronizacaoAnexos(
         anexosExistentes,
         anexos,
-        { listaCarregada }
+        { listaCarregada: idsCarregados !== null, idsCarregados }
       );
       if (remocaoPulada) {
         toast.warning("Os anexos anteriores não puderam ser conferidos; nenhum foi removido");
@@ -1218,25 +1219,29 @@ export default function DespesasTab({
           }
         }
 
+        let avisoMarca = "";
         if (sucesso > 0) {
-          // o estoque já entrou: se esta marca falhar, não pode virar "Nada foi gravado" (salvar de
-          // novo lançaria as entradas em dobro)
-          try {
-            await sigo.entities.TransacaoFinanceira.update(transacaoSalva.id, {
+          // o estoque já entrou: se esta marca falhar, não pode virar "Nada foi gravado" nem
+          // "entrada parcial" (lançar de novo dobraria o estoque)
+          const marcar = () =>
+            sigo.entities.TransacaoFinanceira.update(transacaoSalva.id, {
               gerou_entrada_estoque: true,
             });
+          try {
+            await marcar().catch(marcar);
           } catch (err) {
             console.error("[DespesasTab] entrada de estoque sem a marca na despesa:", err);
-            erros.push(`marcar a despesa como lançada no estoque: ${err?.message || err}`);
+            avisoMarca =
+              "\n\n⚠️ Só a marcação na despesa falhou. Não lance os itens desta nota de novo: o estoque já entrou.";
           }
         }
 
         if (erros.length > 0) {
           alert(
-            `Entrada de estoque parcial: ${sucesso}/${itensAssociaveis.length} OK.\n\nErros:\n${erros.join("\n")}`
+            `Entrada de estoque parcial: ${sucesso}/${itensAssociaveis.length} OK.\n\nErros:\n${erros.join("\n")}${avisoMarca}`
           );
         } else if (sucesso > 0) {
-          alert(`✅ ${sucesso} entrada(s) de estoque registrada(s) com sucesso.`);
+          alert(`✅ ${sucesso} entrada(s) de estoque registrada(s) com sucesso.${avisoMarca}`);
         }
       }
     }

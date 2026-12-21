@@ -77,6 +77,13 @@ describe("planejarSincronizacaoAnexos", () => {
     expect(plano.remover).toEqual(["a1"]);
   });
 
+  it("anexo incluído por outra pessoa com o formulário aberto não é removido", () => {
+    const plano = planejarSincronizacaoAnexos([gravadoNota, gravadoFoto], [], {
+      idsCarregados: ["a1"],
+    });
+    expect(plano).toEqual({ remover: ["a1"], criar: [], remocaoPulada: false });
+  });
+
   it("sem tipo grava 'comprovante'", () => {
     const plano = planejarSincronizacaoAnexos(
       [],

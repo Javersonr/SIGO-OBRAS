@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { sigo, refDoStorage } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
+import { isStatusPago } from "@/lib/financeiro-utils";
 import {
   acrescentarAnexoPronto,
   refDoUpload,
@@ -38,7 +39,8 @@ export default function ReconciliacaoComDespesaModal({
   const [carregando, setCarregando] = useState(true);
   // Despesa já criada por um salvar que falhou depois (anexo ou vínculo): o próximo "Salvar"
   // continua nela. Antes a tela dizia "Nada foi gravado" e salvar de novo duplicava a despesa.
-  const criadaRef = useRef({ preLancamentoId: null, id: null, urls: new Set() });
+  // `anexos`: url → id do que este formulário gravou (null = já estava na despesa).
+  const criadaRef = useRef({ preLancamentoId: null, id: null, anexos: new Map() });
 
   // Dados extraídos do pré-lançamento
   const dados = React.useMemo(
@@ -166,7 +168,7 @@ export default function ReconciliacaoComDespesaModal({
     const fornecedor = fornecedores.find((f) => f.id === form.fornecedor_id);
 
     if (criadaRef.current.preLancamentoId !== preLancamento.id) {
-      criadaRef.current = { preLancamentoId: preLancamento.id, id: null, urls: new Set() };
+      criadaRef.current = { preLancamentoId: preLancamento.id, id: null, anexos: new Map() };
     }
     const criada = criadaRef.current;
 
@@ -193,9 +195,32 @@ export default function ReconciliacaoComDespesaModal({
       pre_lancamento_id: preLancamento.id,
     };
 
+    // Janela fechada e reaberta depois da falha: a despesa já está no banco, ligada a este
+    // pré-lançamento. Reaproveita em vez de criar outra.
+    if (!criada.id) {
+      const [existente] = await sigo.entities.TransacaoFinanceira.filter({
+        empresa_id: preLancamento.empresa_id,
+        pre_lancamento_id: preLancamento.id,
+      });
+      if (existente) {
+        const gravados = await sigo.entities.TransacaoAnexo.filter({
+          empresa_id: preLancamento.empresa_id,
+          transacao_id: existente.id,
+        });
+        gravados.forEach((a) => criada.anexos.set(a.url, null));
+        criada.id = existente.id;
+        criada.paga = isStatusPago(existente.status);
+      }
+    }
+
     // Criar a despesa (ou atualizar a que o salvar anterior já criou)
     if (criada.id) {
-      await sigo.entities.TransacaoFinanceira.update(criada.id, campos);
+      const { status, data_pagamento, ...semBaixa } = campos;
+      await sigo.entities.TransacaoFinanceira.update(
+        criada.id,
+        // paga nesse meio tempo: conciliar não pode estornar o pagamento
+        criada.paga ? semBaixa : { ...semBaixa, status, data_pagamento }
+      );
     } else {
       criada.id = (await sigo.entities.TransacaoFinanceira.create(campos)).id;
     }
@@ -203,15 +228,21 @@ export default function ReconciliacaoComDespesaModal({
     try {
       // Salvar anexos
       for (const anexo of anexos) {
-        if (criada.urls.has(anexo.url)) continue;
-        await sigo.entities.TransacaoAnexo.create({
+        if (criada.anexos.has(anexo.url)) continue;
+        const gravado = await sigo.entities.TransacaoAnexo.create({
           empresa_id: preLancamento.empresa_id,
           transacao_id: criada.id,
           nome: anexo.nome,
           url: anexo.url,
           tipo: anexo.tipo || "comprovante",
         });
-        criada.urls.add(anexo.url);
+        criada.anexos.set(anexo.url, gravado.id);
+      }
+      // gravado na tentativa anterior e retirado da lista depois
+      for (const [url, id] of [...criada.anexos]) {
+        if (!id || anexos.some((a) => a.url === url)) continue;
+        await sigo.entities.TransacaoAnexo.delete(id);
+        criada.anexos.delete(url);
       }
 
       // Atualizar pré-lançamento como Conciliado e linkar à transação

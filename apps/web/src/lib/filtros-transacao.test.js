@@ -165,6 +165,11 @@ describe("filtrarTransacoes", () => {
     expect(descr("pago")).toEqual(["D", "E"]);
   });
 
+  it("'Atrasado' não inclui lançamento sem vencimento (igual ao cartão Atrasados)", () => {
+    const retencao = { descricao: "Retencao 5%", status: "pendente", data: "2026-01-01" };
+    expect(filtrarTransacoes([retencao], { status: "atrasado" }, { hoje: HOJE })).toEqual([]);
+  });
+
   it("'Atrasado' = não pago e vencido antes de hoje, mesmo gravado como em_aberto", () => {
     const lote = [
       { descricao: "vencida em aberto", status: "em_aberto", data_vencimento: "2026-06-14" },

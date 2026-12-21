@@ -25,9 +25,12 @@ import {
  * preenche o formulário para o usuário conferir. Erro → toast; o formulário
  * fica como estava.
  *
- * @param {{ tipo: "despesa" | "receita", onLido: Function, disabled?: boolean, className?: string }} props
+ * onOcupado(true/false), opcional: avisa o pai enquanto o arquivo sobe e é lido, para ele não salvar
+ * nem fechar o formulário no meio (o documento seria descartado).
+ *
+ * @param {{ tipo: "despesa" | "receita", onLido: Function, onOcupado?: Function, disabled?: boolean, className?: string }} props
  */
-export default function LerDocumentoButton({ tipo, onLido, disabled, className }) {
+export default function LerDocumentoButton({ tipo, onLido, onOcupado, disabled, className }) {
   const inputRef = useRef(null);
   const [etapa, setEtapa] = useState(null); // null | "enviando" | "lendo"
 
@@ -42,6 +45,11 @@ export default function LerDocumentoButton({ tipo, onLido, disabled, className }
       vivo.current = false;
     };
   }, []);
+
+  const ocupado = etapa !== null;
+  useEffect(() => {
+    onOcupado?.(ocupado);
+  }, [ocupado, onOcupado]);
 
   const enviar = async (arquivo, destino) => {
     setEtapa("enviando");
@@ -110,7 +118,6 @@ export default function LerDocumentoButton({ tipo, onLido, disabled, className }
     toast.success("Documento lido — confira os campos antes de salvar.");
   };
 
-  const ocupado = etapa !== null;
   return (
     <>
       <input

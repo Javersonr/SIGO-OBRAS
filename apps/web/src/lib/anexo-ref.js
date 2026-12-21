@@ -82,12 +82,20 @@ export function acrescentarAnexoPronto(lista, anexo) {
  * `listaCarregada: false` = a lista do formulário não veio do banco (a consulta ao abrir a edição falhou
  * ou ainda não terminou): então "não está na lista" não quer dizer "foi retirado". Nada é removido, os
  * anexos novos continuam sendo criados, e `remocaoPulada` avisa que havia o que remover (para o toast).
+ *
+ * `idsCarregados` = os anexos que o formulário recebeu do banco ao abrir. Um id que está no banco e não
+ * nesta lista foi incluído depois, por outra pessoa ou pelo agente do WhatsApp: fica.
  */
-export function planejarSincronizacaoAnexos(existentes, anexos, { listaCarregada = true } = {}) {
+export function planejarSincronizacaoAnexos(
+  existentes,
+  anexos,
+  { listaCarregada = true, idsCarregados = null } = {}
+) {
   const lista = anexos || [];
   const candidatos = (existentes || [])
     .filter((e) => !String(e?.url || "").includes("/recibos/recibo-quitado-"))
     .filter((e) => !lista.some((a) => a?.id === e.id))
+    .filter((e) => !idsCarregados || idsCarregados.includes(e.id))
     .map((e) => e.id);
   const criar = lista
     .filter((a) => !a?.id)

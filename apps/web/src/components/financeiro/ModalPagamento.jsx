@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,9 +30,13 @@ export default function ModalPagamento({
   const [uploading, setUploading] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
+  // comprovante que termina de subir depois que a janela foi reaberta para outro pagamento: descarta
+  const aberturaRef = useRef(0);
+
   // reinicia A CADA abertura (antes só na 1ª: a despesa seguinte herdava a
   // data e o comprovante da anterior)
   useEffect(() => {
+    aberturaRef.current += 1;
     if (open) {
       setDataPagamento(despesa?._parcela?.data_pagamento || hojeLocalISO());
       setFormaPagamento(despesa?.forma_pagamento || "");
@@ -45,15 +49,17 @@ export default function ModalPagamento({
   const handleUploadComprovante = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const abertura = aberturaRef.current;
     setUploading(true);
     try {
       // guarda a REFERÊNCIA "bucket/path" (assinada na hora de abrir, não expira)
       const { bucket, path } = await sigo.integrations.Core.UploadFile({ file });
+      if (aberturaRef.current !== abertura) return;
       setComprovanteUrl(bucket && path ? `${bucket}/${path}` : "");
     } catch (err) {
-      alert("Erro ao fazer upload: " + err.message);
+      if (aberturaRef.current === abertura) alert("Erro ao fazer upload: " + err.message);
     } finally {
-      setUploading(false);
+      if (aberturaRef.current === abertura) setUploading(false);
     }
   };
 
@@ -246,7 +252,8 @@ export default function ModalPagamento({
           </Button>
           <Button
             onClick={handleConfirmar}
-            disabled={!dataPagamento || salvando}
+            // com o comprovante ainda subindo, confirmar gravava o pagamento sem ele
+            disabled={!dataPagamento || salvando || uploading}
             className="flex-1 bg-green-600 hover:bg-green-700"
           >
             <CheckCircle2 className="w-4 h-4 mr-2" />

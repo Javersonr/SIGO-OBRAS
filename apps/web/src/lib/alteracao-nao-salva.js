@@ -7,9 +7,8 @@
  */
 
 /**
- * O que o usuário edita nas parcelas (quantidade, vencimento e valor), em texto. Precisa ser uma
- * cópia: os campos alteram o objeto da parcela no lugar. O pagamento fica de fora — ele é gravado
- * na hora, parcela a parcela, sem passar pelo "Salvar".
+ * O que o usuário edita nas parcelas (quantidade, vencimento e valor), em texto. O
+ * pagamento fica de fora — na edição ele é gravado na hora, parcela a parcela, sem o "Salvar".
  */
 export function assinaturaDasParcelas(parcelas) {
   return JSON.stringify(
