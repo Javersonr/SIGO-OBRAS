@@ -32,6 +32,7 @@ import {
   PROMPTS_HABILITACAO,
 } from "./ferramentas-habilitacao.ts";
 import { FERRAMENTAS_DOCUMENTOS } from "./ferramentas-documentos.ts";
+import { comTravaDeObra } from "./trava-obra.ts";
 
 export { resultadoJson } from "./registro.ts";
 
@@ -118,7 +119,8 @@ export const FERRAMENTAS: Ferramenta[] = [
   ...FERRAMENTAS_ACERVO,
   ...FERRAMENTAS_ORCAMENTO,
   ...DA_HABILITACAO,
-];
+  // quem grava em oportunidade recusa a que já virou obra
+].map(comTravaDeObra);
 
 export const INSTRUCOES: string = [
   ...INSTRUCOES_BASE,

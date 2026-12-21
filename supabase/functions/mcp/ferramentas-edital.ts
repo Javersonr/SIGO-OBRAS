@@ -17,7 +17,7 @@ import {
   textoCurto,
   uuidOuNull,
 } from "../_shared/conector/entrada.ts";
-import { linkOportunidade } from "../_shared/conector/recurso.ts";
+import { linkOportunidade, LINK_PROJETOS } from "../_shared/conector/recurso.ts";
 import { carregarAcervo, garantirIds, hojeBR } from "../_shared/edital/acervo.ts";
 import { atendeParaConector, valoresEconomicos } from "../_shared/edital/atende-conector.ts";
 import {
@@ -69,6 +69,7 @@ export const COLUNAS_PERFIL_ECONOMICO =
 const COLUNAS_OBTER = [
   "id",
   "status_nome",
+  "arquivado",
   "alertar_prazos",
   "edital_analise",
   ...COLUNAS_OPORTUNIDADE_EDITAL,
@@ -176,7 +177,7 @@ const OBTER_OPORTUNIDADE: Ferramenta = {
     name: "obter_oportunidade",
     title: "Ler oportunidade",
     description:
-      'Lê uma oportunidade desta empresa: campos da licitação, a análise do edital gravada (com os ids das exigências op1, pr1, ec1, rg1…), o "Atende?" atual (sem valores econômicos da empresa) e os arquivos anexados, dizendo se o texto de cada PDF já pode ser lido com ler_edital_anexado.',
+      'Lê uma oportunidade desta empresa: campos da licitação, se está arquivada e se já virou obra, a análise do edital gravada (com os ids das exigências op1, pr1, ec1, rg1…), o "Atende?" atual (sem valores econômicos da empresa) e os arquivos anexados, dizendo se o texto de cada PDF já pode ser lido com ler_edital_anexado.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -198,6 +199,7 @@ const OBTER_OPORTUNIDADE: Ferramenta = {
         : null;
     const valores = atende ? valoresEconomicos(await perfilEconomico(db)) : [];
 
+    const obra = await db.obraDaOportunidade(id);
     const arquivos = await linhas<Obj>(
       db
         .ler("arquivo_oportunidade", "id, nome, categoria, pasta, tipo, tamanho")
@@ -225,6 +227,9 @@ const OBTER_OPORTUNIDADE: Ferramenta = {
       id,
       link: linkOportunidade(id),
       status_nome: op.status_nome ?? null,
+      arquivado: op.arquivado === true,
+      // a obra que nasceu desta oportunidade: o que for gravado aqui não chega a ela
+      obra: obra ? { nome: obra.nome, status: obra.status_nome, link: LINK_PROJETOS } : null,
       alertar_prazos: op.alertar_prazos === true,
     };
     for (const c of COLUNAS_OPORTUNIDADE_EDITAL) oportunidade[c] = op[c] ?? null;

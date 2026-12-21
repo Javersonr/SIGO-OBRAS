@@ -14,6 +14,8 @@
  *   confere antes que ele é da pasta `<empresa_id>/` e, se não for, lança sem chamar o Storage. O
  *   confinamento não depende de cada ferramenta lembrar; mesmo assim, toda ref vinda do banco passa
  *   por `caminhoDaEmpresa` (arquivo-servidor.ts), que também confere o bucket.
+ * - `obraDaOportunidade()` lê só o nome e o status da obra que nasceu de uma oportunidade (public.projeto não está na
+ *   lista: as ferramentas não leem nem gravam obra).
  * - `empresa()` lê só a linha da própria empresa da chave em public.empresa (a tabela não está na
  *   lista: nenhum outro método a alcança).
  *
@@ -76,10 +78,19 @@ export class ErroCamada extends Error {
   }
 }
 
+/** A obra que nasceu de uma oportunidade (o "Ganho"). */
+export interface ObraDaOportunidade {
+  id: string;
+  nome: string;
+  status_nome: string | null;
+}
+
 export interface CamadaEmpresa {
   readonly empresaId: string;
   /** A linha da própria empresa da chave em public.empresa (null se ela sumiu). Só leitura. */
   empresa<T = Record<string, unknown>>(colunas: string): Promise<T | null>;
+  /** A obra que nasceu desta oportunidade, ou null (não virou obra, é de outra empresa ou o id não é UUID). Só leitura. */
+  obraDaOportunidade(oportunidadeId: string): Promise<ObraDaOportunidade | null>;
   /** select(colunas) já com .eq("empresa_id", empresaId) e, se a tabela tiver, .is("deleted_at", null). */
   ler(tabela: TabelaDaEmpresa, colunas: string, opcoes?: { incluirExcluidos?: boolean }): Consulta;
   /** Todas as linhas, paginando de 1000 em 1000 (.order("id").range); `filtrar` acrescenta filtros. Lança ErroCamada("banco") se passar de `limite`. */
@@ -199,6 +210,22 @@ export function camadaDaEmpresa(admin: Admin, empresaId: string): CamadaEmpresa 
           .is("deleted_at", null)
           .maybeSingle()
       );
+    },
+
+    async obraDaOportunidade(oportunidadeId: string): Promise<ObraDaOportunidade | null> {
+      if (typeof oportunidadeId !== "string" || !UUID.test(oportunidadeId)) return null;
+      // uma oportunidade pode ter gerado mais de uma obra: a primeira basta para saber que virou
+      const obras = dadosOuErro<ObraDaOportunidade[]>(
+        await admin
+          .from("projeto")
+          .select("id, nome, status_nome")
+          .eq("empresa_id", empresa)
+          .eq("oportunidade_origem_id", oportunidadeId.toLowerCase())
+          .is("deleted_at", null)
+          .order("created_at", { ascending: true })
+          .limit(1)
+      );
+      return obras?.[0] ?? null;
     },
 
     async lerTodos<T = Record<string, unknown>>(

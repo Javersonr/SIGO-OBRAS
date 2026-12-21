@@ -337,8 +337,30 @@ test("obter_oportunidade: sem análise e sem arquivos não lê o perfil nem o te
   assert.deepEqual(estrutura(r).arquivos, []);
   assert.deepEqual(
     fake.chamadas.map((c) => c.tabela),
-    ["oportunidade", "arquivo_oportunidade"]
+    ["oportunidade", "projeto", "arquivo_oportunidade"]
   );
+  const op = estrutura(r).oportunidade as Record<string, unknown>;
+  assert.deepEqual([op.arquivado, op.obra], [false, null]);
+});
+
+test("obter_oportunidade: mostra que está arquivada e qual obra nasceu dela", async () => {
+  const { deps } = montar((c) => {
+    if (c.tabela === "oportunidade") {
+      return { data: { ...OPS[0], edital_analise: null, arquivado: true } };
+    }
+    if (c.tabela === "projeto") {
+      return { data: [{ id: OP_B, nome: "Obra Teste", status_nome: "Em andamento" }] };
+    }
+    return undefined;
+  });
+  const r = await ferramenta("obter_oportunidade").executar({ oportunidade_id: OP_A }, deps);
+  const op = estrutura(r).oportunidade as Record<string, unknown>;
+  assert.equal(op.arquivado, true);
+  assert.deepEqual(op.obra, {
+    nome: "Obra Teste",
+    status: "Em andamento",
+    link: "https://www.sigoobras.com.br/Projetos",
+  });
 });
 
 // ─── T9: criar_ou_atualizar_oportunidade, registrar_atende, adicionar_nota ──
