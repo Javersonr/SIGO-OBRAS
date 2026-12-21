@@ -7,6 +7,7 @@ import OrdemServicoEditorPanel from "./OrdemServicoEditorPanel";
 import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { escaparHtml } from "@/lib/html-seguro";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function VisualizarOrdemServicoModal({
   open,
@@ -258,9 +259,7 @@ export default function VisualizarOrdemServicoModal({
                     <div>CPF: {funcionario.cpf || ""}</div>
                     <div>
                       DATA:{" "}
-                      {funcionario.data_admissao
-                        ? format(new Date(funcionario.data_admissao), "dd/MM/yyyy")
-                        : ""}
+                      {funcionario.data_admissao ? formatarDataBR(funcionario.data_admissao) : ""}
                     </div>
                   </div>
                 </div>

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Calendar, Clock, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 export default function AgendarManutencaoModal({ open, onOpenChange, ferramenta, onSave }) {
   const { empresaAtiva } = useEmpresa();
@@ -118,7 +119,7 @@ export default function AgendarManutencaoModal({ open, onOpenChange, ferramenta,
               <p className="font-semibold text-amber-900">Próxima Manutenção</p>
             </div>
             <p className="text-2xl font-bold text-amber-700">
-              {new Date(proximaData).toLocaleDateString("pt-BR", {
+              {dataPorExtenso(proximaData, {
                 day: "2-digit",
                 month: "long",
                 year: "numeric",

@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import RelatorioObra from "@/components/cliente/RelatorioObra";
 import ImgPortal, { LogoEmpresa } from "@/components/cliente/ImgPortal";
 import AnexoViewer from "@/components/shared/AnexoViewer";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 export default function ClientePortal() {
   const [loading, setLoading] = useState(true);
@@ -669,7 +670,7 @@ export default function ClientePortal() {
                         </div>
                         <div className="flex-1">
                           <h4 className="font-semibold text-slate-800">
-                            {new Date(diario.data).toLocaleDateString("pt-BR", {
+                            {dataPorExtenso(diario.data, {
                               weekday: "long",
                               year: "numeric",
                               month: "long",

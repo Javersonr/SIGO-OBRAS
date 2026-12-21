@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import KpiCard from "./KpiCard";
 import ExportButtons, { exportarCSV, exportarPDF } from "./ExportButtons";
+import { estaVencido } from "@/lib/financeiro-utils";
+import { lerData, noPeriodo } from "@/lib/data-calendario";
 
 const CORES_REC = "#10b981";
 const CORES_DESP = "#ef4444";
@@ -58,19 +60,9 @@ export default function RelatorioFinanceiro({ empresaId, filtros }) {
   }, [empresaId]);
 
   const dadosFiltrados = useMemo(() => {
-    return transacoes.filter((t) => {
-      if (
-        filtros?.dataInicio &&
-        new Date(t.data_vencimento || t.created_date) < new Date(filtros.dataInicio)
-      )
-        return false;
-      if (
-        filtros?.dataFim &&
-        new Date(t.data_vencimento || t.created_date) > new Date(filtros.dataFim)
-      )
-        return false;
-      return true;
-    });
+    return transacoes.filter((t) =>
+      noPeriodo(t.data_vencimento || t.created_date, filtros?.dataInicio, filtros?.dataFim)
+    );
   }, [transacoes, filtros]);
 
   const kpis = useMemo(() => {
@@ -87,9 +79,7 @@ export default function RelatorioFinanceiro({ empresaId, filtros }) {
     ).length;
     const atrasadas = dadosFiltrados.filter((t) => {
       if (!t.data_vencimento) return false;
-      return (
-        new Date(t.data_vencimento) < new Date() && t.status !== "Pago" && t.status !== "Recebido"
-      );
+      return estaVencido(t.data_vencimento) && t.status !== "Pago" && t.status !== "Recebido";
     }).length;
     return { totalReceitas, totalDespesas, saldo, pagas, pendentes, atrasadas };
   }, [dadosFiltrados]);
@@ -97,7 +87,7 @@ export default function RelatorioFinanceiro({ empresaId, filtros }) {
   const porMes = useMemo(() => {
     const map = {};
     dadosFiltrados.forEach((t) => {
-      const d = new Date(t.data_vencimento || t.created_date);
+      const d = lerData(t.data_vencimento || t.created_date);
       const key = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getFullYear()).slice(2)}`;
       if (!map[key]) map[key] = { mes: key, receitas: 0, despesas: 0 };
       if (t.tipo === "Receita") map[key].receitas += t.valor || 0;

@@ -16,6 +16,7 @@ import {
   Cell,
 } from "recharts";
 import * as XLSX from "xlsx";
+import { diasAte, lerData } from "@/lib/data-calendario";
 
 const CORES = ["#ef4444", "#f59e0b", "#10b981", "#3b82f6"];
 
@@ -32,9 +33,8 @@ export default function VencimentosContratos({ projetos = [] }) {
   const vencimentos = useMemo(() => {
     return projetosComContrato
       .map((p) => {
-        const dataVenc = new Date(p.data_vencimento_contrato);
-        dataVenc.setHours(0, 0, 0, 0);
-        const diasRestantes = Math.ceil((dataVenc - hoje) / (1000 * 60 * 60 * 24));
+        const dataVenc = lerData(p.data_vencimento_contrato);
+        const diasRestantes = diasAte(dataVenc, hoje);
 
         let status = "vigente";
         if (diasRestantes < 0) status = "vencido";

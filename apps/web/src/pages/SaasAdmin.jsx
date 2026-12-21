@@ -31,6 +31,7 @@ import UsuarioEmpresaModal from "@/components/saas/UsuarioEmpresaModal";
 import GruposEmpresariaisTab from "@/components/saas/GruposEmpresariaisTab";
 import ExportacaoDadosTab from "@/components/saas/ExportacaoDadosTab";
 import IntegracoesTab from "@/components/saas/IntegracoesTab";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const statusColors = {
   Ativa: "bg-green-100 text-green-700",
@@ -1065,9 +1066,7 @@ export default function SaasAdmin() {
                     <TableRow key={b.id}>
                       <TableCell>{b.empresa_nome}</TableCell>
                       <TableCell>{formatCurrency(b.valor)}</TableCell>
-                      <TableCell>
-                        {new Date(b.data_vencimento).toLocaleDateString("pt-BR")}
-                      </TableCell>
+                      <TableCell>{formatarDataBR(b.data_vencimento)}</TableCell>
                       <TableCell>
                         <Badge className={statusColors[b.status]}>{b.status}</Badge>
                       </TableCell>

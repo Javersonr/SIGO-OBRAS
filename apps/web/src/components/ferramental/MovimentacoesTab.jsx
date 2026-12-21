@@ -17,8 +17,6 @@ import {
   Upload,
 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import MovimentacaoModal from "./MovimentacaoModal";
 import { gerarReciboMovimentacao } from "./ReciboMovimentacao";
@@ -37,6 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function MovimentacoesTab({ empresaAtiva }) {
   const [movimentacoes, setMovimentacoes] = useState([]);
@@ -528,9 +527,7 @@ export default function MovimentacoesTab({ empresaAtiva }) {
                       onCheckedChange={() => handleToggleSelect(mov.id)}
                     />
                   </TableCell>
-                  <TableCell className="text-sm">
-                    {format(new Date(mov.data_movimentacao), "dd/MM/yyyy", { locale: ptBR })}
-                  </TableCell>
+                  <TableCell className="text-sm">{formatarDataBR(mov.data_movimentacao)}</TableCell>
                   <TableCell>
                     <div className="text-xs text-slate-500">{mov.ferramenta_codigo}</div>
                     <div className="font-medium text-sm">{mov.ferramenta_descricao}</div>

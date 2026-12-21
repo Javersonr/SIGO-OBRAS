@@ -14,6 +14,7 @@ import {
 import SheetModalComponent from "@/components/ui/sheet-modal";
 import { ChevronLeft, Link2, SkipForward, FileText, Wrench } from "lucide-react";
 import { toast } from "sonner";
+import { formatarDataBR, estaVencido } from "@/lib/financeiro-utils";
 
 export default function VincularMassaCarrosselModal({
   open,
@@ -132,8 +133,7 @@ export default function VincularMassaCarrosselModal({
   }
 
   const progresso = Math.round((index / total) * 100);
-  const laudoVencido =
-    ferramenta.data_vencimento_laudo && new Date(ferramenta.data_vencimento_laudo) < new Date();
+  const laudoVencido = estaVencido(ferramenta.data_vencimento_laudo);
 
   return (
     <SheetModalComponent
@@ -228,7 +228,7 @@ export default function VincularMassaCarrosselModal({
                   <p
                     className={`text-sm font-medium ${laudoVencido ? "text-red-600" : "text-slate-700"}`}
                   >
-                    {new Date(ferramenta.data_vencimento_laudo).toLocaleDateString("pt-BR")}
+                    {formatarDataBR(ferramenta.data_vencimento_laudo)}
                     {laudoVencido && " ⚠️ VENCIDO"}
                   </p>
                 </div>

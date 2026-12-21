@@ -1,6 +1,8 @@
 import { jsPDF } from "jspdf";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { diasAte } from "@/lib/data-calendario";
 
 export const gerarListaFerramentalCaminhao = (caminhao, ferramentas, empresa) => {
   const doc = new jsPDF({ orientation: "landscape" });
@@ -108,13 +110,12 @@ export const gerarListaFerramentalCaminhao = (caminhao, ferramentas, empresa) =>
     let alertaLaudo = false;
     let vencido = false;
     if (ferr.data_vencimento_laudo) {
-      const dataVenc = new Date(ferr.data_vencimento_laudo);
-      const em30dias = new Date(hoje.getTime() + 30 * 24 * 60 * 60 * 1000);
-      if (dataVenc < hoje) {
+      const dias = diasAte(ferr.data_vencimento_laudo, hoje);
+      if (dias < 0) {
         vencido = true;
         doc.setFillColor(254, 226, 226); // red-100
         doc.rect(margin, y, pageW - margin * 2, rowH, "F");
-      } else if (dataVenc <= em30dias) {
+      } else if (dias <= 30) {
         alertaLaudo = true;
         doc.setFillColor(255, 251, 235); // yellow-50
         doc.rect(margin, y, pageW - margin * 2, rowH, "F");
@@ -140,7 +141,7 @@ export const gerarListaFerramentalCaminhao = (caminhao, ferramentas, empresa) =>
     if (ferr.data_vencimento_laudo) {
       if (vencido) doc.setTextColor(220, 38, 38);
       else if (alertaLaudo) doc.setTextColor(217, 119, 6);
-      doc.text(format(new Date(ferr.data_vencimento_laudo), "dd/MM/yyyy"), cols[5].x + 1, y + 4.8);
+      doc.text(formatarDataBR(ferr.data_vencimento_laudo), cols[5].x + 1, y + 4.8);
       doc.setTextColor(30, 41, 59);
     } else {
       doc.text("-", cols[5].x + 1, y + 4.8);

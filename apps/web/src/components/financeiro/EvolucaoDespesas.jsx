@@ -11,44 +11,26 @@ import {
   SelectValue,
 } from "@/components/ui/select-busca";
 import { TrendingUp, TrendingDown } from "lucide-react";
+import { despesasPagas, despesasPorMes } from "@/lib/relatorios-financeiros";
 
 export default function EvolucaoDespesas({ transacoes, categorias, versao = "real" }) {
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
   const [categoriaFiltro, setCategoriaFiltro] = useState("todas");
 
-  const dadosFiltrados = useMemo(() => {
-    let filtradas = transacoes.filter(
-      (t) =>
-        t.tipo === "despesa" && t.status === "pago" && (versao === "real" || t.numero_documento)
-    );
-
-    if (dataInicio) {
-      filtradas = filtradas.filter((t) => new Date(t.data) >= new Date(dataInicio));
-    }
-    if (dataFim) {
-      filtradas = filtradas.filter((t) => new Date(t.data) <= new Date(dataFim));
-    }
-    if (categoriaFiltro !== "todas") {
-      filtradas = filtradas.filter((t) => t.categoria_id === categoriaFiltro);
-    }
-
-    return filtradas;
-  }, [transacoes, dataInicio, dataFim, categoriaFiltro, versao]);
+  const dadosFiltrados = useMemo(
+    () =>
+      despesasPagas(transacoes, {
+        versao,
+        dataInicio,
+        dataFim,
+        categoriaId: categoriaFiltro === "todas" ? null : categoriaFiltro,
+      }),
+    [transacoes, dataInicio, dataFim, categoriaFiltro, versao]
+  );
 
   // Agrupar por mês
-  const despesasPorMes = useMemo(() => {
-    const grupos = {};
-    dadosFiltrados.forEach((t) => {
-      const mes = new Date(t.data).toLocaleDateString("pt-BR", { year: "numeric", month: "short" });
-      grupos[mes] = (grupos[mes] || 0) + (t.valor || 0);
-    });
-    return Object.entries(grupos).sort((a, b) => {
-      const [mesA] = a[0].split(" ");
-      const [mesB] = b[0].split(" ");
-      return new Date(a[0]) - new Date(b[0]);
-    });
-  }, [dadosFiltrados]);
+  const mesesComDespesa = useMemo(() => despesasPorMes(dadosFiltrados), [dadosFiltrados]);
 
   // Agrupar por categoria
   const despesasPorCategoria = useMemo(() => {
@@ -61,13 +43,13 @@ export default function EvolucaoDespesas({ transacoes, categorias, versao = "rea
   }, [dadosFiltrados]);
 
   const totalDespesas = dadosFiltrados.reduce((sum, t) => sum + (t.valor || 0), 0);
-  const mediaMensal = despesasPorMes.length > 0 ? totalDespesas / despesasPorMes.length : 0;
+  const mediaMensal = mesesComDespesa.length > 0 ? totalDespesas / mesesComDespesa.length : 0;
 
   const variacao =
-    despesasPorMes.length >= 2
-      ? ((despesasPorMes[despesasPorMes.length - 1][1] -
-          despesasPorMes[despesasPorMes.length - 2][1]) /
-          despesasPorMes[despesasPorMes.length - 2][1]) *
+    mesesComDespesa.length >= 2
+      ? ((mesesComDespesa[mesesComDespesa.length - 1][1] -
+          mesesComDespesa[mesesComDespesa.length - 2][1]) /
+          mesesComDespesa[mesesComDespesa.length - 2][1]) *
         100
       : 0;
 
@@ -77,7 +59,7 @@ export default function EvolucaoDespesas({ transacoes, categorias, versao = "rea
     );
   };
 
-  const maxValor = Math.max(...despesasPorMes.map(([_, v]) => v), 1);
+  const maxValor = Math.max(...mesesComDespesa.map(([_, v]) => v), 1);
 
   return (
     <Card>
@@ -161,7 +143,7 @@ export default function EvolucaoDespesas({ transacoes, categorias, versao = "rea
         <div>
           <h4 className="font-semibold text-slate-800 mb-3">Despesas Mensais</h4>
           <div className="space-y-2">
-            {despesasPorMes.map(([mes, valor]) => (
+            {mesesComDespesa.map(([mes, valor]) => (
               <div key={mes} className="space-y-1">
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-700">{mes}</span>

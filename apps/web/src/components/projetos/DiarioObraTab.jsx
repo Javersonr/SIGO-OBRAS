@@ -64,6 +64,7 @@ import ImgStorage from "@/components/ImgStorage";
 import { refDoUpload } from "@/lib/anexo-ref";
 import RelatorioDiarioObra from "./RelatorioDiarioObra";
 import { gerarRelatorioDiarioPDF, imprimirDiario } from "./RelatorioPDFDiario";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 export default function DiarioObraTab({
   projetoId,
@@ -1476,7 +1477,7 @@ export default function DiarioObraTab({
                       </div>
                       <div>
                         <h4 className="font-semibold text-slate-800">
-                          {new Date(diario.data).toLocaleDateString("pt-BR", {
+                          {dataPorExtenso(diario.data, {
                             weekday: "long",
                             year: "numeric",
                             month: "long",

@@ -20,6 +20,7 @@ import { gerarListaFerramentalCaminhao } from "@/components/ferramental/ListaFer
 import JSZip from "jszip";
 import { saveAs } from "file-saver";
 import MovimentacaoModal from "@/components/ferramental/MovimentacaoModal";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const STATUS_COLORS = {
   Disponível: "bg-green-100 text-green-700",
@@ -187,11 +188,7 @@ export default function EstoqueCaminhaoTab({
         }}
         className="cursor-pointer hover:bg-blue-50 px-1 py-0.5 rounded text-xs hover:text-blue-600 min-w-[40px]"
       >
-        {field === "data_vencimento_laudo"
-          ? val
-            ? new Date(val).toLocaleDateString("pt-BR")
-            : "-"
-          : val || "-"}
+        {field === "data_vencimento_laudo" ? (val ? formatarDataBR(val) : "-") : val || "-"}
       </div>
     );
   };

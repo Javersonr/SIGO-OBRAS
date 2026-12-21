@@ -19,6 +19,7 @@ import RelatorioCompras from "../components/relatorios/RelatorioCompras";
 import RelatorioEstoque from "../components/relatorios/RelatorioEstoque";
 import RelatorioFinanceiro from "../components/relatorios/RelatorioFinanceiro";
 import RelatorioSeguranca from "../components/relatorios/RelatorioSeguranca";
+import { noPeriodo } from "@/lib/data-calendario";
 
 export default function Relatorios() {
   const { empresaAtiva } = useEmpresa();
@@ -102,13 +103,8 @@ export default function Relatorios() {
   };
 
   const dadosFiltrados = React.useMemo(() => {
-    const filtrarPorData = (item) => {
-      if (!filtros.dataInicio && !filtros.dataFim) return true;
-      const data = new Date(item.created_date);
-      if (filtros.dataInicio && data < new Date(filtros.dataInicio)) return false;
-      if (filtros.dataFim && data > new Date(filtros.dataFim)) return false;
-      return true;
-    };
+    const filtrarPorData = (item) =>
+      noPeriodo(item.created_date, filtros.dataInicio, filtros.dataFim);
     return {
       oportunidades: dados.oportunidades.filter(filtrarPorData),
       projetos: dados.projetos.filter(filtrarPorData),

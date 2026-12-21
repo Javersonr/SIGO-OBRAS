@@ -24,6 +24,8 @@ import {
   Pie,
   Cell,
 } from "recharts";
+import { formatarDataBR, estaVencido } from "@/lib/financeiro-utils";
+import { diasAte, lerData } from "@/lib/data-calendario";
 
 export default function RelatorioSeguranca({ empresaId }) {
   const [loading, setLoading] = useState(true);
@@ -49,45 +51,30 @@ export default function RelatorioSeguranca({ empresaId }) {
     }
   };
 
-  const hoje = new Date();
-  const em30dias = new Date(hoje.getTime() + 30 * 24 * 60 * 60 * 1000);
+  // quem vence hoje ainda está válido: entra em "a vencer", não em "vencidos"
+  const venceEm30Dias = (data) => {
+    const dias = diasAte(data);
+    return dias !== null && dias >= 0 && dias <= 30;
+  };
 
   // ASO vencidos ou a vencer
-  const asoVencidos = dados.funcionarios.filter(
-    (f) => f.aso_vencimento && new Date(f.aso_vencimento) < hoje
-  );
-  const asoAVencer = dados.funcionarios.filter(
-    (f) =>
-      f.aso_vencimento &&
-      new Date(f.aso_vencimento) >= hoje &&
-      new Date(f.aso_vencimento) <= em30dias
-  );
+  const asoVencidos = dados.funcionarios.filter((f) => estaVencido(f.aso_vencimento));
+  const asoAVencer = dados.funcionarios.filter((f) => venceEm30Dias(f.aso_vencimento));
   const asoOk = dados.funcionarios.filter(
-    (f) => f.aso_vencimento && new Date(f.aso_vencimento) > em30dias
+    (f) => f.aso_vencimento && diasAte(f.aso_vencimento) > 30
   );
   const asoSemData = dados.funcionarios.filter((f) => !f.aso_vencimento);
 
   // Treinamentos por validade
+  const vencimentoDoTreinamento = (t) => {
+    const fim = lerData(t.data_fim);
+    fim?.setMonth(fim.getMonth() + (t.validade_meses || 12));
+    return fim;
+  };
   const treinsVencidos = dados.treinamentos.filter(
-    (t) =>
-      t.data_fim &&
-      (() => {
-        const valMeses = t.validade_meses || 12;
-        const fim = new Date(t.data_fim);
-        fim.setMonth(fim.getMonth() + valMeses);
-        return fim < hoje;
-      })()
+    (t) => t.data_fim && diasAte(vencimentoDoTreinamento(t)) < 0
   );
-  const treinsAVencer = dados.treinamentos.filter(
-    (t) =>
-      t.data_fim &&
-      (() => {
-        const valMeses = t.validade_meses || 12;
-        const fim = new Date(t.data_fim);
-        fim.setMonth(fim.getMonth() + valMeses);
-        return fim >= hoje && fim <= em30dias;
-      })()
-  );
+  const treinsAVencer = dados.treinamentos.filter((t) => venceEm30Dias(vencimentoDoTreinamento(t)));
 
   // Por função
   const porFuncao = dados.funcionarios.reduce((acc, f) => {
@@ -301,11 +288,7 @@ export default function RelatorioSeguranca({ empresaId }) {
                   {asoVencidos.slice(0, 4).map((f) => (
                     <div key={f.id} className="flex justify-between text-xs text-red-600">
                       <span>{f.nome_completo}</span>
-                      <span>
-                        {f.aso_vencimento
-                          ? new Date(f.aso_vencimento).toLocaleDateString("pt-BR")
-                          : "-"}
-                      </span>
+                      <span>{f.aso_vencimento ? formatarDataBR(f.aso_vencimento) : "-"}</span>
                     </div>
                   ))}
                   {asoVencidos.length > 4 && (
@@ -321,11 +304,7 @@ export default function RelatorioSeguranca({ empresaId }) {
                   {asoAVencer.slice(0, 4).map((f) => (
                     <div key={f.id} className="flex justify-between text-xs text-amber-600">
                       <span>{f.nome_completo}</span>
-                      <span>
-                        {f.aso_vencimento
-                          ? new Date(f.aso_vencimento).toLocaleDateString("pt-BR")
-                          : "-"}
-                      </span>
+                      <span>{f.aso_vencimento ? formatarDataBR(f.aso_vencimento) : "-"}</span>
                     </div>
                   ))}
                   {asoAVencer.length > 4 && (

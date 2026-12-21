@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import ImgStorage from "@/components/ImgStorage";
 import { safeParseJSON } from "@/lib/json-utils";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function InspecaoCaminhaoCampoModal({
   open,
@@ -441,7 +442,7 @@ export default function InspecaoCaminhaoCampoModal({
                       <div className="flex items-center justify-between">
                         <div>
                           <p className="font-semibold text-slate-800">
-                            {new Date(insp.data_inspecao).toLocaleDateString("pt-BR")}
+                            {formatarDataBR(insp.data_inspecao)}
                           </p>
                           <p className="text-sm text-slate-500">Por: {insp.usuario_nome}</p>
                         </div>

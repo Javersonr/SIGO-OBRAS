@@ -16,6 +16,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { isReceita, isDespesa, isStatusPago } from "@/lib/financeiro-utils";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 export default function FluxoCaixaRelatorio({
   transacoes,
@@ -63,7 +64,7 @@ export default function FluxoCaixaRelatorio({
         .reduce((sum, i) => sum + (i.entradas - i.saidas), 0);
 
       return {
-        mes: new Date(item.mes + "-01").toLocaleDateString("pt-BR", {
+        mes: dataPorExtenso(item.mes + "-01", {
           month: "short",
           year: "numeric",
         }),
