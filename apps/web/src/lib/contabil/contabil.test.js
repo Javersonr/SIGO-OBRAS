@@ -529,6 +529,8 @@ describe("plano modelo de construtora", () => {
     expect(plano.find((c) => c.codigo === "1.1.1.02").codigo_pai).toBe("1.1.1");
     expect(plano.find((c) => c.codigo === "3.1.1.01").codigo_pai).toBe("3.1");
     expect(plano.find((c) => c.codigo === "1").codigo_pai).toBeNull();
+    expect(plano.find((c) => c.codigo === "1.2.2.01").codigo_pai).toBe("1.2.2");
+    expect(plano.find((c) => c.codigo === "2.2.1.01").codigo_pai).toBe("2.2.1");
   });
   it("acusa plano sem conta de apoio e filho de conta analítica", () => {
     const plano = planoModeloConstrutora().filter((c) => c.funcao !== "pendente_documentacao");

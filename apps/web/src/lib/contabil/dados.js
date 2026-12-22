@@ -435,6 +435,17 @@ export async function carregarPartidasAte(empresaId, ate) {
 }
 
 export async function gravarAbertura(empresaId, data, partidas) {
+  // Lançamento não se apaga: gravar a abertura duas vezes dobraria os saldos.
+  const { data: existentes, error: erroBusca } = await supabase
+    .from("contabil_lancamento")
+    .select("id, data")
+    .eq("empresa_id", empresaId)
+    .eq("tipo", "abertura")
+    .limit(1);
+  if (erroBusca) throw erroBusca;
+  if (existentes?.length) {
+    throw new Error("Os saldos de abertura desta empresa já foram gravados.");
+  }
   const { error } = await supabase.rpc("contabil_gravar_lancamentos", {
     p_empresa_id: empresaId,
     p_itens: [

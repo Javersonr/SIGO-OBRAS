@@ -36,6 +36,8 @@ const LINHAS = [
   ["1.2.1.04", "Móveis e utensílios", "ativo", A],
   ["1.2.1.05", "Computadores e periféricos", "ativo", A],
   ["1.2.1.90", "(-) Depreciação acumulada", "ativo", A],
+  ["1.2.2", "Investimentos", "ativo", S],
+  ["1.2.2.01", "Participações e outros investimentos", "ativo", A],
 
   ["2", "PASSIVO", "passivo", S],
   ["2.1", "Passivo Circulante", "passivo", S],
@@ -58,6 +60,10 @@ const LINHAS = [
   ["2.1.5", "Outras obrigações", "passivo", S],
   ["2.1.5.01", "Adiantamentos de clientes", "passivo", A],
   ["2.1.5.02", "Lucros a distribuir", "passivo", A],
+  ["2.2", "Passivo Não Circulante", "passivo", S],
+  ["2.2.1", "Obrigações de longo prazo", "passivo", S],
+  ["2.2.1.01", "Parcelamentos de tributos", "passivo", A],
+  ["2.2.1.02", "Empréstimos de longo prazo", "passivo", A],
 
   ["3", "PATRIMÔNIO LÍQUIDO", "patrimonio_liquido", S],
   ["3.1", "Capital e reservas", "patrimonio_liquido", S],
