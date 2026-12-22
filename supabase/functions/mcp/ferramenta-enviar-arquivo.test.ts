@@ -4,11 +4,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { ENVIAR_ARQUIVO } from "./ferramenta-enviar-arquivo.ts";
 import type { DepsFerramenta } from "./registro.ts";
+import { VALIDADE_LINK_MS } from "../_shared/conector/envio-regras.ts";
 import { camadaDaEmpresa, storageDaEmpresa } from "../_shared/conector/camada-empresa.ts";
 import { criarFakeAdmin, type ChamadaFake } from "../_shared/conector/testes/fake-admin.ts";
 
 const E = "00000000-0000-4000-8000-000000000001";
 const OP = "00000000-0000-4000-8000-000000000010";
+const AT = "00000000-0000-4000-8000-000000000020";
 const LINK = "00000000-0000-4000-8000-000000000030";
 const AUT = "00000000-0000-4000-8000-0000000000a1";
 const UC = "00000000-0000-4000-8000-0000000000b1";
@@ -43,6 +45,7 @@ function cenario() {
       const id = c.filtros.find((f) => f.args[0] === "id")?.args[1];
       return { data: id === OP ? { id: OP } : null };
     }
+    if (c.tabela === "acervo_atestado") return { data: { id: AT } };
     if (c.tabela === "mcp_link_envio") {
       if (c.op === "insert") {
         link = {
@@ -81,7 +84,9 @@ function cenario() {
       db: camadaDaEmpresa(fake.admin, E),
       storage: storageDaEmpresa(fake.storage, E),
       fetchFn: (async (u: string) => {
-        const m = /anexos-oportunidade\/[^?]+/.exec(decodeURIComponent(String(u)))?.[0] ?? "";
+        const m =
+          /(anexos-oportunidade|certificados)\/[^?]+/.exec(decodeURIComponent(String(u)))?.[0] ??
+          "";
         const b = fake.objetos.get(m);
         return b ? new Response(b.slice(0, 8), { status: 206 }) : new Response("", { status: 404 });
       }) as unknown as typeof fetch,
@@ -89,8 +94,10 @@ function cenario() {
       chamada,
     }) as unknown as DepsFerramenta;
   const caminho = () => String((link!.arquivos as { caminho: string }[])[0].caminho);
-  const chegou = (b: Uint8Array = PDF) => fake.objetos.set(`anexos-oportunidade/${caminho()}`, b);
-  return { fake, deps, chegou, mudar: (p: Record<string, unknown>) => (link = { ...link, ...p }) };
+  const chegou = (b: Uint8Array = PDF, bucket = "anexos-oportunidade") =>
+    fake.objetos.set(`${bucket}/${caminho()}`, b);
+  const mudar = (p: Record<string, unknown>) => (link = { ...link, ...p });
+  return { fake, deps, chegou, mudar, link: () => link! };
 }
 const PRIMEIRA = { enviaArquivo: true, requestState: null };
 const SEGUNDA = { enviaArquivo: true, requestState: LINK };
@@ -111,6 +118,42 @@ test("1ª chamada: devolve o alvo no endereço público e não anexa nada", asyn
     /^https:\/\/api\.sigoobras\.com\.br\/.*object\/upload\/sign\/anexos-oportunidade\//
   );
   assert.equal(gravou(fake), false);
+});
+
+test("o alvo do upload vence antes do estado", async () => {
+  const c = cenario();
+  await ENVIAR_ARQUIVO.executar(ARGS, c.deps(PRIMEIRA));
+  const prazo = Date.parse(String(c.link().expira_em)) - AGORA.getTime();
+  assert.ok(prazo > VALIDADE_LINK_MS && prazo <= VALIDADE_LINK_MS + 10 * 60_000, String(prazo));
+});
+
+test("duas cópias da 2ª chamada ao mesmo tempo: uma registra, a outra recebe estado inválido", async () => {
+  const c = cenario();
+  await ENVIAR_ARQUIVO.executar(ARGS, c.deps(PRIMEIRA));
+  c.chegou();
+  const rs = await Promise.all([1, 2].map(() => ENVIAR_ARQUIVO.executar(ARGS, c.deps(SEGUNDA))));
+  assert.equal(rs.filter((r) => r.resultado.isError === false).length, 1);
+  assert.equal(rs.filter((r) => r.resultado.erroProtocolo === "estado_invalido").length, 1);
+  const gravacoes = c.fake.chamadas.filter(
+    (x) => x.tabela === "arquivo_oportunidade" && x.op === "insert"
+  );
+  assert.equal(gravacoes.length, 1);
+});
+
+test("atestado: pede o PDF, confere e troca o arquivo do atestado", async () => {
+  const c = cenario();
+  const args = { atestado_id: AT, arquivo: { ...ARGS.arquivo, name: "CAT.pdf" } };
+  const p = await ENVIAR_ARQUIVO.executar(args, c.deps(PRIMEIRA));
+  assert.match(p.resultado.pedidoDeEnvio!.uploads[0].url, /object\/upload\/sign\/certificados\//);
+  c.chegou(PDF, "certificados");
+  const r = await ENVIAR_ARQUIVO.executar(args, c.deps(SEGUNDA));
+  assert.equal(r.resultado.isError, false, JSON.stringify(r.resultado));
+  const troca = c.fake.chamadas.find((x) => x.tabela === "acervo_atestado" && x.op === "update")!;
+  assert.match(
+    String((troca.payload as Record<string, unknown>).arquivo_ref),
+    new RegExp(`^certificados/${E}/`)
+  );
+  assert.equal(gravou(c.fake), false);
 });
 
 test("2ª chamada: confere o arquivo e registra na oportunidade, uma vez só", async () => {
@@ -160,6 +203,10 @@ test("estado inválido: pedido diferente, outra conexão, outro usuário, vencid
     [
       "inventado",
       (c) => ENVIAR_ARQUIVO.executar(ARGS, c.deps({ enviaArquivo: true, requestState: "xyz" })),
+    ],
+    [
+      "vazio",
+      (c) => ENVIAR_ARQUIVO.executar(ARGS, c.deps({ enviaArquivo: true, requestState: "" })),
     ],
   ];
   for (const [nome, rodar] of casos) {

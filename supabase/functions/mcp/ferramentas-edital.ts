@@ -410,7 +410,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
         campos_gravados: Object.keys(plano.novos),
         exigencias: resumoExigencias(extraido),
         proximo_passo:
-          "Chame ler_acervo e leia todas as páginas (proxima_pagina até null), avalie as exigências técnicas e de registro e grave com registrar_atende (atestado_ids = ids do ler_acervo). Depois anexe o edital: prefira anexar_edital_por_url (link público https do arquivo); use gerar_link_envio só quando o arquivo existe apenas no chat.",
+          "Chame ler_acervo e leia todas as páginas (proxima_pagina até null), avalie as exigências técnicas e de registro e grave com registrar_atende (atestado_ids = ids do ler_acervo). Depois anexe o edital: prefira anexar_edital_por_url (link público https do arquivo); se ele existe apenas na conversa, use a ferramenta que recebe arquivo da conversa ou, sem ela, gerar_link_envio.",
       },
       { alvo: id }
     );
@@ -600,7 +600,7 @@ export const INSTRUCOES_EDITAL: string[] = [
   "Edital: antes de criar, procure com buscar_oportunidades (nº/ano ou palavras) e leia com obter_oportunidade; grave com criar_ou_atualizar_oportunidade.",
   "Se ela devolver duplicatas, mostre as candidatas e pergunte: atualizar uma (oportunidade_id) ou criar outra (confirmar_nova: true).",
   "Depois chame ler_acervo e leia TODAS as páginas (proxima_pagina até null) antes de avaliar; avalie só as exigências técnicas e de registro e grave com registrar_atende, citando os atestados pelo id (UUID); a parte econômico-financeira é calculada pelo SIGO: não avalie nem peça valores.",
-  "Anexar o edital: prefira anexar_edital_por_url (link público https do arquivo); gerar_link_envio só se o arquivo existe apenas no chat. O prompt analisar_edital traz o método completo.",
+  "Anexar o edital: prefira anexar_edital_por_url (link público https do arquivo); se ele só existe na conversa, vale a regra dos arquivos. O prompt analisar_edital traz o método completo.",
 ];
 
 /** As regras gerais do prompt analisar_edital (também usadas pelo prompt "Montar a licitação completa"). */
@@ -643,7 +643,7 @@ const ANALISAR_EDITAL: PromptDef = {
       "5. Chame ler_acervo (atestados com id UUID, quantitativos e profissionais). Ele é paginado: se total_atestados passar de por_pagina, leia TODAS as páginas (pagina 2, 3… com o mesmo por_pagina, até proxima_pagina ser null) antes de avaliar. Um acervo lido pela metade leva a um Não atende errado.",
       "6. Avalie cada exigência técnico-operacional (op), técnico-profissional (pr) e de registro (rg) devolvida em exigencias com as REGRAS DO ATENDE abaixo, citando os atestados pelo id (UUID) em atestado_ids. Não avalie as econômicas (ec): o SIGO calcula com o balanço da empresa.",
       "7. Grave com registrar_atende; em pendencias, só as deste edital (o SIGO já cria as dele e as devolve em pendencias_automaticas).",
-      `8. Anexe o edital: prefira anexar_edital_por_url (link público https do arquivo); use gerar_link_envio só quando o arquivo existe apenas no chat (categorias: ${CATEGORIAS_EDITAL.join(", ")}).`,
+      `8. Anexe o edital: prefira anexar_edital_por_url (link público https do arquivo); se ele existe apenas na conversa, use a ferramenta que recebe arquivo da conversa ou, sem ela, gerar_link_envio (categorias: ${CATEGORIAS_EDITAL.join(", ")}).`,
       "9. Responda no chat: o Atende? (veredito e os itens com ressalva ou não atende), os riscos, os prazos (datas em DD/MM/AAAA) e o link da oportunidade.",
       "",
       "REGRAS GERAIS",

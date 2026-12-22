@@ -4,7 +4,11 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { despachar, type LinhaAuditoria } from "./despacho.ts";
-import { FERRAMENTAS_ARQUIVOS, INSTRUCOES_ARQUIVOS } from "./ferramentas-arquivos.ts";
+import {
+  FERRAMENTAS_ARQUIVOS,
+  INSTRUCOES_ARQUIVOS,
+  INSTRUCOES_ARQUIVOS_DIRETORIO,
+} from "./ferramentas-arquivos.ts";
 import { montarDeps } from "./testes/deps-habilitacao.ts";
 import type { DepsFerramenta } from "./registro.ts";
 import type { Vinculo } from "../_shared/conector/acesso.ts";
@@ -109,10 +113,18 @@ test("defs: nomes, obrigatórios e anotações do §5 (linhas 2 a 5)", () => {
 });
 
 test("INSTRUCOES_ARQUIVOS: servidor primeiro; arquivo pequeno por base64; o resto pela página", () => {
-  assert.equal(
-    INSTRUCOES_ARQUIVOS[0],
-    "O SIGO gera ou copia no servidor: gerar_documentos_proposta, gerar_declaracoes, anexar_habilitacao, anexar_acervo, anexar_edital_por_url. Prefira essas a mandar arquivo."
-  );
+  for (const linhas of [INSTRUCOES_ARQUIVOS, INSTRUCOES_ARQUIVOS_DIRETORIO]) {
+    for (const nome of [
+      "gerar_documentos_proposta",
+      "gerar_declaracoes",
+      "anexar_habilitacao",
+      "anexar_acervo",
+      "anexar_edital_por_url",
+    ]) {
+      assert.ok(linhas[0].includes(nome), nome);
+    }
+    assert.ok(linhas.reduce((s, l) => s + l.length, 0) <= 800);
+  }
   const tudo = INSTRUCOES_ARQUIVOS.join("\n");
   assert.match(tudo, /anexar_arquivo_do_chat, com base64 e SHA-256/);
   assert.match(tudo, /40\.000 caracteres, em partes/);
@@ -120,12 +132,13 @@ test("INSTRUCOES_ARQUIVOS: servidor primeiro; arquivo pequeno por base64; o rest
   assert.match(tudo, /Escolher arquivo/);
   assert.ok(!tudo.includes("soltar"));
   assert.match(tudo, /gerar_link_envio/);
-  // regra do diretório da Anthropic: nada sobre bloqueio de rede nem jeito de contornar
-  assert.doesNotMatch(tudo, /curl|403|bloquei/);
+  // só na porta direta: no chat o curl é recusado, e o texto evita a tentativa perdida
+  assert.match(tudo, /No chat o curl volta 403/);
+  assert.doesNotMatch(INSTRUCOES_ARQUIVOS_DIRETORIO.join("\n"), /curl|403|bloquei/);
   assert.ok(!tudo.includes("Para anexar PDF ou Excel ao SIGO"));
 });
 
-test("gerar_link_envio: como_enviar traz a página primeiro (sem login) e o terminal depois", async () => {
+test("gerar_link_envio: como_enviar tem o terminal, o caminho do chat e a página (sem login)", async () => {
   const { deps } = montar((c) => {
     if (c.tabela === "oportunidade") return { data: { id: OP } };
     if (c.tabela === "mcp_link_envio" && c.op === "insert") return { data: [{ id: LINK }] };
@@ -136,12 +149,52 @@ test("gerar_link_envio: como_enviar traz a página primeiro (sem login) e o term
     deps
   );
   const como = String(sc(r).como_enviar);
-  assert.ok(como.indexOf("EnviarArquivos?link=") < como.indexOf("curl"));
+  assert.match(como, /EnviarArquivos\?link=/);
+  assert.match(como, /curl -X PUT .*https:\/\/storage\.test\//);
+  assert.match(como, /anexar_arquivo_do_chat/);
   assert.match(como, /sem login/);
-  assert.doesNotMatch(como, /403|bloquei/);
   assert.match(como, /Escolher arquivo/);
   assert.ok(!como.includes("soltar"));
   assert.ok(!ferramenta("gerar_link_envio").def.description.includes("soltar"));
+});
+
+test("gerar_link_envio na porta do diretório: URL no endereço público, sem comando pronto nem ferramenta que lá não existe", async () => {
+  const { deps } = montar((c) => {
+    if (c.tabela === "oportunidade") return { data: { id: OP } };
+    if (c.tabela === "mcp_link_envio" && c.op === "insert") return { data: [{ id: LINK }] };
+    return undefined;
+  });
+  const r = await ferramenta("gerar_link_envio").executar(
+    { alvo: "oportunidade", oportunidade_id: OP, arquivos: [{ nome: "Edital.pdf" }] },
+    { ...deps, porta: "diretorio" }
+  );
+  const tudo = JSON.stringify(sc(r));
+  assert.doesNotMatch(tudo, /curl|403|bloquei|anexar_arquivo_do_chat|storage\.test|supabase\.co/);
+  const [a] = sc(r).arquivos as { upload_url: string }[];
+  assert.match(a.upload_url, /^https:\/\/api\.sigoobras\.com\.br\/object\/upload\/sign\//);
+  assert.match(String(sc(r).como_enviar), /EnviarArquivos\?link=[\s\S]*Escolher arquivo/);
+});
+
+test("o estado de um envio direto não é um link: status_envio e registrar_arquivos não o encontram", async () => {
+  const doEnvioDireto = link();
+  doEnvioDireto.arquivos = [
+    {
+      ...doEnvioDireto.arquivos[0],
+      envio_direto: { pedido: "p", tamanho: 10, sha256: "A".repeat(43) },
+    } as (typeof doEnvioDireto.arquivos)[0],
+  ];
+  for (const nome of ["status_envio", "registrar_arquivos"]) {
+    const { deps, chamadas } = montar((c) =>
+      c.tabela === "mcp_link_envio" ? { data: doEnvioDireto } : undefined
+    );
+    const r = await ferramenta(nome).executar({ link_id: LINK }, deps);
+    assert.equal(sc(r).motivo, "nao_encontrado", nome);
+    assert.equal(
+      chamadas.some((c) => c.op !== "select"),
+      false,
+      `${nome}: nada é gravado`
+    );
+  }
 });
 
 test("gerar_link_envio: pedido inválido → validacao com a lista de erros", async () => {

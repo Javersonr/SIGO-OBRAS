@@ -26,6 +26,7 @@ import {
   LIMITE_BYTES,
   MIME_DO_TIPO,
   situacaoDoLink,
+  VALIDADE_LINK_MS,
 } from "../_shared/conector/envio-regras.ts";
 import {
   arquivosDoLink,
@@ -45,6 +46,8 @@ import {
 } from "./registro.ts";
 
 const NOME = "enviar_arquivo";
+/** O estado vale um pouco mais que a URL de upload (2 h), que nasce logo depois dele: a extensão pede essa ordem. */
+const VALIDADE_ESTADO_MS = VALIDADE_LINK_MS + 5 * 60_000;
 
 const erroProtocolo = (
   tipo: "sem_envio" | "estado_invalido",
@@ -90,6 +93,7 @@ async function pedirArquivo(
         },
       ],
       agora: deps.agora,
+      validadeMs: VALIDADE_ESTADO_MS,
     });
   } catch (e) {
     if (e instanceof ErroEnvio && e.codigo === "alvo_nao_encontrado")
@@ -165,6 +169,7 @@ async function concluir(
     );
   }
   if (bytes.length !== marca.tamanho || (await sha256Base64url(bytes)) !== marca.sha256) {
+    // fica no Storage até o estado vencer; depois a limpeza o apaga (_shared/conector/limpeza-envio.ts)
     return falha(
       "O arquivo chegou diferente do original. Tente enviar de novo.",
       "conteudo_divergente",
@@ -185,6 +190,7 @@ async function concluir(
       agora: deps.agora,
       fetchFn: deps.fetchFn,
       assistente: assistenteDo(deps.ctx),
+      envioDireto: true,
     });
     const a = r.registrados[0];
     const doEdital = p.alvo === "oportunidade" && p.arquivo.categoria !== null;
@@ -250,7 +256,8 @@ export const ENVIAR_ARQUIVO: Ferramenta = {
   async executar(args, deps) {
     const v = lerPedidoEnvioDireto(args);
     if (!v.ok) return falha(v.erros.join("; "), "validacao", { erros: v.erros });
-    return deps.chamada?.requestState
+    const estado = deps.chamada?.requestState ?? null;
+    return estado !== null
       ? await concluir(v.pedido, args, deps)
       : await pedirArquivo(v.pedido, args, deps);
   },

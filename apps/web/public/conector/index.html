@@ -155,7 +155,7 @@
       </ul>
 
       <h2>Como conectar</h2>
-      <h3>Claude</h3>
+      <h3>Claude, pelo Meu Perfil</h3>
       <ol>
         <li>
           No SIGO, abra <strong>Meu Perfil</strong> e clique em <strong>Conectar ao Claude</strong>.
@@ -164,6 +164,12 @@
           Entre no SIGO, se ele pedir, escolha a empresa e clique em <strong>Permitir</strong>.
         </li>
         <li>Numa conversa nova, pergunte: “Em qual empresa do SIGO você está?”.</li>
+      </ol>
+      <h3>Claude, pelo diretório de conectores</h3>
+      <p>Disponível quando o SIGO Obras aparecer no diretório do Claude.</p>
+      <ol>
+        <li>No Claude, abra os conectores, procure <strong>SIGO Obras</strong> e conecte.</li>
+        <li>Entre no SIGO, escolha a empresa e clique em <strong>Permitir</strong>.</li>
       </ol>
       <h3>ChatGPT</h3>
       <ol>
@@ -242,23 +248,42 @@
           </tbody>
         </table>
       </div>
-      <p>
-        O envio direto de arquivo (<code>enviar_arquivo</code>) depende do aplicativo e é liberado
-        aos poucos. Sem ele, o assistente passa um link: você abre, escolhe o arquivo e clica em
-        Concluir, sem precisar entrar no SIGO.
-      </p>
+      <p>O jeito de mandar um arquivo da conversa para o SIGO depende da conexão:</p>
+      <ul>
+        <li>
+          <strong>Pelo diretório do Claude:</strong> envio direto (<code>enviar_arquivo</code>),
+          liberado aos poucos.
+        </li>
+        <li>
+          <strong>Pelo Meu Perfil ou no ChatGPT:</strong> o assistente anexa por
+          <code>anexar_arquivo_do_chat</code>, só em oportunidades e quando o aplicativo executa
+          código.
+        </li>
+        <li>
+          <strong>Em qualquer uma:</strong> o assistente passa um link; você abre, escolhe o arquivo
+          e clica em Concluir, sem precisar entrar no SIGO.
+        </li>
+      </ul>
 
       <h2>Segurança</h2>
       <ul>
         <li>Cada conexão vale para uma empresa só, a que você escolheu ao autorizar.</li>
         <li>
-          O assistente só faz o que o seu usuário já pode fazer no SIGO, e tudo fica registrado.
+          O assistente só faz o que o seu usuário já pode fazer no SIGO, e cada ação fica registrada
+          com usuário, data e hora.
         </li>
         <li>
-          O conector não apaga dados, não mexe em financeiro, usuários ou configurações, não envia
-          mensagens e não entrega proposta em portal de compras.
+          O conector não mexe em financeiro, usuários ou configurações, não envia mensagens e não
+          entrega proposta em portal de compras.
         </li>
-        <li>Documentos gerados saem sem assinatura: quem assina é o representante legal.</li>
+        <li>
+          Não há ferramenta para excluir registros. Mas gerar, enviar ou importar de novo o mesmo
+          documento ou orçamento troca a versão anterior, que pode ser removida.
+        </li>
+        <li>
+          Documentos gerados saem sem assinatura: quem assina é o representante legal ou o
+          responsável técnico.
+        </li>
         <li>
           Para desligar, abra Meu Perfil no SIGO e clique em Desconectar. O acesso termina na hora.
         </li>
@@ -277,8 +302,8 @@
       </p>
       <h3>O assistente parou de acessar o SIGO</h3>
       <p>
-        A conexão termina quando você troca a senha ou depois de 90 dias. Conecte de novo pelo Meu
-        Perfil.
+        A conexão termina quando você troca a senha, depois de 30 dias sem uso ou depois de 90 dias.
+        Conecte de novo do mesmo jeito.
       </p>
       <h3>O assistente não lê o edital que já está no SIGO</h3>
       <p>
@@ -298,8 +323,10 @@
         opportunity, check it against the company's technical record, import the budget and
         schedule, generate the bid documents and review the qualification checklist. It requires an
         active SIGO account with the Opportunities module and signs in with OAuth. Each connection
-        is limited to one company and to the user's own permissions. It never deletes data, moves
-        money, sends messages or submits bids. Support: contato@sinergiadigital.com.br.
+        is limited to one company and to the user's own permissions. It has no tool to delete
+        records, move money, send messages or submit bids; generating, uploading or importing the
+        same document or budget again replaces the previous version. Support:
+        contato@sinergiadigital.com.br.
       </p>
     </main>
     <footer>

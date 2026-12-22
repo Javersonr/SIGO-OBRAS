@@ -10,6 +10,7 @@
  * O cabeçalho só escolhe o catálogo de ferramentas e os endereços da resposta; não dá acesso a nada
  * (a chave continua obrigatória), então forjá-lo não rende nada. Puro.
  */
+import { ipDaRequisicao, normalizarIp } from "../limite-tentativas.ts";
 import { recursoCanonico } from "./redirect.ts";
 
 export const URL_DIRETORIO = "https://api.sigoobras.com.br";
@@ -29,6 +30,26 @@ export function portaDaRequisicao(headers: Headers): Porta {
 export function mesmoRecurso(pedido: unknown, gravado: string): boolean {
   const r = recursoCanonico(pedido);
   return r !== null && (r === gravado || r === RECURSO_DIRETORIO);
+}
+
+/** O servidor do repasse (o endereço público de api.sigoobras.com.br). */
+export const IP_DO_REPASSE = "143.95.210.56";
+
+/**
+ * IP de quem chamou, para a trilha. Pelo repasse, o gateway acrescenta à direita do X-Forwarded-For o IP
+ * do próprio repasse; o de quem chamou é a entrada anterior, que o nginx SOBRESCREVE com o da conexão. Só
+ * vale quando a última entrada é o repasse: de qualquer outro lugar a entrada anterior é forjável, e fica a
+ * regra de sempre. Não depende do cabeçalho da porta.
+ */
+export function ipDeQuemChamou(req: Request): string | null {
+  const entradas = (req.headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const [anterior, ultima] = entradas.slice(-2);
+  return ultima && normalizarIp(ultima) === IP_DO_REPASSE
+    ? normalizarIp(anterior.slice(0, 64))
+    : ipDaRequisicao(req);
 }
 
 /** Troca a origem de uma URL do projeto pela do endereço público (mesmo caminho e mesma query). */

@@ -15,18 +15,23 @@
  * carregam sob demanda, na primeira ferramenta que precisa delas.
  */
 import { createAdminClient } from "../_shared/supabase-admin.ts";
-import { consumirTentativa, ipDaRequisicao } from "../_shared/limite-tentativas.ts";
+import { consumirTentativa } from "../_shared/limite-tentativas.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
 import { origemPermitida } from "../_shared/conector/origem.ts";
-import { portaDaRequisicao, RECURSO_DIRETORIO } from "../_shared/conector/porta.ts";
+import {
+  CABECALHO_PORTA,
+  ipDeQuemChamou,
+  portaDaRequisicao,
+  RECURSO_DIRETORIO,
+} from "../_shared/conector/porta.ts";
 import { envioDiretoLigado } from "../_shared/conector/envio-direto.ts";
 import { camadaDaEmpresa, storageDaEmpresa } from "../_shared/conector/camada-empresa.ts";
 import { MENSAGEM_NEGACAO } from "../_shared/conector/acesso.ts";
 import { ISSUER } from "../_shared/conector/oauth-regras.ts";
-import { tratarPostMcp, type ServidorMcp } from "../_shared/mcp/protocolo.ts";
+import { ehDescoberta, tratarPostMcp, type RespostaHttp } from "../_shared/mcp/protocolo.ts";
 import { resolverChave } from "./contexto.ts";
 import { despachar, limiteDaHora } from "./despacho.ts";
-import { catalogoDaPorta } from "./catalogo.ts";
+import { servidorDaPorta } from "./catalogo.ts";
 import { carregarLibs, resolverDns } from "./gerador.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -39,7 +44,6 @@ const recursoDe = (req: Request) =>
 const urlPrm = (req: Request) => `${recursoDe(req)}/.well-known/oauth-protected-resource`;
 /** Envio direto de arquivo: vazio = desligado; "todos"; ou os e-mails de teste, com vírgula. */
 const ENVIO_DIRETO = Deno.env.get("CONECTOR_ENVIO_DIRETO");
-const INFO = { name: "sigo-obras", title: "SIGO Obras", version: "1.0.0" };
 
 // Origin: ausente passa (servidor a servidor); presente, só a lista de origem.ts (MCP exige validar)
 const origemOk = origemPermitida;
@@ -52,7 +56,8 @@ function cors(req: Request): Record<string, string> {
     "access-control-allow-methods": "POST, GET, OPTIONS",
     "access-control-expose-headers": "www-authenticate, retry-after",
     "access-control-max-age": "86400",
-    vary: "Origin",
+    // as duas portas chegam aqui na mesma URL
+    vary: `Origin, ${CABECALHO_PORTA}`,
   };
   if (o && origemOk(o)) h["access-control-allow-origin"] = o;
   return h;
@@ -70,6 +75,9 @@ function responder(
     headers: { ...cors(req), ...tipo, ...extras },
   });
 }
+
+const comCors = (req: Request, r: RespostaHttp) =>
+  new Response(r.body, { status: r.status, headers: { ...cors(req), ...r.headers } });
 
 function naoAutorizado(req: Request, invalida: boolean) {
   const partes = [`resource_metadata="${urlPrm(req)}"`, `scope="conector"`];
@@ -119,7 +127,7 @@ async function atender(req: Request): Promise<Response> {
         bearer_methods_supported: ["header"],
         resource_name: "SIGO Obras",
       },
-      { "cache-control": "public, max-age=300" }
+      { "cache-control": "private, max-age=300" }
     );
   }
   if (req.method !== "POST")
@@ -136,10 +144,21 @@ async function atender(req: Request): Promise<Response> {
   if (!bearer) return naoAutorizado(req, false);
 
   const admin = createAdminClient();
-  const ip = ipDaRequisicao(req);
+  const ip = ipDeQuemChamou(req);
+  const porta = portaDaRequisicao(req.headers);
   const r = await resolverChave(admin, bearer);
   if (!r.ok) {
     if (r.motivo === "chave_invalida") return naoAutorizado(req, true);
+    // No diretório, um erro no server/discover que não seja 401 faz o Claude parar de mandar arquivo para
+    // TODAS as contas por cerca de um dia. A resposta é a mesma para todo mundo e não tem dado de empresa:
+    // quem perdeu o acesso recebe a descoberta e é recusado na chamada seguinte.
+    const corpo = porta === "diretorio" ? await req.text() : "";
+    if (ehDescoberta(corpo)) {
+      const servidor = servidorDaPorta(porta, envioDiretoLigado(ENVIO_DIRETO, null), () => () => {
+        throw new Error("a descoberta não executa ferramenta");
+      });
+      return comCors(req, await tratarPostMcp(req.headers, corpo, servidor));
+    }
     if (r.motivo === "indisponivel") {
       // Falha passageira do banco: nunca é negação, e não vira linha em
       // mcp_auditoria (auditoria é só para acesso de fato negado).
@@ -178,18 +197,11 @@ async function atender(req: Request): Promise<Response> {
     cliente: ctx.cliente,
     ip,
   };
-  const porta = portaDaRequisicao(req.headers);
   const envio = envioDiretoLigado(ENVIO_DIRETO, ctx.usuario.email);
-  const doDiretorio = porta === "diretorio";
-  const catalogo = catalogoDaPorta(porta, envio.paraEstaConta);
-  const servidor: ServidorMcp = {
-    info: INFO,
-    instructions: catalogo.instrucoes,
-    tools: catalogo.ferramentas.map((f) => f.def),
-    prompts: catalogo.prompts,
-    recebeArquivos: doDiretorio && envio.anuncia,
-    listaPorConta: doDiretorio && envio.porConta,
-    chamarTool: (nome, args, chamada) =>
+  const servidor = servidorDaPorta(
+    porta,
+    envio,
+    (catalogo) => (nome, args, chamada) =>
       despachar(nome, args, {
         ferramentas: catalogo.ferramentas,
         deps: {
@@ -200,6 +212,7 @@ async function atender(req: Request): Promise<Response> {
           agora: new Date(),
           chamada,
           catalogo: catalogo.ferramentas.map((f) => f.def.name),
+          porta,
           libs: carregarLibs,
           resolverDns,
         },
@@ -218,8 +231,7 @@ async function atender(req: Request): Promise<Response> {
             { falharFechado: true }
           ),
         auditar: (linha) => auditar(admin, { ...base, ...linha }),
-      }),
-  };
-  const res = await tratarPostMcp(req.headers, await req.text(), servidor);
-  return new Response(res.body, { status: res.status, headers: { ...cors(req), ...res.headers } });
+      })
+  );
+  return comCors(req, await tratarPostMcp(req.headers, await req.text(), servidor));
 }

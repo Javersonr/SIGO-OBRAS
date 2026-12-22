@@ -12,7 +12,7 @@ export const ID_OPORTUNIDADE = { type: "string", description: "UUID da oportunid
 /**
  * Anotações das ferramentas que gravam arquivo pelo servidor: repetir a chamada dá o mesmo resultado, e o
  * arquivo que já estava lá é trocado no lugar (por isso destructiveHint: a especificação MCP reserva o
- * false para quem só acrescenta). Nenhuma apaga nada.
+ * false para quem só acrescenta). Não há ferramenta de exclusão.
  */
 export const GRAVACAO = {
   readOnlyHint: false,

@@ -31,6 +31,7 @@ import {
   type StorageConector,
 } from "../_shared/conector/camada-empresa.ts";
 import { uuidOuNull } from "../_shared/conector/entrada.ts";
+import { marcaDoEnvioDireto } from "../_shared/conector/envio-direto.ts";
 import {
   atendeExigencia,
   exigenciaDoAlvo,
@@ -90,7 +91,8 @@ interface LinkDaPagina {
 async function linkDaPagina(body: Obj, admin: Admin): Promise<LinkDaPagina | Response> {
   const linkId = uuidOuNull(body.link_id);
   const link = linkId ? await lerLinkPorId(admin, linkId) : null;
-  if (!link) return fail("Link não encontrado", 404);
+  // o estado de um envio direto (enviar_arquivo) não é um link de página
+  if (!link || marcaDoEnvioDireto(link.arquivos)) return fail("Link não encontrado", 404);
   const semAcesso = () => fail(MSG_DONO_SEM_ACESSO, 403, { codigo: "dono_sem_acesso" });
   const [autorizacao, usuario, empresa] = await Promise.all([
     admin

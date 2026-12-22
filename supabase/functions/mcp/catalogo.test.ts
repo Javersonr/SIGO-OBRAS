@@ -2,11 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { catalogoDaPorta } from "./catalogo.ts";
+import { catalogoDaPorta, servidorDaPorta } from "./catalogo.ts";
 import { FERRAMENTAS } from "./ferramentas.ts";
 import { exigenciaDaFerramenta, NEGAR } from "../_shared/conector/permissoes-ferramentas.ts";
 import { montarDeps, OP, sc } from "./testes/deps-habilitacao.ts";
 import { gravaEmOportunidade } from "./trava-obra.ts";
+import { envioDiretoLigado } from "../_shared/conector/envio-direto.ts";
+import { ehDescoberta, tratarPostMcp } from "../_shared/mcp/protocolo.ts";
 
 const nomes = (porta: "direta" | "diretorio", envio: boolean) =>
   catalogoDaPorta(porta, envio).ferramentas.map((f) => f.def.name);
@@ -63,6 +65,44 @@ test("porta do diretório: tudo que grava em oportunidade recusa a que já virou
   );
 });
 
+const META = {
+  _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" },
+};
+const pedir = (method: string) =>
+  JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...META } });
+const servidor = (porta: "direta" | "diretorio", config: string, email: string | null) =>
+  servidorDaPorta(porta, envioDiretoLigado(config, email), () => async () => ({ content: [] }));
+
+test("server/discover do diretório: a mesma resposta para quem tem o envio, para quem não tem e para quem perdeu o acesso", async () => {
+  const corpo = pedir("server/discover");
+  assert.equal(ehDescoberta(corpo), true);
+  const respostas = await Promise.all(
+    ["teste@exemplo.test", "outra@exemplo.test", null].map((email) =>
+      tratarPostMcp(new Headers(), corpo, servidor("diretorio", "teste@exemplo.test", email))
+    )
+  );
+  for (const r of respostas) {
+    assert.equal(r.status, 200);
+    assert.deepEqual(r, respostas[0]);
+  }
+  assert.match(respostas[0].body ?? "", /io\.modelcontextprotocol\/files/);
+});
+
+test("servidorDaPorta: a lista muda por conta; a porta direta nunca anuncia o envio", async () => {
+  const lista = async (porta: "direta" | "diretorio", email: string) =>
+    (await tratarPostMcp(new Headers(), pedir("tools/list"), servidor(porta, "a@x.test", email)))
+      .body ?? "";
+  assert.match(await lista("diretorio", "a@x.test"), /"enviar_arquivo"/);
+  assert.doesNotMatch(await lista("diretorio", "b@x.test"), /"enviar_arquivo"/);
+  assert.doesNotMatch(await lista("direta", "a@x.test"), /"enviar_arquivo"/);
+  const d = await tratarPostMcp(
+    new Headers(),
+    pedir("server/discover"),
+    servidor("direta", "todos", "a@x.test")
+  );
+  assert.doesNotMatch(d.body ?? "", /io\.modelcontextprotocol\/files/);
+});
+
 test("regras do diretório: título, anotações, nome curto e texto que não manda contornar nada", () => {
   // a especificação MCP reserva destructiveHint:false para quem só acrescenta
   const soAcrescenta = [
@@ -108,11 +148,12 @@ test("instruções: cada porta fala só das ferramentas que tem, dentro do teto"
   }
 });
 
-test("página pública do conector: cita todas as ferramentas do diretório e nenhuma a mais", () => {
+test("página pública do conector: cita as ferramentas das duas portas e nenhuma a mais", () => {
   const html = readFileSync(
     new URL("../../../apps/web/public/conector/index.html", import.meta.url),
     "utf8"
   );
   const citadas = [...html.matchAll(/<code>([a-z_]+)<\/code>/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(citadas)].sort(), nomes("diretorio", true).sort());
+  const dasDuas = new Set([...nomes("direta", false), ...nomes("diretorio", true)]);
+  assert.deepEqual([...new Set(citadas)].sort(), [...dasDuas].sort());
 });

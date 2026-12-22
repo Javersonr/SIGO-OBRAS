@@ -25,6 +25,7 @@ import {
   type MotivoRecusa,
   type TipoArquivoEnvio,
 } from "./envio-regras.ts";
+import { marcaDoEnvioDireto } from "./envio-direto.ts";
 import { LINK_PROJETOS, linkPaginaEnvio } from "./recurso.ts";
 
 export type CodigoErroEnvio =
@@ -91,6 +92,7 @@ export async function criarLinkEnvio(
     arquivos: ArquivoPedido[];
     agora: Date;
     novoUuid?: () => string;
+    validadeMs?: number; // padrão VALIDADE_LINK_MS
   }
 ): Promise<LinkCriado> {
   const tabela = p.alvo === "oportunidade" ? "oportunidade" : "acervo_atestado";
@@ -110,7 +112,7 @@ export async function criarLinkEnvio(
     indice: i + 1,
     caminho: caminhoDoEnvio(db.empresaId, a.nome, p.agora, novoUuid()),
   }));
-  const expira = new Date(p.agora.getTime() + VALIDADE_LINK_MS).toISOString();
+  const expira = new Date(p.agora.getTime() + (p.validadeMs ?? VALIDADE_LINK_MS)).toISOString();
   const [link] = await db.inserir<{ id: string }>("mcp_link_envio", [
     {
       autorizacao_id: p.autorizacaoId,
@@ -257,11 +259,15 @@ export async function registrarEnvio(
     fetchFn: typeof fetch;
     assistente?: string; // origem "claude": "Claude" (padrão) ou "ChatGPT", só para o histórico
     semLogin?: boolean; // origem "pagina": aberta só com o link (sem a sessão do dono), só para o histórico
+    envioDireto?: boolean; // enviar_arquivo, que já conferiu o pedido e o SHA-256
   }
 ): Promise<ResultadoRegistro> {
   // 1. o link, o dono e a situação
   const link = await db.porId<LinhaLink>("mcp_link_envio", p.linkId, COLUNAS_LINK);
-  if (!link) throw new ErroEnvio("nao_encontrado", "Link de envio não encontrado nesta empresa.");
+  // o link de um envio direto só se conclui por enviar_arquivo, que confere o SHA-256; para os outros não existe
+  if (!link || (!p.envioDireto && marcaDoEnvioDireto(link.arquivos))) {
+    throw new ErroEnvio("nao_encontrado", "Link de envio não encontrado nesta empresa.");
+  }
   const dono =
     p.origem === "claude"
       ? link.autorizacao_id === p.autorizacaoId

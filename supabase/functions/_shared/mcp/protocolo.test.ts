@@ -1,7 +1,13 @@
 // node --test supabase/functions/_shared/mcp/protocolo.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ERRO, tratarPostMcp, VERSOES_SUPORTADAS, type ServidorMcp } from "./protocolo.ts";
+import {
+  ehDescoberta,
+  ERRO,
+  tratarPostMcp,
+  VERSOES_SUPORTADAS,
+  type ServidorMcp,
+} from "./protocolo.ts";
 
 const chamadas: { nome: string; args: Record<string, unknown> }[] = [];
 const srv: ServidorMcp = {
@@ -216,6 +222,13 @@ const comUpload = (ext: unknown) => ({
 const chamada = (extra: Record<string, unknown>) =>
   req("tools/call", { name: "empresa_atual", arguments: {}, ...extra });
 
+test("ehDescoberta: só o server/discover moderno", () => {
+  assert.equal(ehDescoberta(req("server/discover", MODERNO)), true);
+  assert.equal(ehDescoberta(req("server/discover")), false); // era legada
+  assert.equal(ehDescoberta(req("tools/list", MODERNO)), false);
+  for (const ruim of ["", "{", "null", "[]", "7"]) assert.equal(ehDescoberta(ruim), false, ruim);
+});
+
 test("extensão de arquivos: anunciada no server/discover só quando o servidor a liga", async () => {
   const d = async (s: ServidorMcp) =>
     corpo(await tratarPostMcp(h(), req("server/discover", MODERNO), s)).result.capabilities;
@@ -242,6 +255,9 @@ test("extensão de arquivos: a ferramenta recebe o que a chamada declara e o req
   await tratarPostMcp(h(), chamada(comUpload({ upload: {}, revision: "9" })), s); // revisão que não conhecemos
   await tratarPostMcp(h(), chamada(MODERNO), s);
   await tratarPostMcp(h(), chamada({ requestState: "abc" }), s); // era legada: não declara nada
+  // veio, mas não é um estado: não pode passar por 1ª chamada
+  await tratarPostMcp(h(), chamada({ ...comUpload({ upload: {} }), requestState: 7 }), s);
+  await tratarPostMcp(h(), chamada({ ...comUpload({ upload: {} }), requestState: null }), s);
   assert.deepEqual(vistas, [
     { enviaArquivo: true, requestState: null },
     { enviaArquivo: true, requestState: "abc" },
@@ -249,6 +265,8 @@ test("extensão de arquivos: a ferramenta recebe o que a chamada declara e o req
     { enviaArquivo: false, requestState: null },
     { enviaArquivo: false, requestState: null },
     { enviaArquivo: false, requestState: null },
+    { enviaArquivo: true, requestState: "" },
+    { enviaArquivo: true, requestState: "" },
   ]);
 });
 

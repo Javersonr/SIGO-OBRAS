@@ -137,7 +137,7 @@
     <main>
       <h1>Política de privacidade</h1>
       <p class="sub">
-        SIGO Obras, incluindo o conector para assistentes de IA. Atualizada em 21/12/2026.
+        SIGO Obras, incluindo o conector para assistentes de IA. Atualizada em 22/12/2026.
       </p>
       <p>
         O SIGO Obras é um sistema de gestão para empresas de obras e serviços. Esta página explica
@@ -146,7 +146,6 @@
       </p>
 
       <h2>Quem é responsável</h2>
-      <!-- IDENTIFICACAO: incluir razão social e CNPJ da Sinergia Digital -->
       <p>
         O SIGO Obras é mantido pela <strong>Sinergia Digital</strong>. Dúvidas e pedidos sobre dados
         pessoais:
@@ -179,19 +178,35 @@
           financeiro, fornecedores, clientes e os arquivos que os usuários anexam.
         </li>
         <li>
+          <strong>Notas fiscais:</strong> as emitidas contra o CNPJ da empresa, consultadas na
+          Receita Federal quando ela liga essa função.
+        </li>
+        <li>
+          <strong>Certificado digital A1</strong>, quando a empresa cadastra um para assinar
+          documentos: o arquivo, a senha (guardada cifrada, em cofre separado), o nome e o CPF do
+          titular, quem pode usar e cada assinatura feita.
+        </li>
+        <li>
           <strong>Funcionários</strong>, quando a empresa usa os módulos de RH e segurança do
           trabalho: documentos, treinamentos, equipamentos entregues e atestados de saúde
           ocupacional.
         </li>
         <li>
           <strong>Registros técnicos:</strong> endereço IP, data e hora e as ações feitas no
-          sistema.
+          sistema. Nos links de recibo e no portal do fornecedor, também a identificação do
+          navegador.
+        </li>
+        <li>
+          <strong>Localização do aparelho:</strong> só na página de confirmação de recibo e só se a
+          pessoa permitir no navegador. Fica no recibo, como prova da confirmação. Quem não permite
+          confirma do mesmo jeito.
         </li>
       </ul>
       <p>
         O SIGO não tem anúncios, não usa ferramentas de rastreamento de publicidade e não vende
-        dados. O navegador guarda apenas o necessário para manter o seu login e as suas preferências
-        de tela.
+        dados. No seu navegador ficam o login, as preferências de tela, as últimas buscas e o que
+        foi feito sem internet e ainda não foi enviado, como fotos e registros do diário de obra.
+        Limpar os dados do site no navegador apaga tudo isso.
       </p>
 
       <h2 id="conector">Conector para assistentes de IA</h2>
@@ -214,16 +229,23 @@
         </li>
         <li>
           <strong>O que fica registrado:</strong> usuário, empresa, ação usada, registro afetado,
-          resultado, IP, data e hora. O texto da conversa não é registrado.
+          resultado, data e hora e o IP de onde veio a chamada (em geral, o do servidor do
+          assistente). O texto da conversa não é registrado.
         </li>
         <li>
-          <strong>O que ele não faz:</strong> apagar dados, mexer em financeiro, usuários ou
-          configurações, enviar mensagens ou acessar outra empresa.
+          <strong>O que ele não faz:</strong> mexer em financeiro, usuários ou configurações, enviar
+          mensagens ou acessar outra empresa. Também não tem ferramenta para excluir registros. Ao
+          gerar, enviar ou importar de novo o mesmo documento ou orçamento, a versão anterior é
+          trocada e pode ser removida.
         </li>
         <li>
-          <strong>Prazos:</strong> a chave de acesso vale 1 hora e é renovada enquanto a conexão é
-          usada, por no máximo 90 dias. Links de envio de arquivo valem 2 horas e são apagados 30
-          dias depois de vencer.
+          <strong>Prazo da conexão:</strong> termina depois de 30 dias sem uso e, em qualquer caso,
+          depois de 90 dias. A chave criada à mão no Meu Perfil vale 90 dias.
+        </li>
+        <li>
+          <strong>Prazo dos envios:</strong> o link de envio de arquivo vale 2 horas. Arquivo
+          enviado e não concluído é apagado, em geral, no mesmo dia. O registro do link é apagado
+          cerca de 30 dias depois.
         </li>
         <li>
           <strong>Como desligar:</strong> em Meu Perfil, no SIGO, a qualquer momento. O acesso
@@ -276,6 +298,10 @@
               <td>Exibição de vídeos e materiais de treinamento dentro do SIGO.</td>
             </tr>
             <tr>
+              <td>Receita Federal</td>
+              <td>Consulta das notas fiscais da empresa, quando ela liga essa função.</td>
+            </tr>
+            <tr>
               <td>ViaCEP, BrasilAPI e Minha Receita</td>
               <td>Consulta de CEP e CNPJ digitados pelo usuário.</td>
             </tr>
@@ -290,9 +316,10 @@
       <h2>Por quanto tempo</h2>
       <p>
         Os dados ficam guardados enquanto a empresa usa o SIGO. Os registros de segurança e de
-        auditoria são mantidos para proteger o sistema e comprovar o que foi feito. Quando o
-        contrato termina, a empresa pode pedir a exportação ou a exclusão dos dados; depois disso,
-        guardamos apenas o que a lei obrigar.
+        auditoria não têm exclusão automática: ficam pelo mesmo tempo, para proteger o sistema e
+        comprovar o que foi feito. Quando o contrato termina, a empresa pode pedir a exportação ou a
+        exclusão dos dados; depois disso, guardamos apenas o que a lei obrigar ou o que for preciso
+        para defesa em processo.
       </p>
 
       <h2>Segurança</h2>
@@ -321,9 +348,11 @@
         connector works only after the user signs in, picks one company and authorizes it. The
         connector receives only what the assistant sends in each tool call, never the conversation,
         memory or other files, and returns data of that company within the user's permissions. It
-        logs who did what, when and from which IP, not the conversation. Data is stored in Supabase
-        (São Paulo). There are no ads, no ad tracking and no sale of data. Users can disconnect at
-        any time in their SIGO profile. Privacy contact: contato@sinergiadigital.com.br.
+        has no tool to delete records, but generating, uploading or importing the same document or
+        budget again replaces the previous version. It logs who did what, when and from which IP,
+        not the conversation. Data is stored in Supabase (São Paulo). There are no ads, no ad
+        tracking and no sale of data. Users can disconnect at any time in their SIGO profile.
+        Privacy contact: contato@sinergiadigital.com.br.
       </p>
     </main>
     <footer>

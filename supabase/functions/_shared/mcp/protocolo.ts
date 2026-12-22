@@ -76,7 +76,7 @@ export interface ResultadoTool {
 /** O que a chamada declara, além dos argumentos. Na era legada, nada. */
 export interface ChamadaMcp {
   enviaArquivo: boolean; // o app sabe mandar arquivo (extensão de arquivos, upload)
-  requestState: string | null; // 2ª chamada de um envio
+  requestState: string | null; // 2ª chamada de um envio; "" = veio sem ser um texto (inválido)
 }
 
 export interface ServidorMcp {
@@ -240,6 +240,17 @@ async function executarMetodo(
   return { ok: false, code: ERRO.METODO, message: `Method not found: ${metodo}` };
 }
 
+/** O corpo é um server/discover da era moderna? (mcp/index.ts responde a ele mesmo a quem perdeu o acesso.) */
+export function ehDescoberta(corpoTexto: string): boolean {
+  try {
+    const m = objeto(JSON.parse(corpoTexto));
+    const meta = objeto(objeto(m?.params)?._meta);
+    return m?.method === "server/discover" && typeof meta?.[META_VERSAO] === "string";
+  } catch {
+    return false;
+  }
+}
+
 export async function tratarPostMcp(
   headers: Headers,
   corpoTexto: string,
@@ -303,7 +314,12 @@ export async function tratarPostMcp(
     }
     const r = await executarMetodo(metodo, params, srv, {
       enviaArquivo: declaraEnvio(meta),
-      requestState: typeof params.requestState === "string" ? params.requestState : null,
+      requestState:
+        params.requestState === undefined
+          ? null
+          : typeof params.requestState === "string"
+            ? params.requestState
+            : "",
     });
     if (!r.ok) {
       const status = r.code === ERRO.METODO ? 404 : r.code === ERRO.CAPACIDADE ? 400 : 200;

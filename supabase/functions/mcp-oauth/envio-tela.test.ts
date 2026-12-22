@@ -141,6 +141,26 @@ test("link_envio: link inexistente → 404", async () => {
   assert.equal(invalido.chamadas.length, 0);
 });
 
+test("o estado de um envio direto não abre na página nem se conclui por ela → 404, nada gravado", async () => {
+  const [a] = linkBase().arquivos;
+  const direto = linkBase({
+    arquivos: [{ ...a, envio_direto: { pedido: "p", tamanho: 9, sha256: "A".repeat(43) } }],
+  });
+  for (const acao of [
+    (m: ReturnType<typeof montar>) => acaoLinkEnvio({ link_id: LINK }, uc, m.admin, AGORA),
+    (m: ReturnType<typeof montar>) =>
+      acaoConcluirEnvio({ link_id: LINK }, uc, m.admin, fetch, AGORA, async () => {}),
+  ]) {
+    const m = montar({ link: direto, noStorage: [C1] });
+    assert.equal((await acao(m)).status, 404);
+    assert.equal(
+      m.chamadas.some((c) => c.op !== "select"),
+      false
+    );
+    assert.equal(m.chamadasStorage.length, 0);
+  }
+});
+
 test("link_envio: sessão de outro usuário no navegador não atrapalha (vale o dono do link)", async () => {
   const { admin } = montar();
   const r = await corpo(await acaoLinkEnvio({ link_id: LINK }, { ...uc, id: OUTRO }, admin, AGORA));
