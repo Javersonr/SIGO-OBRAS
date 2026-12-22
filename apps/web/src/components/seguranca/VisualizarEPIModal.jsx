@@ -1,5 +1,4 @@
 import React, { useRef, useState, useEffect, useMemo } from "react";
-import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Download, Settings, Upload, Send, Loader2 } from "lucide-react";
@@ -10,6 +9,7 @@ import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { escaparHtml } from "@/lib/html-seguro";
 import { toast } from "sonner";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function VisualizarEPIModal({
   open,
@@ -386,9 +386,7 @@ export default function VisualizarEPIModal({
                 DATA DE ADMISSÃO:
               </div>
               <div style={{ marginTop: "2px", fontSize: `${settings.fontSizeLabels}px` }}>
-                {funcionario.data_admissao
-                  ? format(new Date(funcionario.data_admissao), "dd/MM/yyyy")
-                  : ""}
+                {funcionario.data_admissao ? formatarDataBR(funcionario.data_admissao) : ""}
               </div>
             </div>
           </div>

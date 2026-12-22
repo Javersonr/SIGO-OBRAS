@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { AlertCircle, FileText, Plus, Upload, X } from "lucide-react";
 import { toast } from "sonner";
+import { idadeEmAnos } from "@/lib/data-calendario";
 
 export default function DocumentacaoTab({
   funcionarioForm,
@@ -191,17 +192,7 @@ export default function DocumentacaoTab({
         <h4 className="font-medium mb-3">Dependentes</h4>
         <div className="space-y-3">
           {safeParseJSON(funcionarioForm.dependentes, []).map((dep, idx) => {
-            const calcularIdade = (dataNascimento) => {
-              if (!dataNascimento) return 0;
-              const hoje = new Date();
-              const nasc = new Date(dataNascimento);
-              let idade = hoje.getFullYear() - nasc.getFullYear();
-              const m = hoje.getMonth() - nasc.getMonth();
-              if (m < 0 || (m === 0 && hoje.getDate() < nasc.getDate())) idade--;
-              return idade;
-            };
-
-            const idade = calcularIdade(dep.data_nascimento);
+            const idade = idadeEmAnos(dep.data_nascimento);
             const requerComprovante = idade >= 7 && idade <= 14;
 
             return (

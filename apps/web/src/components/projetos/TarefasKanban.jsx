@@ -9,6 +9,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Plus, CheckCircle2, AlertCircle, Calendar, Timer, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import EditarTarefas from "./EditarTarefas";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 const COLUNAS = [
   { id: "A Fazer", titulo: "A Fazer", cor: "bg-slate-100 border-slate-300" },
@@ -337,7 +338,7 @@ export default function TarefasKanban({ projetoId, empresaAtiva, usuariosEmpresa
                                       {tarefa.data_fim && (
                                         <div className="flex items-center gap-1">
                                           <Calendar className="w-3 h-3" />
-                                          {new Date(tarefa.data_fim).toLocaleDateString("pt-BR", {
+                                          {dataPorExtenso(tarefa.data_fim, {
                                             day: "2-digit",
                                             month: "2-digit",
                                           })}

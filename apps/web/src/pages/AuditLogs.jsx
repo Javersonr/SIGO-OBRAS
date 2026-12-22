@@ -21,6 +21,7 @@ import {
 import { format } from "date-fns";
 import { Filter, RefreshCw, Download } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { noPeriodo } from "@/lib/data-calendario";
 
 export default function AuditLogs() {
   const { empresaAtiva } = useEmpresa();
@@ -70,16 +71,9 @@ export default function AuditLogs() {
       // Filtrar por datas se necessário
       let filtered = auditLogs;
       if (filters.data_inicio || filters.data_fim) {
-        filtered = auditLogs.filter((log) => {
-          const logDate = new Date(log.timestamp);
-          if (filters.data_inicio && logDate < new Date(filters.data_inicio)) return false;
-          if (filters.data_fim) {
-            const endDate = new Date(filters.data_fim);
-            endDate.setHours(23, 59, 59, 999);
-            if (logDate > endDate) return false;
-          }
-          return true;
-        });
+        filtered = auditLogs.filter((log) =>
+          noPeriodo(log.timestamp, filters.data_inicio, filters.data_fim)
+        );
       }
 
       // Ordenar por timestamp descendente

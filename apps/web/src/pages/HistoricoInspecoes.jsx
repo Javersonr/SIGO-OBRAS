@@ -35,6 +35,8 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import InspecaoDetalheHistoricoModal from "@/components/ferramental/InspecaoDetalheHistoricoModal";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { lerData } from "@/lib/data-calendario";
 
 export default function HistoricoInspecoes() {
   const navigate = useNavigate();
@@ -473,7 +475,7 @@ export default function HistoricoInspecoes() {
                       <div className="flex items-center gap-4 flex-wrap text-sm text-slate-600">
                         <div className="flex items-center gap-1.5">
                           <Calendar className="w-4 h-4" />
-                          {format(new Date(inspecao.data_inspecao), "dd 'de' MMMM 'de' yyyy", {
+                          {format(lerData(inspecao.data_inspecao), "dd 'de' MMMM 'de' yyyy", {
                             locale: ptBR,
                           })}
                         </div>
@@ -520,7 +522,7 @@ export default function HistoricoInspecoes() {
                 <p className="text-sm text-blue-800">
                   <strong>Período:</strong>{" "}
                   {filtros.data_inicio && filtros.data_fim
-                    ? `${new Date(filtros.data_inicio).toLocaleDateString("pt-BR")} a ${new Date(filtros.data_fim).toLocaleDateString("pt-BR")}`
+                    ? `${formatarDataBR(filtros.data_inicio)} a ${formatarDataBR(filtros.data_fim)}`
                     : "Não definido"}
                 </p>
                 {filtros.caminhao !== "todos" && (

@@ -22,10 +22,11 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { ShieldCheck, ShieldOff, Loader2, AlertTriangle } from "lucide-react";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const PODE_REVOGAR = ["Admin", "Admin Holding", "Gestor"];
 
-const fmtData = (d) => (d ? new Date(d).toLocaleDateString("pt-BR") : "—");
+const fmtData = (d) => (d ? formatarDataBR(d) : "—");
 
 // Lista as liberações SST excepcionais ativas (ASO/NR vencido liberado por
 // Admin/Gestor) e permite REVOGAR — fechando o loop de compliance da decisão

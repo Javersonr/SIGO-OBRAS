@@ -29,6 +29,8 @@ import {
   YAxis,
 } from "recharts";
 import { Badge } from "@/components/ui/badge";
+import { estaVencido } from "@/lib/financeiro-utils";
+import { diasAte } from "@/lib/data-calendario";
 
 const COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", "#64748b"];
 
@@ -46,10 +48,11 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
     try {
       const hoje = new Date();
       const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-      const em30Dias = new Date();
-      em30Dias.setDate(em30Dias.getDate() + 30);
-      const em7Dias = new Date();
-      em7Dias.setDate(em7Dias.getDate() + 7);
+      // quem vence hoje conta em "próximos dias", não em "vencidos"
+      const venceEm = (data, limite) => {
+        const dias = diasAte(data);
+        return dias !== null && dias >= 0 && dias <= limite;
+      };
 
       const [ferramentas, movimentacoes, laudos] = await Promise.all([
         sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
@@ -72,15 +75,8 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
         (f) => f.status === "Em Uso" && f.funcionario_id
       ).length;
 
-      const manutencaoProxima = ferramentas.filter((f) => {
-        if (!f.proxima_manutencao) return false;
-        const d = new Date(f.proxima_manutencao);
-        return d >= hoje && d <= em7Dias;
-      }).length;
-      const manutencaoVencida = ferramentas.filter((f) => {
-        if (!f.proxima_manutencao) return false;
-        return new Date(f.proxima_manutencao) < hoje;
-      }).length;
+      const manutencaoProxima = ferramentas.filter((f) => venceEm(f.proxima_manutencao, 7)).length;
+      const manutencaoVencida = ferramentas.filter((f) => estaVencido(f.proxima_manutencao)).length;
 
       const porStatus = [
         { name: "Disponível", value: disponivel },
@@ -124,26 +120,16 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
       const ferramentasComLaudo = ferramentas.filter(
         (f) => f.numero_laudo || f.data_vencimento_laudo
       );
-      const laudoVencido = ferramentasComLaudo.filter(
-        (f) => f.data_vencimento_laudo && new Date(f.data_vencimento_laudo) < hoje
+      const laudoVencido = ferramentasComLaudo.filter((f) => estaVencido(f.data_vencimento_laudo));
+      const laudoVencendo30 = ferramentasComLaudo.filter((f) =>
+        venceEm(f.data_vencimento_laudo, 30)
       );
-      const laudoVencendo30 = ferramentasComLaudo.filter((f) => {
-        if (!f.data_vencimento_laudo) return false;
-        const d = new Date(f.data_vencimento_laudo);
-        return d >= hoje && d <= em30Dias;
-      });
       // Ferramentas que precisam de laudo mas não têm arquivo anexado
       const semArquivoLaudo = ferramentasComLaudo.filter((f) => !f.laudo_url);
 
       // Laudos da entidade LaudoFerramenta
-      const laudosVencidos = laudos.filter(
-        (l) => l.data_vencimento && new Date(l.data_vencimento) < hoje
-      ).length;
-      const laudosVencendo = laudos.filter((l) => {
-        if (!l.data_vencimento) return false;
-        const d = new Date(l.data_vencimento);
-        return d >= hoje && d <= em30Dias;
-      }).length;
+      const laudosVencidos = laudos.filter((l) => estaVencido(l.data_vencimento)).length;
+      const laudosVencendo = laudos.filter((l) => venceEm(l.data_vencimento, 30)).length;
       // Laudos sem arquivo de documento
       const laudosSemDoc = laudos.filter((l) => !l.foto_laudo_url).length;
 

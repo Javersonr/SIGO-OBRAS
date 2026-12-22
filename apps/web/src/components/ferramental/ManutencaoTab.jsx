@@ -21,6 +21,8 @@ import { toast } from "sonner";
 import ManutencaoDetalheModal from "./ManutencaoDetalheModal";
 import AgendarManutencaoModal from "./AgendarManutencaoModal";
 import ManutencaoEditarModal from "./ManutencaoEditarModal";
+import { formatarDataBR, estaVencido } from "@/lib/financeiro-utils";
+import { diasAte } from "@/lib/data-calendario";
 
 export default function ManutencaoTab() {
   const { empresaAtiva } = useEmpresa();
@@ -65,25 +67,17 @@ export default function ManutencaoTab() {
     }
   };
 
+  const isAtrasada = (manutencao) =>
+    manutencao.status === "Agendada" && estaVencido(manutencao.data_prevista);
+
   const calcularAlertas = (manus, ferrs) => {
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
-
-    const seteDiasFrente = new Date(hoje);
-    seteDiasFrente.setDate(seteDiasFrente.getDate() + 7);
-
     // Manutenções agendadas atrasadas
-    const atrasadas = manus.filter((m) => {
-      if (m.status !== "Agendada") return false;
-      const dataPrevista = new Date(m.data_prevista);
-      return dataPrevista < hoje;
-    }).length;
+    const atrasadas = manus.filter(isAtrasada).length;
 
     // Ferramentas com manutenção próxima (próximos 7 dias)
     const proximas = ferrs.filter((f) => {
-      if (!f.proxima_manutencao) return false;
-      const proxManut = new Date(f.proxima_manutencao);
-      return proxManut >= hoje && proxManut <= seteDiasFrente;
+      const dias = diasAte(f.proxima_manutencao);
+      return dias !== null && dias >= 0 && dias <= 7;
     }).length;
 
     setAlertas({ atrasadas, proximas });
@@ -170,14 +164,6 @@ export default function ManutencaoTab() {
       Inspeção: Eye,
     };
     return icons[tipo] || Clock;
-  };
-
-  const isAtrasada = (manutencao) => {
-    if (manutencao.status !== "Agendada") return false;
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
-    const dataPrevista = new Date(manutencao.data_prevista);
-    return dataPrevista < hoje;
   };
 
   // Agrupar manutenções: registros criados dentro de 60s são do mesmo pedido
@@ -391,18 +377,14 @@ export default function ManutencaoTab() {
                       {principal.data_prevista ? (
                         <div className="flex items-center gap-2">
                           <Calendar className="w-4 h-4 text-slate-400" />
-                          <span className="text-sm">
-                            {new Date(principal.data_prevista).toLocaleDateString("pt-BR")}
-                          </span>
+                          <span className="text-sm">{formatarDataBR(principal.data_prevista)}</span>
                         </div>
                       ) : (
                         "-"
                       )}
                     </TableCell>
                     <TableCell>
-                      {principal.data_manutencao
-                        ? new Date(principal.data_manutencao).toLocaleDateString("pt-BR")
-                        : "-"}
+                      {principal.data_manutencao ? formatarDataBR(principal.data_manutencao) : "-"}
                     </TableCell>
                     <TableCell>
                       <Badge className={getStatusColor(principal.status)}>{principal.status}</Badge>

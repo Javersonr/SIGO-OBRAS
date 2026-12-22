@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import EditarTarefas from "./EditarTarefas";
+import { lerData } from "@/lib/data-calendario";
 
 const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const MESES = [
@@ -229,7 +230,7 @@ export default function TarefasCalendario({ projetoId, empresaAtiva, usuariosEmp
         const mes = mesAtual.getMonth();
         const ano = mesAtual.getFullYear();
         if (!t.data_inicio) return false;
-        const dataInicio = new Date(t.data_inicio);
+        const dataInicio = lerData(t.data_inicio);
         return dataInicio.getMonth() === mes && dataInicio.getFullYear() === ano;
       })
       .forEach((tarefa, idx) => {

@@ -20,6 +20,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Mail, MessageSquare, Copy, X } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function CotacaoModal({
   open,
@@ -327,7 +328,7 @@ export default function CotacaoModal({
   const buildMensagemWhatsApp = (fornecedor, link, situacao) => {
     const linha = linhaSobreSenha(situacao);
     const credLine = linha ? `\n${linha}` : "";
-    return `Olá *${fornecedor.nome_razao}*!\n\nVocê foi convidado a participar da cotação *${solicitacao?.numero}*.\n\n${solicitacao?.projeto_nome ? `📋 Projeto: ${solicitacao.projeto_nome}\n` : ""}${dataLimite ? `📅 Prazo: ${new Date(dataLimite).toLocaleDateString("pt-BR")}\n` : ""}${credLine}\n🔗 Acesse aqui:\n${link}\n\nAtenciosamente,\n*${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}*`;
+    return `Olá *${fornecedor.nome_razao}*!\n\nVocê foi convidado a participar da cotação *${solicitacao?.numero}*.\n\n${solicitacao?.projeto_nome ? `📋 Projeto: ${solicitacao.projeto_nome}\n` : ""}${dataLimite ? `📅 Prazo: ${formatarDataBR(dataLimite)}\n` : ""}${credLine}\n🔗 Acesse aqui:\n${link}\n\nAtenciosamente,\n*${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}*`;
   };
 
   const enviarWhatsApp = async (fornecedor, linkData) => {

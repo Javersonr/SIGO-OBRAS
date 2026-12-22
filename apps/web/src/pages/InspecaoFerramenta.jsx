@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const inspecaoSchema = {
   empresa_id: "",
@@ -258,7 +259,7 @@ export default function InspecaoFerramenta() {
             ) : (
               filteredInspecoes.map((insp) => (
                 <TableRow key={insp.id}>
-                  <TableCell>{new Date(insp.data_inspecao).toLocaleDateString()}</TableCell>
+                  <TableCell>{formatarDataBR(insp.data_inspecao)}</TableCell>
                   <TableCell className="font-mono font-bold">{insp.placa}</TableCell>
                   <TableCell>{insp.modelo}</TableCell>
                   <TableCell>{insp.motorista || "-"}</TableCell>

@@ -19,6 +19,7 @@ import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import HistoricoInventarioFilters from "@/components/ferramental/HistoricoInventarioFilters";
 import HistoricoDetalhesModal from "@/components/ferramental/HistoricoDetalhesModal";
+import { noPeriodo } from "@/lib/data-calendario";
 
 export default function HistoricoInventario() {
   const { empresaAtiva } = useEmpresa();
@@ -105,15 +106,7 @@ export default function HistoricoInventario() {
       let hist = await sigo.entities.InventarioHistorico.filter(query, "-timestamp", 10000);
 
       // Aplicar filtros de data
-      if (filtros.dataInicio) {
-        const dataInicio = new Date(filtros.dataInicio);
-        hist = hist.filter((h) => new Date(h.timestamp) >= dataInicio);
-      }
-      if (filtros.dataFim) {
-        const dataFim = new Date(filtros.dataFim);
-        dataFim.setHours(23, 59, 59, 999);
-        hist = hist.filter((h) => new Date(h.timestamp) <= dataFim);
-      }
+      hist = hist.filter((h) => noPeriodo(h.timestamp, filtros.dataInicio, filtros.dataFim));
 
       // Aplicar busca
       if (filtros.busca) {

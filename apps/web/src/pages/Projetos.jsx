@@ -64,6 +64,7 @@ import AnexoViewer from "../components/shared/AnexoViewer";
 import CriarMaterialModal from "../components/materiais/CriarMaterialModal";
 import { ehBase44, refDoUpload } from "@/lib/anexo-ref";
 import { baixarAnexo } from "@/lib/baixar-anexo";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function Projetos() {
   const navigate = useNavigate();
@@ -929,9 +930,7 @@ export default function Projetos() {
                                       {proj.licitacao_data && (
                                         <p className="text-xs text-slate-500 flex items-center gap-1 mb-2">
                                           <Calendar className="w-3 h-3" />
-                                          {new Date(proj.licitacao_data).toLocaleDateString(
-                                            "pt-BR"
-                                          )}
+                                          {formatarDataBR(proj.licitacao_data)}
                                           {proj.licitacao_horario &&
                                             ` às ${proj.licitacao_horario}`}
                                         </p>
@@ -1079,7 +1078,7 @@ export default function Projetos() {
                         {proj.licitacao_data ? (
                           <div className="flex items-center gap-1 text-xs">
                             <Calendar className="w-3 h-3" />
-                            {new Date(proj.licitacao_data).toLocaleDateString("pt-BR")}
+                            {formatarDataBR(proj.licitacao_data)}
                           </div>
                         ) : (
                           "-"
@@ -1317,7 +1316,7 @@ export default function Projetos() {
                             <div>
                               <Label className="text-slate-500">Data da Licitação</Label>
                               <p className="font-medium text-slate-800 mt-1">
-                                {new Date(selectedProj.licitacao_data).toLocaleDateString("pt-BR")}
+                                {formatarDataBR(selectedProj.licitacao_data)}
                               </p>
                             </div>
                           )}

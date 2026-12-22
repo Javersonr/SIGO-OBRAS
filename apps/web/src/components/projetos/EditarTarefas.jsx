@@ -41,6 +41,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function EditarTarefas({
   tarefa,
@@ -814,8 +815,7 @@ export default function EditarTarefas({
                               {d.descricao || "Sem descrição"}
                             </p>
                             <p className="text-xs text-slate-500">
-                              {d.data ? new Date(d.data).toLocaleDateString("pt-BR") : ""} •{" "}
-                              {d.status}
+                              {d.data ? formatarDataBR(d.data) : ""} • {d.status}
                             </p>
                           </div>
                           <span className="font-semibold text-red-600 whitespace-nowrap">
@@ -971,8 +971,7 @@ export default function EditarTarefas({
                       {d.descricao || "Sem descrição"}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {d.data ? new Date(d.data).toLocaleDateString("pt-BR") : ""} •{" "}
-                      {d.categoria_nome || ""} • {d.status}
+                      {d.data ? formatarDataBR(d.data) : ""} • {d.categoria_nome || ""} • {d.status}
                     </p>
                   </div>
                   <span className="font-semibold text-red-600 whitespace-nowrap">

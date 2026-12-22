@@ -53,6 +53,8 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { cn } from "@/lib/utils";
+import { estaVencido } from "@/lib/financeiro-utils";
+import { diasAte } from "@/lib/data-calendario";
 
 const TIPO_CORES = {
   PCMSO: "bg-blue-100 text-blue-700 border-blue-200",
@@ -92,9 +94,7 @@ async function baixarAnexo(anexo) {
 
 function getStatusVencimento(dataVencimento) {
   if (!dataVencimento) return null;
-  const hoje = new Date();
-  const venc = new Date(dataVencimento);
-  const diff = Math.ceil((venc - hoje) / (1000 * 60 * 60 * 24));
+  const diff = diasAte(dataVencimento);
   if (diff < 0) return { label: "Vencido", cor: "text-red-600", icone: AlertCircle };
   if (diff <= 30) return { label: `Vence em ${diff}d`, cor: "text-yellow-600", icone: Clock };
   return { label: "Em dia", cor: "text-green-600", icone: CheckCircle2 };
@@ -280,10 +280,7 @@ export default function DocumentacaoEmpresaTab({ empresaAtiva, temPermissao, per
     PCMSO: documentos.filter((d) => d.tipo === "PCMSO").length,
     PGR: documentos.filter((d) => d.tipo === "PGR").length,
     "Lista de Presença": documentos.filter((d) => d.tipo === "Lista de Presença").length,
-    vencidos: documentos.filter((d) => {
-      if (!d.data_vencimento) return false;
-      return new Date(d.data_vencimento) < new Date();
-    }).length,
+    vencidos: documentos.filter((d) => estaVencido(d.data_vencimento)).length,
   };
 
   const handleNotificarVencimento = async (v) => {

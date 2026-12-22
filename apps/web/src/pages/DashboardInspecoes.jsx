@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { subDays, startOfDay, isAfter, format } from "date-fns";
+import { lerData } from "@/lib/data-calendario";
 
 export default function DashboardInspecoes() {
   const { empresaAtiva } = useEmpresa();
@@ -69,7 +70,7 @@ export default function DashboardInspecoes() {
           : startOfDay(subDays(new Date(), 30));
 
       const inspecoesFiltradas = todasInspecoes.filter(
-        (i) => i.data_inspecao && isAfter(new Date(i.data_inspecao), dataInicio)
+        (i) => i.data_inspecao && isAfter(lerData(i.data_inspecao), dataInicio)
       );
 
       setInspecoes(inspecoesFiltradas);
@@ -94,9 +95,7 @@ export default function DashboardInspecoes() {
     inspecoes.forEach((inspecao) => {
       try {
         const ferramentas = safeParseJSON(inspecao.ferramentas_inspecionadas, []);
-        const dia = inspecao.data_inspecao
-          ? format(new Date(inspecao.data_inspecao), "dd/MM")
-          : "—";
+        const dia = inspecao.data_inspecao ? format(lerData(inspecao.data_inspecao), "dd/MM") : "—";
 
         // Contadores por dia
         if (!diasMap.has(dia)) {

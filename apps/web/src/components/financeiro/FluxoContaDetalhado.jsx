@@ -23,6 +23,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import * as XLSX from "xlsx";
+import { formatarDataBR } from "./utils";
+import { lerData } from "@/lib/data-calendario";
 
 export default function FluxoContaDetalhado({ empresaAtiva, contas }) {
   const [contaSelecionada, setContaSelecionada] = useState(contas[0]?.id || "");
@@ -47,7 +49,7 @@ export default function FluxoContaDetalhado({ empresaAtiva, contas }) {
       // Filtrar por período
       const dataInicio = getDataInicio(periodo);
       const filtered = todas.filter((t) => {
-        const data = new Date(t.data || t.data_vencimento);
+        const data = lerData(t.data || t.data_vencimento);
         return data >= dataInicio;
       });
 
@@ -103,7 +105,7 @@ export default function FluxoContaDetalhado({ empresaAtiva, contas }) {
     const grupos = {};
 
     transacoes.forEach((t) => {
-      const data = new Date(t.data || t.data_vencimento);
+      const data = lerData(t.data || t.data_vencimento);
       let chave;
 
       if (periodo === "semana") {
@@ -294,7 +296,7 @@ export default function FluxoContaDetalhado({ empresaAtiva, contas }) {
                   transacoes.map((t) => (
                     <tr key={t.id} className="border-b hover:bg-slate-50">
                       <td className="px-4 py-3 text-sm">
-                        {new Date(t.data || t.data_vencimento).toLocaleDateString("pt-BR")}
+                        {formatarDataBR(t.data || t.data_vencimento)}
                       </td>
                       <td className="px-4 py-3 text-sm">{t.descricao || "-"}</td>
                       <td className="px-4 py-3 text-sm">

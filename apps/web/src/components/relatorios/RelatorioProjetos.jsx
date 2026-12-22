@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import KpiCard from "./KpiCard";
 import ExportButtons, { exportarCSV, exportarPDF } from "./ExportButtons";
+import { estaVencido } from "@/lib/financeiro-utils";
 
 const CORES = ["#10b981", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"];
 const fmt = (v) =>
@@ -53,7 +54,7 @@ export default function RelatorioProjetos({ dados }) {
     const atrasados = projetos.filter((p) => {
       if (!p.data_fechamento_prevista) return false;
       return (
-        new Date(p.data_fechamento_prevista) < new Date() &&
+        estaVencido(p.data_fechamento_prevista) &&
         !normalizarTexto(p.status_nome).includes(normalizarTexto("conclu"))
       );
     }).length;

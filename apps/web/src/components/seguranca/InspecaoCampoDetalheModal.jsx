@@ -21,13 +21,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { format } from "date-fns";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 /**
  * Referência "bucket/caminho" para a IA (ia-processar só lê refs do Storage).
@@ -210,9 +210,7 @@ Responda SOMENTE em JSON: {"status": "conforme" ou "nao_conforme", "descricao": 
       { Campo: "Checklist", Valor: inspecao.checklist_nome || "-" },
       {
         Campo: "Data",
-        Valor: inspecao.data_inspecao
-          ? format(new Date(inspecao.data_inspecao), "dd/MM/yyyy")
-          : "-",
+        Valor: inspecao.data_inspecao ? formatarDataBR(inspecao.data_inspecao) : "-",
       },
       { Campo: "Local", Valor: inspecao.local || "-" },
       { Campo: "Responsável", Valor: inspecao.responsavel_nome || "-" },
@@ -243,7 +241,7 @@ Responda SOMENTE em JSON: {"status": "conforme" ou "nao_conforme", "descricao": 
     doc.setFont(undefined, "normal");
     doc.text(`Checklist: ${inspecao.checklist_nome || "-"}`, 14, 23);
     doc.text(
-      `Data: ${inspecao.data_inspecao ? format(new Date(inspecao.data_inspecao), "dd/MM/yyyy") : "-"} | Local: ${inspecao.local || "-"}`,
+      `Data: ${inspecao.data_inspecao ? formatarDataBR(inspecao.data_inspecao) : "-"} | Local: ${inspecao.local || "-"}`,
       14,
       29
     );
@@ -313,7 +311,7 @@ Responda SOMENTE em JSON: {"status": "conforme" ou "nao_conforme", "descricao": 
             <div>
               <DialogTitle>{inspecao.checklist_nome || "Inspeção de Campo"}</DialogTitle>
               <p className="text-sm text-slate-500 mt-0.5">
-                {inspecao.data_inspecao && format(new Date(inspecao.data_inspecao), "dd/MM/yyyy")}
+                {inspecao.data_inspecao && formatarDataBR(inspecao.data_inspecao)}
                 {inspecao.local && ` · ${inspecao.local}`}
                 {inspecao.responsavel_nome && ` · ${inspecao.responsavel_nome}`}
               </p>

@@ -33,6 +33,8 @@ import {
   Award,
   Users,
 } from "lucide-react";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { noPeriodo } from "@/lib/data-calendario";
 
 export default function HistoricoTab({ empresaAtiva, projetos }) {
   const [cotacoes, setCotacoes] = useState([]);
@@ -111,8 +113,6 @@ export default function HistoricoTab({ empresaAtiva, projetos }) {
 
   const { cotacoesFiltradas, stats } = useMemo(() => {
     const buscaLower = busca.toLowerCase();
-    const dataInicio = filtroDataInicio ? new Date(filtroDataInicio) : null;
-    const dataFim = filtroDataFim ? new Date(filtroDataFim) : null;
 
     const filtradas = cotacoes.filter((cot) => {
       if (
@@ -122,8 +122,7 @@ export default function HistoricoTab({ empresaAtiva, projetos }) {
       ) {
         return false;
       }
-      if (dataInicio && new Date(cot.created_date) < dataInicio) return false;
-      if (dataFim && new Date(cot.created_date) > dataFim) return false;
+      if (!noPeriodo(cot.created_date, filtroDataInicio, filtroDataFim)) return false;
       if (filtroProjeto !== "todos" && cot.projeto_id !== filtroProjeto) return false;
       if (filtroStatus === "ganha" && cot.status !== "Aprovada") return false;
       if (filtroStatus === "perdida" && cot.status !== "Cancelada") return false;
@@ -375,7 +374,7 @@ export default function HistoricoTab({ empresaAtiva, projetos }) {
                   {selectedCotacao.data_limite && (
                     <Badge variant="outline" className="text-slate-600">
                       <Clock className="w-3 h-3 mr-1" />
-                      Prazo: {new Date(selectedCotacao.data_limite).toLocaleDateString("pt-BR")}
+                      Prazo: {formatarDataBR(selectedCotacao.data_limite)}
                     </Badge>
                   )}
                 </div>

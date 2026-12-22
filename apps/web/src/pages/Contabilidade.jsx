@@ -37,6 +37,7 @@ import IssMunicipiosTab from "@/components/contabilidade/IssMunicipiosTab";
 import RegrasNcmTab from "@/components/contabilidade/RegrasNcmTab";
 import CertificadoTab from "@/components/contabilidade/CertificadoTab";
 import ContabilidadeBase from "@/components/contabilidade/ContabilidadeBase";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const TIPOS_NFE = {
   NFe_recebida: { label: "NFe Recebida", cor: "bg-blue-100 text-blue-700" },
@@ -316,9 +317,7 @@ export default function Contabilidade() {
                   <TableBody>
                     {resumoMensal.map((r, i) => (
                       <TableRow key={i}>
-                        <TableCell>
-                          {r.mes ? new Date(r.mes).toLocaleDateString("pt-BR") : "—"}
-                        </TableCell>
+                        <TableCell>{r.mes ? formatarDataBR(r.mes) : "—"}</TableCell>
                         <TableCell>
                           <Badge className={TIPOS_NFE[r.tipo]?.cor}>
                             {TIPOS_NFE[r.tipo]?.label || r.tipo}

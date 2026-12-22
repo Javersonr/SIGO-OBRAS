@@ -18,6 +18,7 @@ import {
   normalizeStatus,
 } from "./financeiro-utils";
 import { normalizarTexto } from "./busca";
+import { dataPorExtenso, diaCalendario, noPeriodo } from "./data-calendario";
 
 /** Abas que existem em RelatoriosTab — a IA só pode trocar para uma destas. */
 export const TIPOS_RELATORIO = ["dre", "balanco", "fluxo", "indices", "evolucao", "apuracao"];
@@ -523,4 +524,37 @@ export function traduzirFiltrosIA(filtrosIA, { categorias = [], centrosCusto = [
 export function tipoRelatorioValido(tipo) {
   const t = normalizarTexto(tipo).trim();
   return TIPOS_RELATORIO.includes(t) ? t : null;
+}
+
+/**
+ * Despesas pagas da aba "Evolução de Despesas". Antes o filtro exigia "despesa" e "pago" minúsculos, e os
+ * lançamentos gravados como "Despesa"/"Pago"/"Realizado" ficavam de fora do relatório.
+ */
+export function despesasPagas(
+  transacoes,
+  { versao = "real", dataInicio, dataFim, categoriaId } = {}
+) {
+  return filtrarPorVersao(transacoes, versao).filter((t) => {
+    if (!isDespesa(t) || !isStatusPago(t.status)) return false;
+    if (categoriaId && t.categoria_id !== categoriaId) return false;
+    return noPeriodo(t.data, dataInicio, dataFim);
+  });
+}
+
+/**
+ * [["dez. de 2026", total], ...] em ordem de calendário. O mês sai do texto da data: `new Date("2026-12-01")`
+ * no fuso do Brasil ainda é 30/11, e a despesa do dia 1º ia para o mês anterior.
+ */
+export function despesasPorMes(despesas) {
+  const totais = new Map();
+  for (const t of despesas || []) {
+    const mes = diaCalendario(t.data).slice(0, 7);
+    if (mes) totais.set(mes, (totais.get(mes) || 0) + valorDe(t));
+  }
+  return [...totais]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([mes, total]) => [
+      dataPorExtenso(`${mes}-01`, { year: "numeric", month: "short" }),
+      arred(total),
+    ]);
 }

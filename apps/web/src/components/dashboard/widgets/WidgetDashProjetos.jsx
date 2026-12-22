@@ -4,6 +4,7 @@ import { useEmpresa } from "../../../Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FolderKanban, CheckCircle, Clock, AlertCircle } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
+import { estaVencido } from "@/lib/financeiro-utils";
 
 export default function WidgetDashProjetos({ onDadosCarregados }) {
   const { empresaAtiva } = useEmpresa();
@@ -24,10 +25,7 @@ export default function WidgetDashProjetos({ onDadosCarregados }) {
         (p) => p.status === "Concluído" || p.status === "Finalizado"
       );
       const pausados = projetos.filter((p) => p.status === "Pausado" || p.status === "Suspenso");
-      const atrasados = ativos.filter((p) => {
-        if (!p.data_fim_prevista) return false;
-        return new Date(p.data_fim_prevista) < new Date();
-      });
+      const atrasados = ativos.filter((p) => estaVencido(p.data_fim_prevista));
 
       const valorTotal = projetos.reduce((acc, p) => acc + (p.valor_contrato || 0), 0);
       const valorAtivos = ativos.reduce((acc, p) => acc + (p.valor_contrato || 0), 0);

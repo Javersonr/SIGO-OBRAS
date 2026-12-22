@@ -42,6 +42,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select-busca";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { diasAte } from "@/lib/data-calendario";
 
 export default function LinksModal({ open, onOpenChange, cotacao, empresaAtiva, onDelete }) {
   const { temPermissao, vinculo, isSuperAdmin } = useEmpresa();
@@ -186,7 +188,7 @@ export default function LinksModal({ open, onOpenChange, cotacao, empresaAtiva, 
 
 Você foi convidado a participar da cotação *${cotacao.numero}*.
 
-${cotacao.projeto_nome ? `📋 Projeto: ${cotacao.projeto_nome}\n` : ""}${cotacao.data_limite ? `📅 Prazo: ${new Date(cotacao.data_limite).toLocaleDateString("pt-BR")}\n` : ""}${credLine}
+${cotacao.projeto_nome ? `📋 Projeto: ${cotacao.projeto_nome}\n` : ""}${cotacao.data_limite ? `📅 Prazo: ${formatarDataBR(cotacao.data_limite)}\n` : ""}${credLine}
 🔗 Clique para acessar a cotação:
 ${link}
 
@@ -223,9 +225,13 @@ Atenciosamente,
     try {
       setReenviando((prev) => ({ ...prev, [fornecedor.id]: true }));
 
-      const diasRestantes = cotacao.data_limite
-        ? Math.ceil((new Date(cotacao.data_limite) - new Date()) / (1000 * 60 * 60 * 24))
-        : null;
+      const diasRestantes = diasAte(cotacao.data_limite);
+      const urgencia =
+        diasRestantes === 0
+          ? " (último dia!)"
+          : diasRestantes > 0 && diasRestantes <= 3
+            ? ` (${diasRestantes} dias restantes!)`
+            : "";
 
       await sigo.functions.invoke("enviarEmailSMTP", {
         to: fornecedor.fornecedor_email,
@@ -235,7 +241,7 @@ Atenciosamente,
         body: `
 Olá ${fornecedor.fornecedor_nome},
 
-${isReenvio ? `Este é um LEMBRETE sobre a cotação ${cotacao.numero} que ainda aguarda sua resposta.\n\n` : `Você foi convidado a participar da cotação ${cotacao.numero}.\n\n`}${cotacao.projeto_nome ? `Projeto: ${cotacao.projeto_nome}\n` : ""}${cotacao.data_limite ? `⏰ Prazo para resposta: ${new Date(cotacao.data_limite).toLocaleDateString("pt-BR")}${diasRestantes !== null && diasRestantes <= 3 ? ` (${diasRestantes} dias restantes!)` : ""}\n` : ""}
+${isReenvio ? `Este é um LEMBRETE sobre a cotação ${cotacao.numero} que ainda aguarda sua resposta.\n\n` : `Você foi convidado a participar da cotação ${cotacao.numero}.\n\n`}${cotacao.projeto_nome ? `Projeto: ${cotacao.projeto_nome}\n` : ""}${cotacao.data_limite ? `⏰ Prazo para resposta: ${formatarDataBR(cotacao.data_limite)}${urgencia}\n` : ""}
 🔗 Clique para acessar a cotação:
 ${link}
 
@@ -329,12 +335,6 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
     }
   };
 
-  const calcularDiasRestantes = () => {
-    if (!cotacao.data_limite) return null;
-    const dias = Math.ceil((new Date(cotacao.data_limite) - new Date()) / (1000 * 60 * 60 * 24));
-    return dias;
-  };
-
   const getProgressoRespostas = () => {
     const total = fornecedores.length;
     const respondidas = fornecedores.filter((f) => f.status === "Respondida Totalmente").length;
@@ -359,7 +359,8 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
     );
   }
 
-  const diasRestantes = calcularDiasRestantes();
+  // o portal do fornecedor aceita resposta até o fim do dia do prazo: 0 = último dia, ainda aberto
+  const diasRestantes = diasAte(cotacao.data_limite);
   const progressoRespostas = getProgressoRespostas();
   const totalRespondidas = fornecedores.filter((f) => f.status === "Respondida Totalmente").length;
   const totalParciais = fornecedores.filter((f) => f.status === "Respondida Parcialmente").length;
@@ -446,7 +447,7 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
                 {cotacao.data_limite && (
                   <div
                     className={`flex items-center gap-2 p-3 rounded-lg ${
-                      diasRestantes <= 0
+                      diasRestantes < 0
                         ? "bg-red-100 text-red-700"
                         : diasRestantes <= 3
                           ? "bg-orange-100 text-orange-700"
@@ -456,14 +457,16 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
                     <Clock className="w-4 h-4" />
                     <div className="flex-1">
                       <div className="text-sm font-medium">
-                        {diasRestantes <= 0
+                        {diasRestantes < 0
                           ? "Prazo VENCIDO"
-                          : diasRestantes === 1
-                            ? "1 dia restante"
-                            : `${diasRestantes} dias restantes`}
+                          : diasRestantes === 0
+                            ? "Último dia"
+                            : diasRestantes === 1
+                              ? "1 dia restante"
+                              : `${diasRestantes} dias restantes`}
                       </div>
                       <div className="text-xs opacity-90">
-                        Prazo limite: {new Date(cotacao.data_limite).toLocaleDateString("pt-BR")}
+                        Prazo limite: {formatarDataBR(cotacao.data_limite)}
                       </div>
                     </div>
                   </div>

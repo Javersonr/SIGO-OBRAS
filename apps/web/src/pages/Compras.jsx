@@ -65,6 +65,7 @@ import ConfirmacaoExclusaoModal from "../components/compras/ConfirmacaoExclusaoM
 import AdicionarItensCotacaoModal from "../components/compras/AdicionarItensCotacaoModal";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import ComprasHeader from "../components/compras/ComprasHeader";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const statusColors = {
   "Pendente Aprovação": "bg-yellow-100 text-yellow-700",
@@ -642,7 +643,7 @@ export default function Compras() {
         "",
         `*Total: ${fmt(pedido.total)}*`,
         pedido.data_entrega_prevista
-          ? `Entrega prevista: ${new Date(pedido.data_entrega_prevista).toLocaleDateString("pt-BR")}`
+          ? `Entrega prevista: ${formatarDataBR(pedido.data_entrega_prevista)}`
           : "",
         "",
         "Por favor, confirme o recebimento deste pedido.",
@@ -1270,9 +1271,7 @@ export default function Compras() {
                       <Badge className={statusColors[cot.status]}>{cot.status}</Badge>
                     </TableCell>
                     <TableCell className="text-sm">
-                      {cot.data_limite
-                        ? new Date(cot.data_limite).toLocaleDateString("pt-BR")
-                        : "-"}
+                      {cot.data_limite ? formatarDataBR(cot.data_limite) : "-"}
                     </TableCell>
                     <TableCell>
                       <DropdownMenu>
@@ -1431,9 +1430,7 @@ export default function Compras() {
                       <Badge className={statusColors[ped.status]}>{ped.status}</Badge>
                     </TableCell>
                     <TableCell className="text-sm">
-                      {ped.data_emissao
-                        ? new Date(ped.data_emissao).toLocaleDateString("pt-BR")
-                        : "-"}
+                      {ped.data_emissao ? formatarDataBR(ped.data_emissao) : "-"}
                     </TableCell>
                     <TableCell className="font-medium text-green-600">
                       {formatCurrency(ped.total)}
