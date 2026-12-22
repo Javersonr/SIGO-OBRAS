@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Conector para Claude e ChatGPT | SIGO Obras</title>
+    <meta
+      name="description"
+      content="Conecte o Claude ou o ChatGPT ao SIGO Obras para analisar editais e montar licitações."
+    />
+    <link rel="canonical" href="https://www.sigoobras.com.br/conector/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        color-scheme: light;
+        --tinta: #0f172a;
+        --suave: #475569;
+        --linha: #e2e8f0;
+        --marca: #b45309;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f8fafc;
+        color: var(--tinta);
+        font:
+          16px/1.65 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      header {
+        background: var(--tinta);
+        color: #fff;
+      }
+      header div,
+      main,
+      footer {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 0 20px;
+      }
+      header div {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-top: 18px;
+        padding-bottom: 18px;
+      }
+      header a {
+        color: #fff;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      header img {
+        width: 36px;
+        height: 36px;
+      }
+      main {
+        padding-top: 32px;
+        padding-bottom: 48px;
+      }
+      h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.25rem;
+        margin: 40px 0 8px;
+      }
+      h3 {
+        font-size: 1.02rem;
+        margin: 24px 0 4px;
+      }
+      p,
+      ul,
+      ol {
+        margin: 8px 0 12px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      a {
+        color: var(--marca);
+      }
+      .sub {
+        color: var(--suave);
+        margin-top: 0;
+      }
+      code {
+        background: #e2e8f0;
+        border-radius: 4px;
+        padding: 1px 5px;
+        font-size: 0.92em;
+        overflow-wrap: anywhere;
+      }
+      .tabela {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.95rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 9px 12px 9px 0;
+        border-bottom: 1px solid var(--linha);
+      }
+      blockquote {
+        margin: 10px 0;
+        padding: 10px 14px;
+        background: #fff;
+        border: 1px solid var(--linha);
+        border-radius: 8px;
+      }
+      footer {
+        color: var(--suave);
+        font-size: 0.9rem;
+        padding-top: 20px;
+        padding-bottom: 40px;
+        border-top: 1px solid var(--linha);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <img src="/favicon.svg" alt="" /><a href="https://www.sigoobras.com.br/">SIGO Obras</a>
+      </div>
+    </header>
+    <main>
+      <h1>Conector do SIGO Obras para IA</h1>
+      <p class="sub">Use o Claude ou o ChatGPT para montar licitações direto no SIGO.</p>
+      <p>
+        O conector liga o seu assistente de IA ao SIGO Obras da sua empresa. Você manda o edital na
+        conversa, e o assistente cria a oportunidade, confere o que a empresa atende, monta
+        orçamento e cronograma, gera a proposta e as declarações e mostra o que falta na
+        habilitação.
+      </p>
+
+      <h2>O que você precisa</h2>
+      <ul>
+        <li>Um usuário ativo no SIGO Obras, com acesso ao módulo Oportunidades.</li>
+        <li>
+          O conector liberado para a sua empresa. Se não estiver, peça pelo contato no fim desta
+          página.
+        </li>
+        <li>Uma conta no Claude ou no ChatGPT que aceite conectores.</li>
+      </ul>
+
+      <h2>Como conectar</h2>
+      <h3>Claude</h3>
+      <ol>
+        <li>
+          No SIGO, abra <strong>Meu Perfil</strong> e clique em <strong>Conectar ao Claude</strong>.
+        </li>
+        <li>
+          Entre no SIGO, se ele pedir, escolha a empresa e clique em <strong>Permitir</strong>.
+        </li>
+        <li>Numa conversa nova, pergunte: “Em qual empresa do SIGO você está?”.</li>
+      </ol>
+      <h3>ChatGPT</h3>
+      <ol>
+        <li>Em <strong>Meu Perfil</strong>, copie o <strong>Endereço para o ChatGPT</strong>.</li>
+        <li>No site do ChatGPT, adicione um servidor MCP personalizado com esse endereço.</li>
+        <li>Entre no SIGO, escolha a empresa e clique em <strong>Permitir</strong>.</li>
+      </ol>
+
+      <h2>Exemplos do que pedir</h2>
+      <blockquote>
+        Analise este edital, veja se a minha empresa atende e cadastre a oportunidade no SIGO.
+      </blockquote>
+      <blockquote>
+        Monte o orçamento desta planilha da prefeitura com 12% de desconto e gere a proposta em PDF.
+      </blockquote>
+      <blockquote>
+        O que falta na habilitação do Pregão 12/2026? Quais certidões vencem antes da sessão?
+      </blockquote>
+      <blockquote>
+        Quais atestados do nosso acervo comprovam instalação de luminárias LED?
+      </blockquote>
+
+      <h2>O que o conector faz</h2>
+      <div class="tabela">
+        <table>
+          <thead>
+            <tr>
+              <th>Assunto</th>
+              <th>Ferramentas</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Conexão</td>
+              <td><code>empresa_atual</code></td>
+            </tr>
+            <tr>
+              <td>Oportunidades e edital</td>
+              <td>
+                <code>buscar_oportunidades</code>, <code>obter_oportunidade</code>,
+                <code>criar_ou_atualizar_oportunidade</code>, <code>registrar_atende</code>,
+                <code>adicionar_nota</code>, <code>ler_edital_anexado</code>,
+                <code>anexar_edital_por_url</code>
+              </td>
+            </tr>
+            <tr>
+              <td>Acervo técnico</td>
+              <td>
+                <code>ler_acervo</code>, <code>cadastrar_atestado</code>, <code>anexar_acervo</code>
+              </td>
+            </tr>
+            <tr>
+              <td>Orçamento e proposta</td>
+              <td>
+                <code>importar_orcamento</code>, <code>ler_orcamento</code>,
+                <code>aplicar_desconto</code>, <code>importar_cronograma</code>,
+                <code>registrar_proposta</code>,
+                <code>gerar_documentos_proposta</code>
+              </td>
+            </tr>
+            <tr>
+              <td>Habilitação</td>
+              <td>
+                <code>anexar_habilitacao</code>, <code>gerar_declaracoes</code>,
+                <code>checklist_habilitacao</code>
+              </td>
+            </tr>
+            <tr>
+              <td>Arquivos</td>
+              <td>
+                <code>enviar_arquivo</code>, <code>gerar_link_envio</code>,
+                <code>status_envio</code>,
+                <code>registrar_arquivos</code>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        O envio direto de arquivo (<code>enviar_arquivo</code>) depende do aplicativo e é liberado
+        aos poucos. Sem ele, o assistente passa um link: você abre, escolhe o arquivo e clica em
+        Concluir, sem precisar entrar no SIGO.
+      </p>
+
+      <h2>Segurança</h2>
+      <ul>
+        <li>Cada conexão vale para uma empresa só, a que você escolheu ao autorizar.</li>
+        <li>
+          O assistente só faz o que o seu usuário já pode fazer no SIGO, e tudo fica registrado.
+        </li>
+        <li>
+          O conector não apaga dados, não mexe em financeiro, usuários ou configurações, não envia
+          mensagens e não entrega proposta em portal de compras.
+        </li>
+        <li>Documentos gerados saem sem assinatura: quem assina é o representante legal.</li>
+        <li>
+          Para desligar, abra Meu Perfil no SIGO e clique em Desconectar. O acesso termina na hora.
+        </li>
+      </ul>
+      <p>
+        Confira sempre o resultado antes de usar numa licitação. Veja também a
+        <a href="/privacidade/">política de privacidade</a>.
+      </p>
+
+      <h2>Problemas comuns</h2>
+      <h3>“O conector não está liberado para esta empresa”</h3>
+      <p>A liberação é por empresa. Escreva para o suporte pedindo o Conector de IA.</p>
+      <h3>“Seu usuário não tem a permissão…”</h3>
+      <p>
+        O administrador da sua empresa ajusta a permissão em Configurações, no módulo Oportunidades.
+      </p>
+      <h3>O assistente parou de acessar o SIGO</h3>
+      <p>
+        A conexão termina quando você troca a senha ou depois de 90 dias. Conecte de novo pelo Meu
+        Perfil.
+      </p>
+      <h3>O assistente não lê o edital que já está no SIGO</h3>
+      <p>
+        Na aba Arquivos da oportunidade, clique em <strong>Preparar para o Claude</strong> no PDF.
+      </p>
+
+      <h2>Suporte</h2>
+      <p>
+        Dúvidas, problemas e falhas de segurança:
+        <a href="mailto:contato@sinergiadigital.com.br">contato@sinergiadigital.com.br</a>.
+      </p>
+
+      <h2 lang="en">In English</h2>
+      <p lang="en">
+        SIGO Obras is a construction-management system used by Brazilian contractors. This connector
+        lets a SIGO user ask Claude or ChatGPT to read a public-tender notice, create the
+        opportunity, check it against the company's technical record, import the budget and
+        schedule, generate the bid documents and review the qualification checklist. It requires an
+        active SIGO account with the Opportunities module and signs in with OAuth. Each connection
+        is limited to one company and to the user's own permissions. It never deletes data, moves
+        money, sends messages or submits bids. Support: contato@sinergiadigital.com.br.
+      </p>
+    </main>
+    <footer>
+      <p>
+        SIGO Obras é um sistema da Sinergia Digital. Contato:
+        <a href="mailto:contato@sinergiadigital.com.br">contato@sinergiadigital.com.br</a>.
+        <a href="/conector/">Conector para IA</a> · <a href="/privacidade/">Privacidade</a>
+      </p>
+    </footer>
+  </body>
+</html>

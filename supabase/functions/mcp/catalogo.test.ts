@@ -1,6 +1,7 @@
 // node --test supabase/functions/mcp/catalogo.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { catalogoDaPorta } from "./catalogo.ts";
 import { FERRAMENTAS } from "./ferramentas.ts";
 import { exigenciaDaFerramenta, NEGAR } from "../_shared/conector/permissoes-ferramentas.ts";
@@ -70,4 +71,13 @@ test("instruções: cada porta fala só das ferramentas que tem, dentro do teto"
     for (const n of citadas) assert.ok(tem.has(n), `${porta}: ${n}`);
     assert.ok(c.instrucoes.length <= 4400, `${porta}: ${c.instrucoes.length}`);
   }
+});
+
+test("página pública do conector: cita todas as ferramentas do diretório e nenhuma a mais", () => {
+  const html = readFileSync(
+    new URL("../../../apps/web/public/conector/index.html", import.meta.url),
+    "utf8"
+  );
+  const citadas = [...html.matchAll(/<code>([a-z_]+)<\/code>/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(citadas)].sort(), nomes("diretorio", true).sort());
 });
