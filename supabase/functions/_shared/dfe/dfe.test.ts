@@ -80,7 +80,12 @@ test("lê a resposta com documentos e descompacta", async () => {
   });
 
   const evento = lerDocumento(r.documentos[1].schema, await descompactar(r.documentos[1].conteudo));
-  assert.deepEqual(evento, { tipo: "evento", chave: CHAVE, tpEvento: "110111", cancelamento: true });
+  assert.deepEqual(evento, {
+    tipo: "evento",
+    chave: CHAVE,
+    tpEvento: "110111",
+    cancelamento: true,
+  });
 });
 
 test("nota cancelada no resumo e XML completo (procNFe)", () => {
@@ -104,9 +109,18 @@ test("nota cancelada no resumo e XML completo (procNFe)", () => {
 });
 
 test("quando esperar: sem documento novo, fim da fila e consumo indevido", () => {
-  assert.equal(proximoPasso(lerResposta(resposta("137", "000000000000050", "000000000000050"))), "esperar");
-  assert.equal(proximoPasso(lerResposta(resposta("138", "000000000000120", "000000000000120"))), "esperar");
-  assert.equal(proximoPasso(lerResposta(resposta("656", "000000000000050", "000000000000050"))), "esperar");
+  assert.equal(
+    proximoPasso(lerResposta(resposta("137", "000000000000050", "000000000000050"))),
+    "esperar"
+  );
+  assert.equal(
+    proximoPasso(lerResposta(resposta("138", "000000000000120", "000000000000120"))),
+    "esperar"
+  );
+  assert.equal(
+    proximoPasso(lerResposta(resposta("656", "000000000000050", "000000000000050"))),
+    "esperar"
+  );
   assert.equal(proximoPasso(lerResposta(resposta("215", "0", "0"))), "erro");
   assert.throws(() => lerResposta("<html>erro</html>"), /situação/);
 });

@@ -26,18 +26,102 @@ const CNPJ_B = "44555666000199";
 
 // Plano mínimo para os testes
 const contas = [
-  { id: "ativo", codigo: "1", nome: "ATIVO", natureza: "ativo", tipo: "sintetica", conta_pai_id: null },
-  { id: "banco", codigo: "1.1", nome: "Banco", natureza: "ativo", tipo: "analitica", conta_pai_id: "ativo" },
-  { id: "banco2", codigo: "1.2", nome: "Caixa", natureza: "ativo", tipo: "analitica", conta_pai_id: "ativo" },
-  { id: "pend", codigo: "1.3", nome: "Pendente doc", natureza: "ativo", tipo: "analitica", conta_pai_id: "ativo" },
-  { id: "disp", codigo: "1.9", nome: "Disp a classificar", natureza: "ativo", tipo: "analitica", conta_pai_id: "ativo" },
-  { id: "forn", codigo: "2.1", nome: "Fornecedores", natureza: "passivo", tipo: "analitica", conta_pai_id: null },
-  { id: "capital", codigo: "3.1", nome: "Capital", natureza: "patrimonio_liquido", tipo: "analitica", conta_pai_id: null },
-  { id: "rec", codigo: "4.1", nome: "Receita de obras", natureza: "receita", tipo: "analitica", conta_pai_id: null },
-  { id: "recx", codigo: "4.9", nome: "Receita a classificar", natureza: "receita", tipo: "analitica", conta_pai_id: null },
-  { id: "desp", codigo: "5", nome: "DESPESAS", natureza: "despesa", tipo: "sintetica", conta_pai_id: null },
-  { id: "mat", codigo: "5.1", nome: "Materiais", natureza: "despesa", tipo: "analitica", conta_pai_id: "desp" },
-  { id: "despx", codigo: "5.9", nome: "Despesa a classificar", natureza: "despesa", tipo: "analitica", conta_pai_id: "desp" },
+  {
+    id: "ativo",
+    codigo: "1",
+    nome: "ATIVO",
+    natureza: "ativo",
+    tipo: "sintetica",
+    conta_pai_id: null,
+  },
+  {
+    id: "banco",
+    codigo: "1.1",
+    nome: "Banco",
+    natureza: "ativo",
+    tipo: "analitica",
+    conta_pai_id: "ativo",
+  },
+  {
+    id: "banco2",
+    codigo: "1.2",
+    nome: "Caixa",
+    natureza: "ativo",
+    tipo: "analitica",
+    conta_pai_id: "ativo",
+  },
+  {
+    id: "pend",
+    codigo: "1.3",
+    nome: "Pendente doc",
+    natureza: "ativo",
+    tipo: "analitica",
+    conta_pai_id: "ativo",
+  },
+  {
+    id: "disp",
+    codigo: "1.9",
+    nome: "Disp a classificar",
+    natureza: "ativo",
+    tipo: "analitica",
+    conta_pai_id: "ativo",
+  },
+  {
+    id: "forn",
+    codigo: "2.1",
+    nome: "Fornecedores",
+    natureza: "passivo",
+    tipo: "analitica",
+    conta_pai_id: null,
+  },
+  {
+    id: "capital",
+    codigo: "3.1",
+    nome: "Capital",
+    natureza: "patrimonio_liquido",
+    tipo: "analitica",
+    conta_pai_id: null,
+  },
+  {
+    id: "rec",
+    codigo: "4.1",
+    nome: "Receita de obras",
+    natureza: "receita",
+    tipo: "analitica",
+    conta_pai_id: null,
+  },
+  {
+    id: "recx",
+    codigo: "4.9",
+    nome: "Receita a classificar",
+    natureza: "receita",
+    tipo: "analitica",
+    conta_pai_id: null,
+  },
+  {
+    id: "desp",
+    codigo: "5",
+    nome: "DESPESAS",
+    natureza: "despesa",
+    tipo: "sintetica",
+    conta_pai_id: null,
+  },
+  {
+    id: "mat",
+    codigo: "5.1",
+    nome: "Materiais",
+    natureza: "despesa",
+    tipo: "analitica",
+    conta_pai_id: "desp",
+  },
+  {
+    id: "despx",
+    codigo: "5.9",
+    nome: "Despesa a classificar",
+    natureza: "despesa",
+    tipo: "analitica",
+    conta_pai_id: "desp",
+  },
 ];
 const contasPorId = new Map(contas.map((c) => [c.id, c]));
 
@@ -134,7 +218,9 @@ describe("porta de entrada", () => {
 describe("situação do documento", () => {
   it("categoria que não exige e transferência ficam livres", () => {
     expect(situacaoDocumento(despesa(), [], "nao_exige")).toBe("nao_exige");
-    expect(situacaoDocumento({ tipo: "transferencia", valor: 10 }, [], "exige_nota")).toBe("nao_exige");
+    expect(situacaoDocumento({ tipo: "transferencia", valor: 10 }, [], "exige_nota")).toBe(
+      "nao_exige"
+    );
   });
   it("sem vínculo fica sem documento; regra desconhecida exige nota", () => {
     expect(situacaoDocumento(despesa(), [], "exige_nota")).toBe("sem_documento");
@@ -152,12 +238,12 @@ describe("situação do documento", () => {
     expect(situacaoDocumento(despesa(), v, "exige_nota")).toBe("com_nota");
   });
   it("valor que não fecha ou CNPJ de outro fornecedor = divergente", () => {
-    expect(situacaoDocumento(despesa(), [{ tipo: "nota", valor: 900, emit_cnpj: CNPJ_A }], "exige_nota")).toBe(
-      "divergente"
-    );
-    expect(situacaoDocumento(despesa(), [{ tipo: "nota", valor: 1000, emit_cnpj: CNPJ_B }], "exige_nota")).toBe(
-      "divergente"
-    );
+    expect(
+      situacaoDocumento(despesa(), [{ tipo: "nota", valor: 900, emit_cnpj: CNPJ_A }], "exige_nota")
+    ).toBe("divergente");
+    expect(
+      situacaoDocumento(despesa(), [{ tipo: "nota", valor: 1000, emit_cnpj: CNPJ_B }], "exige_nota")
+    ).toBe("divergente");
   });
   it("recibo só serve onde a categoria aceita outro documento", () => {
     const v = [{ tipo: "outro", valor: 1000 }];
@@ -180,7 +266,10 @@ describe("casamento pagamento × nota", () => {
   });
 
   it("mesmo CNPJ e mesmo valor = confiança alta", () => {
-    const r = casarDocumentos([despesa({ id: "e1" })], [nota("n1", 1000), nota("n2", 1000, "2026-03-01", CNPJ_B)]);
+    const r = casarDocumentos(
+      [despesa({ id: "e1" })],
+      [nota("n1", 1000), nota("n2", 1000, "2026-03-01", CNPJ_B)]
+    );
     expect(r.sugestoes).toHaveLength(1);
     expect(r.sugestoes[0]).toMatchObject({ evento_id: "e1", confianca: "alta" });
     expect(r.sugestoes[0].vinculos).toEqual([{ nota_id: "n1", valor: 1000 }]);
@@ -196,7 +285,10 @@ describe("casamento pagamento × nota", () => {
   });
 
   it("duas notas iguais: escolhe a de data mais próxima, confiança média", () => {
-    const r = casarDocumentos([despesa({ id: "e1" })], [nota("longe", 1000, "2026-01-05"), nota("perto", 1000, "2026-03-08")]);
+    const r = casarDocumentos(
+      [despesa({ id: "e1" })],
+      [nota("longe", 1000, "2026-01-05"), nota("perto", 1000, "2026-03-08")]
+    );
     expect(r.sugestoes[0].vinculos[0].nota_id).toBe("perto");
     expect(r.sugestoes[0].confianca).toBe("media");
   });
@@ -214,7 +306,10 @@ describe("casamento pagamento × nota", () => {
   });
 
   it("um pagamento que quita várias notas", () => {
-    const r = casarDocumentos([despesa({ id: "e1" })], [nota("n1", 250), nota("n2", 750), nota("n3", 90)]);
+    const r = casarDocumentos(
+      [despesa({ id: "e1" })],
+      [nota("n1", 250), nota("n2", 750), nota("n3", 90)]
+    );
     expect(r.sugestoes[0].vinculos).toEqual([
       { nota_id: "n1", valor: 250 },
       { nota_id: "n2", valor: 750 },
@@ -243,7 +338,10 @@ describe("casamento pagamento × nota", () => {
   it("pagamento sem CNPJ só casa com valor único, confiança baixa", () => {
     const semCnpj = despesa({ id: "e1", contraparte_cnpj: null });
     expect(casarDocumentos([semCnpj], [nota("n1", 1000)]).sugestoes[0].confianca).toBe("baixa");
-    expect(casarDocumentos([semCnpj], [nota("n1", 1000), nota("n2", 1000, "2026-03-02", CNPJ_B)]).sugestoes).toHaveLength(0);
+    expect(
+      casarDocumentos([semCnpj], [nota("n1", 1000), nota("n2", 1000, "2026-03-02", CNPJ_B)])
+        .sugestoes
+    ).toHaveLength(0);
   });
 });
 
@@ -252,7 +350,13 @@ describe("partidas dobradas", () => {
     const { partidas, avisos } = gerarPartidas(despesa(), "com_nota", mapas);
     expect(partidas).toEqual([
       { conta_id: "mat", natureza: "D", valor: 1000, centro_custo_id: "cc1", projeto_id: "obra1" },
-      { conta_id: "banco", natureza: "C", valor: 1000, centro_custo_id: "cc1", projeto_id: "obra1" },
+      {
+        conta_id: "banco",
+        natureza: "C",
+        valor: 1000,
+        centro_custo_id: "cc1",
+        projeto_id: "obra1",
+      },
     ]);
     expect(avisos).toHaveLength(0);
     expect(validarLancamento(partidas, contasPorId)).toEqual([]);
@@ -272,22 +376,35 @@ describe("partidas dobradas", () => {
   });
 
   it("categoria ou banco sem mapa caem nas contas a classificar, com aviso", () => {
-    const r = gerarPartidas(despesa({ categoria_id: "x", conta_financeira_id: "y" }), "com_nota", mapas);
+    const r = gerarPartidas(
+      despesa({ categoria_id: "x", conta_financeira_id: "y" }),
+      "com_nota",
+      mapas
+    );
     expect(r.partidas.map((p) => p.conta_id)).toEqual(["despx", "disp"]);
     expect(r.avisos).toHaveLength(2);
   });
 
   it("receita: débito no banco, crédito na receita", () => {
     const e = despesa({ tipo: "receita", categoria_id: "cat-rec" });
-    expect(gerarPartidas(e, "nao_exige", mapas).partidas.map((p) => [p.conta_id, p.natureza])).toEqual([
+    expect(
+      gerarPartidas(e, "nao_exige", mapas).partidas.map((p) => [p.conta_id, p.natureza])
+    ).toEqual([
       ["banco", "D"],
       ["rec", "C"],
     ]);
   });
 
   it("transferência: débito no destino, crédito na origem", () => {
-    const e = { tipo: "transferencia", valor: 200, conta_financeira_id: "cf-banco", conta_destino_id: "cf-caixa" };
-    expect(gerarPartidas(e, "nao_exige", mapas).partidas.map((p) => [p.conta_id, p.natureza])).toEqual([
+    const e = {
+      tipo: "transferencia",
+      valor: 200,
+      conta_financeira_id: "cf-banco",
+      conta_destino_id: "cf-caixa",
+    };
+    expect(
+      gerarPartidas(e, "nao_exige", mapas).partidas.map((p) => [p.conta_id, p.natureza])
+    ).toEqual([
       ["banco2", "D"],
       ["banco", "C"],
     ]);
@@ -303,21 +420,37 @@ describe("partidas dobradas", () => {
   });
 
   it("plano sem contas de apoio é erro, não lançamento torto", () => {
-    expect(() => gerarPartidas(despesa(), "sem_documento", { ...mapas, funcoes: {} })).toThrow(/incompleto/);
+    expect(() => gerarPartidas(despesa(), "sem_documento", { ...mapas, funcoes: {} })).toThrow(
+      /incompleto/
+    );
   });
 
   it("valida débito = crédito, conta analítica e conta existente", () => {
     const p = (conta_id, natureza, valor) => ({ conta_id, natureza, valor });
-    expect(validarLancamento([p("mat", "D", 10), p("banco", "C", 9.99)], contasPorId)[0]).toMatch(/diferentes/);
-    expect(validarLancamento([p("desp", "D", 10), p("banco", "C", 10)], contasPorId)[0]).toMatch(/sintética/);
-    expect(validarLancamento([p("nao-existe", "D", 10), p("banco", "C", 10)], contasPorId)[0]).toMatch(/não existe/);
+    expect(validarLancamento([p("mat", "D", 10), p("banco", "C", 9.99)], contasPorId)[0]).toMatch(
+      /diferentes/
+    );
+    expect(validarLancamento([p("desp", "D", 10), p("banco", "C", 10)], contasPorId)[0]).toMatch(
+      /sintética/
+    );
+    expect(
+      validarLancamento([p("nao-existe", "D", 10), p("banco", "C", 10)], contasPorId)[0]
+    ).toMatch(/não existe/);
     expect(validarLancamento([p("mat", "D", 10)], contasPorId).length).toBeGreaterThan(0);
-    expect(validarLancamento([p("mat", "D", 10), p("banco", "D", 10)], contasPorId).length).toBeGreaterThan(0);
+    expect(
+      validarLancamento([p("mat", "D", 10), p("banco", "D", 10)], contasPorId).length
+    ).toBeGreaterThan(0);
   });
 });
 
 describe("relatórios", () => {
-  const p = (conta_id, natureza, valor, data, extra = {}) => ({ conta_id, natureza, valor, data, ...extra });
+  const p = (conta_id, natureza, valor, data, extra = {}) => ({
+    conta_id,
+    natureza,
+    valor,
+    data,
+    ...extra,
+  });
   const partidas = [
     // abertura em 01/01: banco 5.000 contra capital
     p("banco", "D", 5000, "2026-01-01"),
@@ -335,7 +468,12 @@ describe("relatórios", () => {
   it("balancete de março: saldo anterior, movimento, saldo final e sintéticas", () => {
     const linhas = balancete(contas, partidas, { inicio: "2026-03-01", fim: "2026-03-31" });
     const de = (id) => linhas.find((l) => l.conta_id === id);
-    expect(de("banco")).toMatchObject({ saldo_anterior: 8000, debitos: 0, creditos: 1500, saldo_final: 6500 });
+    expect(de("banco")).toMatchObject({
+      saldo_anterior: 8000,
+      debitos: 0,
+      creditos: 1500,
+      saldo_final: 6500,
+    });
     expect(de("mat")).toMatchObject({ saldo_anterior: 0, debitos: 1200, saldo_final: 1200 });
     expect(de("pend").saldo_final).toBe(300);
     expect(de("rec")).toMatchObject({ saldo_anterior: 3000, saldo_final: 3000 });
@@ -348,9 +486,17 @@ describe("relatórios", () => {
   it("DRE do trimestre e por centro de custo", () => {
     const geral = dre(contas, partidas, { inicio: "2026-01-01", fim: "2026-03-31" });
     expect(geral).toMatchObject({ total_receitas: 3000, total_despesas: 1200, resultado: 1800 });
-    const semObra = dre(contas, partidas, { inicio: "2026-01-01", fim: "2026-03-31", centroCustoId: "outro" });
+    const semObra = dre(contas, partidas, {
+      inicio: "2026-01-01",
+      fim: "2026-03-31",
+      centroCustoId: "outro",
+    });
     expect(semObra.resultado).toBe(0);
-    const obra = dre(contas, partidas, { inicio: "2026-01-01", fim: "2026-03-31", centroCustoId: "cc1" });
+    const obra = dre(contas, partidas, {
+      inicio: "2026-01-01",
+      fim: "2026-03-31",
+      centroCustoId: "cc1",
+    });
     expect(obra.resultado).toBe(1800);
   });
 
@@ -366,7 +512,10 @@ describe("relatórios", () => {
   });
 
   it("razão do banco com saldo corrido", () => {
-    const r = razao(contasPorId.get("banco"), partidas, { inicio: "2026-03-01", fim: "2026-03-31" });
+    const r = razao(contasPorId.get("banco"), partidas, {
+      inicio: "2026-03-01",
+      fim: "2026-03-31",
+    });
     expect(r.saldo_anterior).toBe(8000);
     expect(r.linhas.map((l) => l.saldo)).toEqual([6800, 6500]);
     expect(r.saldo_final).toBe(6500);
@@ -386,7 +535,13 @@ describe("plano modelo de construtora", () => {
     expect(validarPlano(plano).join(" ")).toMatch(/pendente_documentacao/);
     const torto = [
       ...planoModeloConstrutora(),
-      { codigo: "1.1.1.01.1", nome: "Filho de analítica", natureza: "ativo", tipo: "analitica", codigo_pai: "1.1.1.01" },
+      {
+        codigo: "1.1.1.01.1",
+        nome: "Filho de analítica",
+        natureza: "ativo",
+        tipo: "analitica",
+        codigo_pai: "1.1.1.01",
+      },
     ];
     expect(validarPlano(torto).join(" ")).toMatch(/precisa ser sintética/);
   });

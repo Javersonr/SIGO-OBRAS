@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { formatBRL } from "@/lib/formatters";
 import { balancete, conferirBalancete, dre, balanco, razao } from "@/lib/contabil/relatorios";
 import { carregarPartidasAte, limitesDoMes } from "@/lib/contabil/dados";
@@ -18,7 +25,10 @@ function LinhasDeGrupo({ titulo, linhas, campo, total }) {
       </TableRow>
       {linhas.map((l) => (
         <TableRow key={l.conta_id}>
-          <TableCell style={recuo(l.nivel + 1)} className={l.tipo === "sintetica" ? "font-medium" : ""}>
+          <TableCell
+            style={recuo(l.nivel + 1)}
+            className={l.tipo === "sintetica" ? "font-medium" : ""}
+          >
             <span className="mr-2 font-mono text-xs text-slate-500">{l.codigo}</span>
             {l.nome}
           </TableCell>
@@ -71,7 +81,11 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
   if (erro) return <p className="text-sm text-red-700">{erro}</p>;
   if (!rel) return <p className="text-sm text-slate-500">Calculando...</p>;
   if (partidas.length === 0) {
-    return <p className="text-sm text-slate-600">Ainda não há lançamentos. Use o passo 3 do Fechamento para trazer o Financeiro.</p>;
+    return (
+      <p className="text-sm text-slate-600">
+        Ainda não há lançamentos. Use o passo 3 do Fechamento para trazer o Financeiro.
+      </p>
+    );
   }
 
   return (
@@ -83,7 +97,12 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
           ["balanco", "Balanço"],
           ["razao", "Razão"],
         ].map(([v, rotulo]) => (
-          <Button key={v} size="sm" variant={qual === v ? "default" : "outline"} onClick={() => setQual(v)}>
+          <Button
+            key={v}
+            size="sm"
+            variant={qual === v ? "default" : "outline"}
+            onClick={() => setQual(v)}
+          >
             {rotulo}
           </Button>
         ))}
@@ -100,7 +119,9 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className={`mb-3 text-sm ${rel.conferencia.confere ? "text-emerald-700" : "text-red-700"}`}>
+            <p
+              className={`mb-3 text-sm ${rel.conferencia.confere ? "text-emerald-700" : "text-red-700"}`}
+            >
               {rel.conferencia.confere
                 ? `Confere: débitos e créditos do mês somam ${formatBRL(rel.conferencia.debitos)}.`
                 : `NÃO confere: débitos ${formatBRL(rel.conferencia.debitos)} e créditos ${formatBRL(rel.conferencia.creditos)}.`}
@@ -117,7 +138,10 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
               </TableHeader>
               <TableBody>
                 {rel.balancete.map((l) => (
-                  <TableRow key={l.conta_id} className={l.tipo === "sintetica" ? "bg-slate-50 font-medium" : ""}>
+                  <TableRow
+                    key={l.conta_id}
+                    className={l.tipo === "sintetica" ? "bg-slate-50 font-medium" : ""}
+                  >
                     <TableCell style={recuo(l.nivel)}>
                       <span className="mr-2 font-mono text-xs text-slate-500">{l.codigo}</span>
                       {l.nome}
@@ -147,16 +171,31 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
           <CardContent>
             <Table>
               <TableBody>
-                <LinhasDeGrupo titulo="Receitas" linhas={rel.dre.receitas} campo="valor" total={rel.dre.total_receitas} />
-                <LinhasDeGrupo titulo="Custos e despesas" linhas={rel.dre.despesas} campo="valor" total={rel.dre.total_despesas} />
+                <LinhasDeGrupo
+                  titulo="Receitas"
+                  linhas={rel.dre.receitas}
+                  campo="valor"
+                  total={rel.dre.total_receitas}
+                />
+                <LinhasDeGrupo
+                  titulo="Custos e despesas"
+                  linhas={rel.dre.despesas}
+                  campo="valor"
+                  total={rel.dre.total_despesas}
+                />
                 <TableRow className="bg-slate-100">
-                  <TableCell className="font-semibold">{rel.dre.resultado >= 0 ? "Lucro do período" : "Prejuízo do período"}</TableCell>
-                  <TableCell className="text-right font-semibold">{formatBRL(rel.dre.resultado)}</TableCell>
+                  <TableCell className="font-semibold">
+                    {rel.dre.resultado >= 0 ? "Lucro do período" : "Prejuízo do período"}
+                  </TableCell>
+                  <TableCell className="text-right font-semibold">
+                    {formatBRL(rel.dre.resultado)}
+                  </TableCell>
                 </TableRow>
               </TableBody>
             </Table>
             <p className="mt-3 text-xs text-slate-500">
-              Resultado antes da apuração dos impostos sobre o lucro, pelo que foi pago e recebido no período.
+              Resultado antes da apuração dos impostos sobre o lucro, pelo que foi pago e recebido
+              no período.
             </p>
           </CardContent>
         </Card>
@@ -168,13 +207,27 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
             <CardTitle className="text-base">Balanço em {dataBR(fim)}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className={`mb-3 text-sm ${rel.balanco.confere ? "text-emerald-700" : "text-red-700"}`}>
-              {rel.balanco.confere ? "Confere: ativo = passivo + patrimônio líquido + resultado." : "NÃO confere: o ativo difere do passivo + patrimônio líquido + resultado."}
+            <p
+              className={`mb-3 text-sm ${rel.balanco.confere ? "text-emerald-700" : "text-red-700"}`}
+            >
+              {rel.balanco.confere
+                ? "Confere: ativo = passivo + patrimônio líquido + resultado."
+                : "NÃO confere: o ativo difere do passivo + patrimônio líquido + resultado."}
             </p>
             <Table>
               <TableBody>
-                <LinhasDeGrupo titulo="Ativo" linhas={rel.balanco.ativo} campo="saldo" total={rel.balanco.total_ativo} />
-                <LinhasDeGrupo titulo="Passivo" linhas={rel.balanco.passivo} campo="saldo" total={rel.balanco.total_passivo} />
+                <LinhasDeGrupo
+                  titulo="Ativo"
+                  linhas={rel.balanco.ativo}
+                  campo="saldo"
+                  total={rel.balanco.total_ativo}
+                />
+                <LinhasDeGrupo
+                  titulo="Passivo"
+                  linhas={rel.balanco.passivo}
+                  campo="saldo"
+                  total={rel.balanco.total_passivo}
+                />
                 <LinhasDeGrupo
                   titulo="Patrimônio líquido"
                   linhas={rel.balanco.patrimonioLiquido}
@@ -182,8 +235,12 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
                   total={rel.balanco.total_patrimonio_liquido}
                 />
                 <TableRow className="bg-slate-50">
-                  <TableCell className="font-semibold">Resultado acumulado ainda não transferido</TableCell>
-                  <TableCell className="text-right font-semibold">{formatBRL(rel.balanco.resultado)}</TableCell>
+                  <TableCell className="font-semibold">
+                    Resultado acumulado ainda não transferido
+                  </TableCell>
+                  <TableCell className="text-right font-semibold">
+                    {formatBRL(rel.balanco.resultado)}
+                  </TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -226,14 +283,20 @@ export default function RelatoriosContabeis({ empresaId, base, mes }) {
                 <TableBody>
                   <TableRow className="bg-slate-50">
                     <TableCell colSpan={4}>Saldo anterior</TableCell>
-                    <TableCell className="text-right">{formatBRL(linhasRazao.saldo_anterior)}</TableCell>
+                    <TableCell className="text-right">
+                      {formatBRL(linhasRazao.saldo_anterior)}
+                    </TableCell>
                   </TableRow>
                   {linhasRazao.linhas.map((l) => (
                     <TableRow key={l.id}>
                       <TableCell className="whitespace-nowrap">{dataBR(l.data)}</TableCell>
                       <TableCell>{l.historico}</TableCell>
-                      <TableCell className="text-right">{l.natureza === "D" ? formatBRL(l.valor) : ""}</TableCell>
-                      <TableCell className="text-right">{l.natureza === "C" ? formatBRL(l.valor) : ""}</TableCell>
+                      <TableCell className="text-right">
+                        {l.natureza === "D" ? formatBRL(l.valor) : ""}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {l.natureza === "C" ? formatBRL(l.valor) : ""}
+                      </TableCell>
                       <TableCell className="text-right">{formatBRL(l.saldo)}</TableCell>
                     </TableRow>
                   ))}

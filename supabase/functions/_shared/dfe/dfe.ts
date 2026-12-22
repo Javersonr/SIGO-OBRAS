@@ -18,27 +18,64 @@ export const ESPERA_MINUTOS = 60;
 export const MAX_LOTES_POR_CHAMADA = 20;
 
 const CODIGO_UF: Record<string, string> = {
-  RO: "11", AC: "12", AM: "13", RR: "14", PA: "15", AP: "16", TO: "17",
-  MA: "21", PI: "22", CE: "23", RN: "24", PB: "25", PE: "26", AL: "27", SE: "28", BA: "29",
-  MG: "31", ES: "32", RJ: "33", SP: "35",
-  PR: "41", SC: "42", RS: "43",
-  MS: "50", MT: "51", GO: "52", DF: "53",
+  RO: "11",
+  AC: "12",
+  AM: "13",
+  RR: "14",
+  PA: "15",
+  AP: "16",
+  TO: "17",
+  MA: "21",
+  PI: "22",
+  CE: "23",
+  RN: "24",
+  PB: "25",
+  PE: "26",
+  AL: "27",
+  SE: "28",
+  BA: "29",
+  MG: "31",
+  ES: "32",
+  RJ: "33",
+  SP: "35",
+  PR: "41",
+  SC: "42",
+  RS: "43",
+  MS: "50",
+  MT: "51",
+  GO: "52",
+  DF: "53",
 };
 
 const NOMES_UF: Record<string, string> = {
-  "minas gerais": "MG", "sao paulo": "SP", "goias": "GO", "mato grosso": "MT",
-  "rio de janeiro": "RJ", "espirito santo": "ES", "bahia": "BA", "parana": "PR",
-  "santa catarina": "SC", "rio grande do sul": "RS", "distrito federal": "DF",
-  "mato grosso do sul": "MS", "tocantins": "TO",
+  "minas gerais": "MG",
+  "sao paulo": "SP",
+  goias: "GO",
+  "mato grosso": "MT",
+  "rio de janeiro": "RJ",
+  "espirito santo": "ES",
+  bahia: "BA",
+  parana: "PR",
+  "santa catarina": "SC",
+  "rio grande do sul": "RS",
+  "distrito federal": "DF",
+  "mato grosso do sul": "MS",
+  tocantins: "TO",
 };
 
 /** "MG", "mg" ou "Minas Gerais" → "31". Devolve null se não reconhecer. */
 export function codigoDaUf(estado: string | null | undefined): string | null {
   const bruto = String(estado ?? "").trim();
   if (!bruto) return null;
-  const sigla = bruto.length === 2
-    ? bruto.toUpperCase()
-    : NOMES_UF[bruto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()];
+  const sigla =
+    bruto.length === 2
+      ? bruto.toUpperCase()
+      : NOMES_UF[
+          bruto
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+        ];
   return (sigla && CODIGO_UF[sigla]) || null;
 }
 
@@ -62,14 +99,19 @@ export function montarEnvelope(p: { cnpj: string; cUF: string; ultNSU: string })
 
 /** Conteúdo da primeira tag com esse nome (ignora prefixo de namespace). */
 export function tag(xml: string, nome: string): string | null {
-  const m = new RegExp(`<(?:[\\w-]+:)?${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?${nome}>`).exec(xml);
+  const m = new RegExp(
+    `<(?:[\\w-]+:)?${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?${nome}>`
+  ).exec(xml);
   return m ? desescapar(m[1].trim()) : null;
 }
 
 function desescapar(t: string): string {
   return t
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 export interface DocumentoCompactado {
@@ -204,7 +246,10 @@ export function proximoPasso(r: RespostaDfe): "continuar" | "esperar" | "erro" {
   return "erro";
 }
 
-export function podeConsultarAgora(proximaConsultaApos: string | null | undefined, agora: Date): boolean {
+export function podeConsultarAgora(
+  proximaConsultaApos: string | null | undefined,
+  agora: Date
+): boolean {
   if (!proximaConsultaApos) return true;
   return new Date(proximaConsultaApos).getTime() <= agora.getTime();
 }

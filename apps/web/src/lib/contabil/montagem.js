@@ -31,7 +31,8 @@ export function vinculosImplicitos(evento, { anexos = [], notas = [] } = {}) {
   const temNota = lista.length > 0;
   for (const anexo of anexos) {
     if (anexo.tipo === "nota_fiscal") {
-      if (!temNota) lista.push({ tipo: "nota", valor: evento.valor, emit_cnpj: null, implicito: true });
+      if (!temNota)
+        lista.push({ tipo: "nota", valor: evento.valor, emit_cnpj: null, implicito: true });
     } else if (anexo.tipo === "recibo" || anexo.tipo === "documento") {
       lista.push({ tipo: "outro", valor: evento.valor, implicito: true });
     }
@@ -58,8 +59,16 @@ export function montarDesejados({
     if (!evento) return;
     const chave = chaveDoEvento(evento);
     const regra = regraDaCategoria?.get?.(evento.categoria_id) ?? regraPadrao(evento.tipo);
-    const vinculos = [...(vinculosPorChave?.get?.(chave) || []), ...vinculosImplicitos(evento, extras)];
-    const situacao = situacaoDocumento(evento, vinculos, regra, justificados?.has?.(chave) ?? false);
+    const vinculos = [
+      ...(vinculosPorChave?.get?.(chave) || []),
+      ...vinculosImplicitos(evento, extras),
+    ];
+    const situacao = situacaoDocumento(
+      evento,
+      vinculos,
+      regra,
+      justificados?.has?.(chave) ?? false
+    );
     const { partidas, avisos } = gerarPartidas(evento, situacao, mapas);
     saida.push({ evento, situacao, regra, vinculos, partidas, avisos });
   };
@@ -90,8 +99,10 @@ export function resumoDoMes(desejados) {
     if (d.situacao === "sem_documento") r.sem_documento++;
     if (d.situacao === "divergente") r.divergentes++;
     if (d.situacao === "justificado") r.justificados++;
-    if (d.situacao === "sem_documento" || d.situacao === "divergente") pendente += centavos(d.evento.valor);
-    if (d.avisos.some((a) => a.includes("ategoria") || a.includes("sem categoria"))) r.sem_categoria_mapeada++;
+    if (d.situacao === "sem_documento" || d.situacao === "divergente")
+      pendente += centavos(d.evento.valor);
+    if (d.avisos.some((a) => a.includes("ategoria") || a.includes("sem categoria")))
+      r.sem_categoria_mapeada++;
     if (d.avisos.some((a) => a.includes("Conta bancária"))) r.sem_banco_mapeado++;
   }
   r.valor_pendente = reais(pendente);

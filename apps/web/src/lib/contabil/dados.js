@@ -27,7 +27,9 @@ async function porIds(tabela, coluna, ids, colunas = "*") {
   const linhas = [];
   for (let i = 0; i < ids.length; i += LOTE_IDS) {
     const parte = ids.slice(i, i + LOTE_IDS);
-    linhas.push(...(await tudo(() => supabase.from(tabela).select(colunas).in(coluna, parte).order("id"))));
+    linhas.push(
+      ...(await tudo(() => supabase.from(tabela).select(colunas).in(coluna, parte).order("id")))
+    );
   }
   return linhas;
 }
@@ -65,27 +67,42 @@ export async function carregarBase(empresaId) {
     const q = supabase.from(tabela).select("*").eq("empresa_id", empresaId);
     return ordem ? q.order(ordem) : q.order("id");
   };
-  const [contas, mapaCategorias, mapaBancos, periodos, categorias, bancos, config] = await Promise.all([
-    tudo(daEmpresa("contabil_plano_conta", "codigo")),
-    tudo(daEmpresa("contabil_mapa_categoria")),
-    tudo(daEmpresa("contabil_mapa_conta_financeira")),
-    tudo(daEmpresa("contabil_periodo", "ano_mes")),
-    tudo(() =>
-      supabase.from("categoria_financeira").select("id,nome,tipo,categoria_pai_id,ativo")
-        .eq("empresa_id", empresaId).is("deleted_at", null).order("nome")
-    ),
-    tudo(() =>
-      supabase.from("conta_financeira").select("id,nome,tipo,ativo")
-        .eq("empresa_id", empresaId).is("deleted_at", null).order("nome")
-    ),
-    supabase.from("empresa_config_fiscal").select("id,contabilidade_ativa").eq("empresa_id", empresaId).maybeSingle(),
-  ]);
+  const [contas, mapaCategorias, mapaBancos, periodos, categorias, bancos, config] =
+    await Promise.all([
+      tudo(daEmpresa("contabil_plano_conta", "codigo")),
+      tudo(daEmpresa("contabil_mapa_categoria")),
+      tudo(daEmpresa("contabil_mapa_conta_financeira")),
+      tudo(daEmpresa("contabil_periodo", "ano_mes")),
+      tudo(() =>
+        supabase
+          .from("categoria_financeira")
+          .select("id,nome,tipo,categoria_pai_id,ativo")
+          .eq("empresa_id", empresaId)
+          .is("deleted_at", null)
+          .order("nome")
+      ),
+      tudo(() =>
+        supabase
+          .from("conta_financeira")
+          .select("id,nome,tipo,ativo")
+          .eq("empresa_id", empresaId)
+          .is("deleted_at", null)
+          .order("nome")
+      ),
+      supabase
+        .from("empresa_config_fiscal")
+        .select("id,contabilidade_ativa")
+        .eq("empresa_id", empresaId)
+        .maybeSingle(),
+    ]);
   if (config.error) throw config.error;
 
   const funcoes = {};
   for (const c of contas) if (c.funcao) funcoes[c.funcao] = c.id;
   const mapas = {
-    contaDaCategoria: new Map(mapaCategorias.filter((m) => m.conta_id).map((m) => [m.categoria_id, m.conta_id])),
+    contaDaCategoria: new Map(
+      mapaCategorias.filter((m) => m.conta_id).map((m) => [m.categoria_id, m.conta_id])
+    ),
     contaDoBanco: new Map(mapaBancos.map((m) => [m.conta_financeira_id, m.conta_id])),
     funcoes,
   };
@@ -97,12 +114,18 @@ export async function carregarBase(empresaId) {
     mapas,
     regraDaCategoria: new Map(mapaCategorias.map((m) => [m.categoria_id, m.regra_documento])),
     periodos,
-    mesesFechados: new Set(periodos.filter((p) => p.status === "fechado").map((p) => String(p.ano_mes).slice(0, 7))),
+    mesesFechados: new Set(
+      periodos.filter((p) => p.status === "fechado").map((p) => String(p.ano_mes).slice(0, 7))
+    ),
     categorias,
     bancos,
     ativa: config.data?.contabilidade_ativa === true,
-    planoCompleto: ["pendente_documentacao", "despesa_a_classificar", "receita_a_classificar", "disponivel_a_classificar"]
-      .every((f) => funcoes[f]),
+    planoCompleto: [
+      "pendente_documentacao",
+      "despesa_a_classificar",
+      "receita_a_classificar",
+      "disponivel_a_classificar",
+    ].every((f) => funcoes[f]),
   };
 }
 
@@ -112,15 +135,28 @@ export async function carregarMes(empresaId, mes, base) {
 
   const [transacoes, transferencias] = await Promise.all([
     tudo(() =>
-      supabase.from("transacao_financeira")
-        .select("id,tipo,status,valor,data,data_pagamento,conta_id,categoria_id,centro_custo_id,projeto_id,fornecedor_id,fornecedor_nome,cliente_id,cliente_nome,descricao,numero_documento,deleted_at")
-        .eq("empresa_id", empresaId).eq("status", "Realizado").is("deleted_at", null)
-        .or(`and(data_pagamento.gte.${inicio},data_pagamento.lte.${fim}),and(data_pagamento.is.null,data.gte.${inicio},data.lte.${fim})`)
+      supabase
+        .from("transacao_financeira")
+        .select(
+          "id,tipo,status,valor,data,data_pagamento,conta_id,categoria_id,centro_custo_id,projeto_id,fornecedor_id,fornecedor_nome,cliente_id,cliente_nome,descricao,numero_documento,deleted_at"
+        )
+        .eq("empresa_id", empresaId)
+        .eq("status", "Realizado")
+        .is("deleted_at", null)
+        .or(
+          `and(data_pagamento.gte.${inicio},data_pagamento.lte.${fim}),and(data_pagamento.is.null,data.gte.${inicio},data.lte.${fim})`
+        )
         .order("id")
     ),
     tudo(() =>
-      supabase.from("transacao_transferencia").select("id,valor,data,descricao,conta_origem_id,conta_destino_id,deleted_at")
-        .eq("empresa_id", empresaId).is("deleted_at", null).gte("data", inicio).lte("data", fim).order("id")
+      supabase
+        .from("transacao_transferencia")
+        .select("id,valor,data,descricao,conta_origem_id,conta_destino_id,deleted_at")
+        .eq("empresa_id", empresaId)
+        .is("deleted_at", null)
+        .gte("data", inicio)
+        .lte("data", fim)
+        .order("id")
     ),
   ]);
 
@@ -128,22 +164,41 @@ export async function carregarMes(empresaId, mes, base) {
   const idsFornecedor = [...new Set(transacoes.map((t) => t.fornecedor_id).filter(Boolean))];
   const idsCliente = [...new Set(transacoes.map((t) => t.cliente_id).filter(Boolean))];
 
-  const [fornecedores, clientes, anexos, notasDasTx, eventosDoMes, eventosDasTx, notasJanela] = await Promise.all([
-    porIds("fornecedor", "id", idsFornecedor, "id,cnpj"),
-    porIds("cliente", "id", idsCliente, "id,cnpj").catch(() => []),
-    porIds("transacao_anexo", "transacao_id", idsTx, "id,transacao_id,tipo,nome,deleted_at"),
-    porIds("nota_fiscal_eletronica", "transacao_id", idsTx, "id,transacao_id,tipo,numero,emit_cnpj,emit_nome,valor_total,data_emissao,status,deleted_at"),
-    tudo(() =>
-      supabase.from("contabil_evento").select("*").eq("empresa_id", empresaId).gte("data", inicio).lte("data", fim).order("id")
-    ),
-    porIds("contabil_evento", "origem_id", [...idsTx, ...transferencias.map((t) => t.id)]),
-    tudo(() =>
-      supabase.from("nota_fiscal_eletronica")
-        .select("id,transacao_id,tipo,numero,chave_nfe,emit_cnpj,emit_nome,valor_total,data_emissao,status,origem_captura")
-        .eq("empresa_id", empresaId).in("tipo", ["NFe_recebida", "NFSe_recebida"]).is("deleted_at", null)
-        .gte("data_emissao", somarDias(inicio, -120)).lte("data_emissao", somarDias(fim, 10)).order("id")
-    ),
-  ]);
+  const [fornecedores, clientes, anexos, notasDasTx, eventosDoMes, eventosDasTx, notasJanela] =
+    await Promise.all([
+      porIds("fornecedor", "id", idsFornecedor, "id,cnpj"),
+      porIds("cliente", "id", idsCliente, "id,cnpj").catch(() => []),
+      porIds("transacao_anexo", "transacao_id", idsTx, "id,transacao_id,tipo,nome,deleted_at"),
+      porIds(
+        "nota_fiscal_eletronica",
+        "transacao_id",
+        idsTx,
+        "id,transacao_id,tipo,numero,emit_cnpj,emit_nome,valor_total,data_emissao,status,deleted_at"
+      ),
+      tudo(() =>
+        supabase
+          .from("contabil_evento")
+          .select("*")
+          .eq("empresa_id", empresaId)
+          .gte("data", inicio)
+          .lte("data", fim)
+          .order("id")
+      ),
+      porIds("contabil_evento", "origem_id", [...idsTx, ...transferencias.map((t) => t.id)]),
+      tudo(() =>
+        supabase
+          .from("nota_fiscal_eletronica")
+          .select(
+            "id,transacao_id,tipo,numero,chave_nfe,emit_cnpj,emit_nome,valor_total,data_emissao,status,origem_captura"
+          )
+          .eq("empresa_id", empresaId)
+          .in("tipo", ["NFe_recebida", "NFSe_recebida"])
+          .is("deleted_at", null)
+          .gte("data_emissao", somarDias(inicio, -120))
+          .lte("data_emissao", somarDias(fim, 10))
+          .order("id")
+      ),
+    ]);
 
   const eventos = [...new Map([...eventosDoMes, ...eventosDasTx].map((e) => [e.id, e])).values()];
   const idsEvento = eventos.map((e) => e.id);
@@ -164,9 +219,13 @@ export async function carregarMes(empresaId, mes, base) {
     vinculosPorChave.get(k).push({ ...v, emit_cnpj: notaPorId.get(v.nota_id)?.emit_cnpj ?? null });
   }
   const justificados = new Set(
-    justificativas.map((j) => eventoPorId.get(j.evento_id)).filter(Boolean).map(chaveDoEvento)
+    justificativas
+      .map((j) => eventoPorId.get(j.evento_id))
+      .filter(Boolean)
+      .map(chaveDoEvento)
   );
-  const notasValidas = (n) => !n.deleted_at && n.status !== "Cancelada" && n.status !== "Inutilizada";
+  const notasValidas = (n) =>
+    !n.deleted_at && n.status !== "Cancelada" && n.status !== "Inutilizada";
 
   const desejados = montarDesejados({
     transacoes,
@@ -176,7 +235,10 @@ export async function carregarMes(empresaId, mes, base) {
     mapas: base.mapas,
     regraDaCategoria: base.regraDaCategoria,
     vinculosPorChave,
-    anexosPorTransacao: agrupar(anexos.filter((a) => !a.deleted_at), "transacao_id"),
+    anexosPorTransacao: agrupar(
+      anexos.filter((a) => !a.deleted_at),
+      "transacao_id"
+    ),
     notasPorTransacao: agrupar(notasDasTx.filter(notasValidas), "transacao_id"),
     justificados,
   });
@@ -202,7 +264,9 @@ export async function carregarMes(empresaId, mes, base) {
     notas: notasJanela,
     notaPorId,
     sugestoes: new Map(sugestoes.map((s) => [s.evento_id, s])),
-    notasSemPagamento: notasSemPagamento.filter((n) => n.data_emissao >= inicio && n.data_emissao <= fim),
+    notasSemPagamento: notasSemPagamento.filter(
+      (n) => n.data_emissao >= inicio && n.data_emissao <= fim
+    ),
     justificativas: new Map(justificativas.map((j) => [j.evento_id, j])),
     resumo: resumoDoMes(desejados),
     transacaoPorId: new Map(transacoes.map((t) => [t.id, t])),
@@ -223,7 +287,9 @@ export async function sincronizarMes(empresaId, mes, base, dadosDoMes) {
     dataAjuste: hoje,
   });
   if (resumo.ajustes_em_mes_fechado > 0 && base.mesesFechados.has(hoje.slice(0, 7))) {
-    throw new Error("Há ajustes de meses fechados e o mês atual também está fechado. Reabra um deles.");
+    throw new Error(
+      "Há ajustes de meses fechados e o mês atual também está fechado. Reabra um deles."
+    );
   }
   for (let i = 0; i < itens.length; i += LOTE_GRAVAR) {
     const { error } = await supabase.rpc("contabil_gravar_lancamentos", {
@@ -243,8 +309,13 @@ export async function garantirEvento(empresaId, desejado) {
     p_itens: [{ evento }],
   });
   if (error) throw error;
-  const { data, error: e2 } = await supabase.from("contabil_evento").select("id")
-    .eq("empresa_id", empresaId).eq("origem", evento.origem).eq("origem_id", evento.origem_id).single();
+  const { data, error: e2 } = await supabase
+    .from("contabil_evento")
+    .select("id")
+    .eq("empresa_id", empresaId)
+    .eq("origem", evento.origem)
+    .eq("origem_id", evento.origem_id)
+    .single();
   if (e2) throw e2;
   return data.id;
 }
@@ -260,7 +331,9 @@ export async function vincularNotas(empresaId, eventoId, vinculos, origem = "pes
     confianca: extra.confianca ?? null,
     motivo: extra.motivo ?? null,
   }));
-  const { error } = await supabase.from("contabil_vinculo_documento").upsert(linhas, { onConflict: "evento_id,nota_id" });
+  const { error } = await supabase
+    .from("contabil_vinculo_documento")
+    .upsert(linhas, { onConflict: "evento_id,nota_id" });
   if (error) throw error;
 }
 
@@ -288,7 +361,10 @@ export async function justificar(empresaId, eventoId, texto, autorNome) {
 }
 
 export async function fecharMes(empresaId, mes) {
-  const { data, error } = await supabase.rpc("contabil_fechar_periodo", { p_empresa_id: empresaId, p_ano_mes: `${mes}-01` });
+  const { data, error } = await supabase.rpc("contabil_fechar_periodo", {
+    p_empresa_id: empresaId,
+    p_ano_mes: `${mes}-01`,
+  });
   if (error) throw error;
   return data;
 }
@@ -303,55 +379,77 @@ export async function reabrirMes(empresaId, mes, motivo) {
 }
 
 export async function importarPlano(empresaId, contas) {
-  const { data, error } = await supabase.rpc("contabil_importar_plano", { p_empresa_id: empresaId, p_contas: contas });
+  const { data, error } = await supabase.rpc("contabil_importar_plano", {
+    p_empresa_id: empresaId,
+    p_contas: contas,
+  });
   if (error) throw error;
   return data;
 }
 
 export async function salvarMapaCategoria(empresaId, categoriaId, { conta_id, regra_documento }) {
-  const { error } = await supabase.from("contabil_mapa_categoria").upsert(
-    { empresa_id: empresaId, categoria_id: categoriaId, conta_id: conta_id || null, regra_documento },
-    { onConflict: "empresa_id,categoria_id" }
-  );
+  const { error } = await supabase
+    .from("contabil_mapa_categoria")
+    .upsert(
+      {
+        empresa_id: empresaId,
+        categoria_id: categoriaId,
+        conta_id: conta_id || null,
+        regra_documento,
+      },
+      { onConflict: "empresa_id,categoria_id" }
+    );
   if (error) throw error;
 }
 
 export async function salvarMapaBanco(empresaId, contaFinanceiraId, contaId) {
   if (!contaId) {
-    const { error } = await supabase.from("contabil_mapa_conta_financeira").delete()
-      .eq("empresa_id", empresaId).eq("conta_financeira_id", contaFinanceiraId);
+    const { error } = await supabase
+      .from("contabil_mapa_conta_financeira")
+      .delete()
+      .eq("empresa_id", empresaId)
+      .eq("conta_financeira_id", contaFinanceiraId);
     if (error) throw error;
     return;
   }
-  const { error } = await supabase.from("contabil_mapa_conta_financeira").upsert(
-    { empresa_id: empresaId, conta_financeira_id: contaFinanceiraId, conta_id: contaId },
-    { onConflict: "empresa_id,conta_financeira_id" }
-  );
+  const { error } = await supabase
+    .from("contabil_mapa_conta_financeira")
+    .upsert(
+      { empresa_id: empresaId, conta_financeira_id: contaFinanceiraId, conta_id: contaId },
+      { onConflict: "empresa_id,conta_financeira_id" }
+    );
   if (error) throw error;
 }
 
 // Todas as partidas até a data (balancete, DRE e balanço partem daqui).
 export async function carregarPartidasAte(empresaId, ate) {
   return tudo(() =>
-    supabase.from("contabil_partida_v")
-      .select("id,conta_id,natureza,valor,data,historico,tipo,evento_id,centro_custo_id,projeto_id,lancamento_id")
-      .eq("empresa_id", empresaId).lte("data", ate).order("data").order("id")
+    supabase
+      .from("contabil_partida_v")
+      .select(
+        "id,conta_id,natureza,valor,data,historico,tipo,evento_id,centro_custo_id,projeto_id,lancamento_id"
+      )
+      .eq("empresa_id", empresaId)
+      .lte("data", ate)
+      .order("data")
+      .order("id")
   );
 }
 
 export async function gravarAbertura(empresaId, data, partidas) {
   const { error } = await supabase.rpc("contabil_gravar_lancamentos", {
     p_empresa_id: empresaId,
-    p_itens: [{ lancamento: { data, historico: "Saldos de abertura", tipo: "abertura", partidas } }],
+    p_itens: [
+      { lancamento: { data, historico: "Saldos de abertura", tipo: "abertura", partidas } },
+    ],
   });
   if (error) throw error;
 }
 
 export async function ligarContabilidade(empresaId, ligar) {
-  const { error } = await supabase.from("empresa_config_fiscal").upsert(
-    { empresa_id: empresaId, contabilidade_ativa: ligar },
-    { onConflict: "empresa_id" }
-  );
+  const { error } = await supabase
+    .from("empresa_config_fiscal")
+    .upsert({ empresa_id: empresaId, contabilidade_ativa: ligar }, { onConflict: "empresa_id" });
   if (error) throw error;
 }
 
@@ -373,4 +471,5 @@ export const situacaoDaReceita = () => chamar("dfeConsultar", { acao: "situacao"
 export const buscarNotasNaReceita = () => chamar("dfeConsultar", { acao: "consultar" });
 
 // A IA só sugere; quem vincula é a pessoa.
-export const sugerirNotaPorIA = (eventoId) => chamar("contabilSugerirVinculo", { evento_id: eventoId });
+export const sugerirNotaPorIA = (eventoId) =>
+  chamar("contabilSugerirVinculo", { evento_id: eventoId });

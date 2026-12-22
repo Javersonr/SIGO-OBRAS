@@ -99,7 +99,8 @@ export default function ContabilidadeBase({ empresaAtiva }) {
       </Card>
     );
   }
-  if (carregando && !base) return <p className="text-sm text-slate-500 p-4">Carregando contabilidade...</p>;
+  if (carregando && !base)
+    return <p className="text-sm text-slate-500 p-4">Carregando contabilidade...</p>;
 
   if (base && !base.ativa) {
     return (
@@ -109,11 +110,15 @@ export default function ContabilidadeBase({ empresaAtiva }) {
         </CardHeader>
         <CardContent className="space-y-3 text-sm text-slate-600">
           <p>
-            Ao ligar, o sistema passa a montar a contabilidade (partidas dobradas, balancete, DRE e balanço) a partir do
-            Financeiro. Nada é enviado ao governo e nenhum lançamento do Financeiro é alterado.
+            Ao ligar, o sistema passa a montar a contabilidade (partidas dobradas, balancete, DRE e
+            balanço) a partir do Financeiro. Nada é enviado ao governo e nenhum lançamento do
+            Financeiro é alterado.
           </p>
           {erro && <p className="text-red-600">{erro}</p>}
-          <Button disabled={ocupado} onClick={() => executar(() => ligarContabilidade(empresaId, true))}>
+          <Button
+            disabled={ocupado}
+            onClick={() => executar(() => ligarContabilidade(empresaId, true))}
+          >
             Ligar contabilidade
           </Button>
         </CardContent>
@@ -159,7 +164,9 @@ export default function ContabilidadeBase({ empresaAtiva }) {
                   () => sincronizarMes(empresaId, mes, base, dados),
                   (s) =>
                     `Lançados: ${s.novos} novo(s), ${s.alterados} alterado(s), ${s.removidos} estornado(s).` +
-                    (s.ajustes_em_mes_fechado ? ` ${s.ajustes_em_mes_fechado} ajuste(s) de mês fechado entraram na data de hoje.` : "")
+                    (s.ajustes_em_mes_fechado
+                      ? ` ${s.ajustes_em_mes_fechado} ajuste(s) de mês fechado entraram na data de hoje.`
+                      : "")
                 ),
             }
           : null,
@@ -177,7 +184,8 @@ export default function ContabilidadeBase({ empresaAtiva }) {
     {
       titulo: "5. Conferir o balancete",
       ok: null,
-      texto: "Veja o balancete do mês: o total de débitos tem de ser igual ao de créditos, e os saldos de banco devem bater com o extrato.",
+      texto:
+        "Veja o balancete do mês: o total de débitos tem de ser igual ao de créditos, e os saldos de banco devem bater com o extrato.",
       acao: { rotulo: "Abrir relatórios", ir: "relatorios" },
     },
   ];
@@ -189,7 +197,13 @@ export default function ContabilidadeBase({ empresaAtiva }) {
         <label className="text-sm text-slate-600" htmlFor="contabil-mes">
           Mês
         </label>
-        <Input id="contabil-mes" type="month" className="w-44" value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} />
+        <Input
+          id="contabil-mes"
+          type="month"
+          className="w-44"
+          value={mes}
+          onChange={(e) => e.target.value && setMes(e.target.value)}
+        />
         <span className={`text-sm font-medium ${fechado ? "text-emerald-700" : "text-amber-700"}`}>
           {fechado ? "Mês fechado" : "Mês aberto"}
         </span>
@@ -199,16 +213,25 @@ export default function ContabilidadeBase({ empresaAtiva }) {
       </div>
 
       {erro && (
-        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
+        <div
+          className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          role="alert"
+        >
           {erro}
         </div>
       )}
-      {aviso && <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{aviso}</div>}
+      {aviso && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+          {aviso}
+        </div>
+      )}
 
       <Tabs value={aba} onValueChange={setAba}>
         <TabsList>
           <TabsTrigger value="fechamento">Fechamento do mês</TabsTrigger>
-          <TabsTrigger value="documentos">Documentos{pendentes ? ` (${pendentes})` : ""}</TabsTrigger>
+          <TabsTrigger value="documentos">
+            Documentos{pendentes ? ` (${pendentes})` : ""}
+          </TabsTrigger>
           <TabsTrigger value="plano">Plano de contas</TabsTrigger>
           <TabsTrigger value="relatorios">Relatórios</TabsTrigger>
         </TabsList>
@@ -248,15 +271,25 @@ export default function ContabilidadeBase({ empresaAtiva }) {
               {fechado ? (
                 <>
                   <p className="text-sm text-slate-600">
-                    Mês fechado: não recebe mais lançamento. Se algo do Financeiro mudar, o ajuste entra no mês aberto, na data
-                    em que for lançado. Para reabrir, escreva o motivo.
+                    Mês fechado: não recebe mais lançamento. Se algo do Financeiro mudar, o ajuste
+                    entra no mês aberto, na data em que for lançado. Para reabrir, escreva o motivo.
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <Input className="max-w-md" placeholder="Motivo da reabertura" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+                    <Input
+                      className="max-w-md"
+                      placeholder="Motivo da reabertura"
+                      value={motivo}
+                      onChange={(e) => setMotivo(e.target.value)}
+                    />
                     <Button
                       variant="outline"
                       disabled={ocupado || motivo.trim().length < 10}
-                      onClick={() => executar(() => reabrirMes(empresaId, mes, motivo).then(() => setMotivo("")), "Mês reaberto.")}
+                      onClick={() =>
+                        executar(
+                          () => reabrirMes(empresaId, mes, motivo).then(() => setMotivo("")),
+                          "Mês reaberto."
+                        )
+                      }
                     >
                       <Unlock className="w-4 h-4 mr-1" /> Reabrir
                     </Button>
@@ -269,7 +302,10 @@ export default function ContabilidadeBase({ empresaAtiva }) {
                       ? "Tudo conferido. Depois de fechado, o mês não recebe mais lançamento."
                       : "O mês só fecha depois dos passos 1, 3 e 4."}
                   </p>
-                  <Button disabled={ocupado || !podeFechar} onClick={() => executar(() => fecharMes(empresaId, mes), "Mês fechado.")}>
+                  <Button
+                    disabled={ocupado || !podeFechar}
+                    onClick={() => executar(() => fecharMes(empresaId, mes), "Mês fechado.")}
+                  >
                     <Lock className="w-4 h-4 mr-1" /> Fechar o mês
                   </Button>
                 </>
@@ -279,11 +315,23 @@ export default function ContabilidadeBase({ empresaAtiva }) {
         </TabsContent>
 
         <TabsContent value="documentos" className="pt-4">
-          <ConferenciaDocumentos empresaId={empresaId} dados={dados} base={base} fechado={fechado} executar={executar} ocupado={ocupado} />
+          <ConferenciaDocumentos
+            empresaId={empresaId}
+            dados={dados}
+            base={base}
+            fechado={fechado}
+            executar={executar}
+            ocupado={ocupado}
+          />
         </TabsContent>
 
         <TabsContent value="plano" className="pt-4">
-          <PlanoEMapeamento empresaId={empresaId} base={base} executar={executar} ocupado={ocupado} />
+          <PlanoEMapeamento
+            empresaId={empresaId}
+            base={base}
+            executar={executar}
+            ocupado={ocupado}
+          />
         </TabsContent>
 
         <TabsContent value="relatorios" className="pt-4">

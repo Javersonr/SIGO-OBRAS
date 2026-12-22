@@ -56,17 +56,39 @@ await db.exec(`
 const PLANO = [
   { codigo: "1", nome: "ATIVO", natureza: "ativo", tipo: "sintetica", codigo_pai: null },
   { codigo: "1.1", nome: "Banco", natureza: "ativo", tipo: "analitica", codigo_pai: "1" },
-  { codigo: "1.2", nome: "Pendente doc", natureza: "ativo", tipo: "analitica", codigo_pai: "1", funcao: "pendente_documentacao" },
-  { codigo: "3.1", nome: "Capital", natureza: "patrimonio_liquido", tipo: "analitica", codigo_pai: null },
+  {
+    codigo: "1.2",
+    nome: "Pendente doc",
+    natureza: "ativo",
+    tipo: "analitica",
+    codigo_pai: "1",
+    funcao: "pendente_documentacao",
+  },
+  {
+    codigo: "3.1",
+    nome: "Capital",
+    natureza: "patrimonio_liquido",
+    tipo: "analitica",
+    codigo_pai: null,
+  },
   { codigo: "5", nome: "DESPESAS", natureza: "despesa", tipo: "sintetica", codigo_pai: null },
   { codigo: "5.1", nome: "Materiais", natureza: "despesa", tipo: "analitica", codigo_pai: "5" },
 ];
 
 const conta = async (empresa, codigo) =>
-  (await um(db, `select id from public.contabil_plano_conta where empresa_id = $1 and codigo = $2`, [empresa, codigo])).id;
+  (
+    await um(
+      db,
+      `select id from public.contabil_plano_conta where empresa_id = $1 and codigo = $2`,
+      [empresa, codigo]
+    )
+  ).id;
 
 const gravar = (empresa, itens) =>
-  um(db, `select public.contabil_gravar_lancamentos($1, $2::jsonb) as r`, [empresa, JSON.stringify(itens)]);
+  um(db, `select public.contabil_gravar_lancamentos($1, $2::jsonb) as r`, [
+    empresa,
+    JSON.stringify(itens),
+  ]);
 
 const evento = (origem_id, extra = {}) => ({
   origem: "sigo_financeiro",
@@ -84,7 +106,10 @@ const EV3 = "00000000-0000-0000-0000-000000000103";
 await comoUsuario(db, jwt(E1));
 
 await teste("importa o plano e resolve a conta-pai pelo código", async () => {
-  const r = await um(db, `select public.contabil_importar_plano($1, $2::jsonb) as r`, [E1, JSON.stringify(PLANO)]);
+  const r = await um(db, `select public.contabil_importar_plano($1, $2::jsonb) as r`, [
+    E1,
+    JSON.stringify(PLANO),
+  ]);
   assert.equal(r.r.contas, 6);
   const filho = await um(
     db,
@@ -95,11 +120,25 @@ await teste("importa o plano e resolve a conta-pai pelo código", async () => {
   assert.equal(filho.codigo, "1");
   // importar de novo atualiza, não duplica
   await um(db, `select public.contabil_importar_plano($1, $2::jsonb)`, [E1, JSON.stringify(PLANO)]);
-  assert.equal((await um(db, `select count(*)::int n from public.contabil_plano_conta where empresa_id = $1`, [E1])).n, 6);
+  assert.equal(
+    (
+      await um(
+        db,
+        `select count(*)::int n from public.contabil_plano_conta where empresa_id = $1`,
+        [E1]
+      )
+    ).n,
+    6
+  );
 });
 
 await teste("usuário de uma empresa não importa plano em outra", async () => {
-  await falha(db, `select public.contabil_importar_plano($1, $2::jsonb)`, [E2, JSON.stringify(PLANO)], /Acesso negado/);
+  await falha(
+    db,
+    `select public.contabil_importar_plano($1, $2::jsonb)`,
+    [E2, JSON.stringify(PLANO)],
+    /Acesso negado/
+  );
 });
 
 const banco = await conta(E1, "1.1");
@@ -118,7 +157,14 @@ await teste("grava abertura e evento com lançamento", async () => {
     { evento: evento(EV1), lancamento: lanc("2026-03-10", [D(materiais, 100), C(banco, 100)]) },
   ]);
   assert.deepEqual(r.r, { eventos: 1, lancamentos: 2, estornos: 0 });
-  assert.equal((await um(db, `select count(*)::int n from public.contabil_partida where empresa_id = $1`, [E1])).n, 4);
+  assert.equal(
+    (
+      await um(db, `select count(*)::int n from public.contabil_partida where empresa_id = $1`, [
+        E1,
+      ])
+    ).n,
+    4
+  );
 });
 
 await teste("lançamento que não fecha é recusado e nada fica gravado", async () => {
@@ -126,7 +172,10 @@ await teste("lançamento que não fecha é recusado e nada fica gravado", async 
   await falha(
     db,
     `select public.contabil_gravar_lancamentos($1, $2::jsonb)`,
-    [E1, JSON.stringify([{ lancamento: lanc("2026-03-11", [D(materiais, 100), C(banco, 99.99)]) }])],
+    [
+      E1,
+      JSON.stringify([{ lancamento: lanc("2026-03-11", [D(materiais, 100), C(banco, 99.99)]) }]),
+    ],
     /não fecha/
   );
   await falha(
@@ -154,12 +203,22 @@ await teste("conta sintética e conta de outra empresa não recebem lançamento"
     [E2, JSON.stringify([{ lancamento: lanc("2026-03-11", [D(materiais, 10), C(bancoE2, 10)]) }])],
     /não pertence à empresa/
   );
-  await falha(db, `select public.contabil_gravar_lancamentos($1, '[]'::jsonb)`, [E1], /Acesso negado/);
+  await falha(
+    db,
+    `select public.contabil_gravar_lancamentos($1, '[]'::jsonb)`,
+    [E1],
+    /Acesso negado/
+  );
   await comoUsuario(db, jwt(E1));
 });
 
 await teste("lançamento e partida não se alteram nem se apagam", async () => {
-  await falha(db, `update public.contabil_partida set valor = 1 where empresa_id = $1`, [E1], /estorno/);
+  await falha(
+    db,
+    `update public.contabil_partida set valor = 1 where empresa_id = $1`,
+    [E1],
+    /estorno/
+  );
   await falha(db, `delete from public.contabil_lancamento where empresa_id = $1`, [E1], /estorno/);
 });
 
@@ -178,26 +237,53 @@ await teste("regravar o evento estorna o anterior e lança o novo (saldo certo)"
     [materiais]
   );
   assert.equal(saldo.s, 150);
-  assert.equal((await um(db, `select count(*)::int n from public.contabil_evento where empresa_id = $1`, [E1])).n, 1);
-  const v = await todos(db, `select estornado from public.contabil_partida_v where evento_id is not null and tipo = 'normal' order by valor`);
-  assert.deepEqual(v.map((x) => x.estornado), [true, true, false, false]);
+  assert.equal(
+    (await um(db, `select count(*)::int n from public.contabil_evento where empresa_id = $1`, [E1]))
+      .n,
+    1
+  );
+  const v = await todos(
+    db,
+    `select estornado from public.contabil_partida_v where evento_id is not null and tipo = 'normal' order by valor`
+  );
+  assert.deepEqual(
+    v.map((x) => x.estornado),
+    [true, true, false, false]
+  );
 });
 
 await teste("mês não fecha com pagamento sem documento; justificativa libera", async () => {
   await gravar(E1, [
-    { evento: evento(EV2, { situacao_documento: "sem_documento" }), lancamento: lanc("2026-03-20", [D(pend, 100), C(banco, 100)]) },
+    {
+      evento: evento(EV2, { situacao_documento: "sem_documento" }),
+      lancamento: lanc("2026-03-20", [D(pend, 100), C(banco, 100)]),
+    },
   ]);
-  await falha(db, `select public.contabil_fechar_periodo($1, '2026-03-15')`, [E1], /há 1 pagamento/);
+  await falha(
+    db,
+    `select public.contabil_fechar_periodo($1, '2026-03-15')`,
+    [E1],
+    /há 1 pagamento/
+  );
 
   const ev = await um(db, `select id from public.contabil_evento where origem_id = $1`, [EV2]);
-  await falha(db, `select public.contabil_justificar_pendencia($1, $2, 'curto')`, [E1, ev.id], /justificativa/);
+  await falha(
+    db,
+    `select public.contabil_justificar_pendencia($1, $2, 'curto')`,
+    [E1, ev.id],
+    /justificativa/
+  );
   await um(db, `select public.contabil_justificar_pendencia($1, $2, $3, $4)`, [
     E1,
     ev.id,
     "Recibo extraviado pelo fornecedor",
     "Fulana",
   ]);
-  const j = await um(db, `select autor_id, autor_nome from public.contabil_pendencia_justificativa where evento_id = $1`, [ev.id]);
+  const j = await um(
+    db,
+    `select autor_id, autor_nome from public.contabil_pendencia_justificativa where evento_id = $1`,
+    [ev.id]
+  );
   assert.equal(j.autor_id, U1);
   assert.equal(j.autor_nome, "Fulana");
 
@@ -245,8 +331,14 @@ await teste("mês fechado não recebe lançamento; ajuste vai para o mês aberto
 
 await teste("reabrir exige motivo e libera o mês", async () => {
   await falha(db, `select public.contabil_reabrir_periodo($1, '2026-03-01', 'x')`, [E1], /motivo/);
-  await um(db, `select public.contabil_reabrir_periodo($1, '2026-03-01', 'Nota lançada no mês errado')`, [E1]);
-  await gravar(E1, [{ evento: evento(EV3), lancamento: lanc("2026-03-28", [D(materiais, 10), C(banco, 10)]) }]);
+  await um(
+    db,
+    `select public.contabil_reabrir_periodo($1, '2026-03-01', 'Nota lançada no mês errado')`,
+    [E1]
+  );
+  await gravar(E1, [
+    { evento: evento(EV3), lancamento: lanc("2026-03-28", [D(materiais, 10), C(banco, 10)]) },
+  ]);
 });
 
 await teste("débitos = créditos no total geral", async () => {

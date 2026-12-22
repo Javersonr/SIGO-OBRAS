@@ -4,7 +4,14 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { formatBRL } from "@/lib/formatters";
 import { chaveDoEvento } from "@/lib/contabil/eventos";
 import { SITUACOES } from "@/lib/contabil/documentos";
@@ -35,7 +42,14 @@ const CONFIANCA = { alta: "Confiança alta", media: "Confiança média", baixa: 
  *  - pagamento sem nota (ou com nota que não bate);
  *  - nota emitida contra a empresa sem pagamento lançado.
  */
-export default function ConferenciaDocumentos({ empresaId, dados, base, fechado, executar, ocupado }) {
+export default function ConferenciaDocumentos({
+  empresaId,
+  dados,
+  base,
+  fechado,
+  executar,
+  ocupado,
+}) {
   const [filtro, setFiltro] = useState("pendentes");
   const [aberto, setAberto] = useState(null); // chave do evento em edição
   const [modo, setModo] = useState(null); // 'nota' | 'outro' | 'justificar'
@@ -54,11 +68,17 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
         : filtro === "justificados"
           ? despesas.filter((d) => d.situacao === "justificado")
           : despesas;
-    return [...escolhidas].sort((a, b) => String(a.evento.data).localeCompare(String(b.evento.data)));
+    return [...escolhidas].sort((a, b) =>
+      String(a.evento.data).localeCompare(String(b.evento.data))
+    );
   }, [dados, filtro]);
 
   if (!base?.planoCompleto) {
-    return <p className="text-sm text-slate-600">Cadastre o plano de contas primeiro (aba Plano de contas).</p>;
+    return (
+      <p className="text-sm text-slate-600">
+        Cadastre o plano de contas primeiro (aba Plano de contas).
+      </p>
+    );
   }
   if (!dados) return <p className="text-sm text-slate-500">Carregando...</p>;
 
@@ -91,7 +111,9 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
       .filter((n) => !n.transacao_id)
       .filter((n) =>
         termo
-          ? `${n.emit_nome || ""} ${n.numero || ""} ${n.emit_cnpj || ""}`.toLowerCase().includes(termo)
+          ? `${n.emit_nome || ""} ${n.numero || ""} ${n.emit_cnpj || ""}`
+              .toLowerCase()
+              .includes(termo)
           : cnpj
             ? soDigitos(n.emit_cnpj) === cnpj
             : Number(n.valor_total) === Number(d.evento.valor)
@@ -100,18 +122,24 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
   };
 
   const aceitarAltas = () =>
-    executar(async () => {
-      let n = 0;
-      for (const d of linhas) {
-        const s = dados.sugestoes.get(chaveDoEvento(d.evento));
-        if (!s || s.confianca !== "alta") continue;
-        const eventoId = await garantirEvento(empresaId, d);
-        await vincularNotas(empresaId, eventoId, s.vinculos, "regra", { confianca: s.confianca, motivo: s.motivo });
-        n++;
-      }
-      if (n > 0) await sincronizarMes(empresaId, dados.mes, base);
-      return n;
-    }, (n) => `${n} nota(s) vinculada(s) e contabilidade atualizada.`);
+    executar(
+      async () => {
+        let n = 0;
+        for (const d of linhas) {
+          const s = dados.sugestoes.get(chaveDoEvento(d.evento));
+          if (!s || s.confianca !== "alta") continue;
+          const eventoId = await garantirEvento(empresaId, d);
+          await vincularNotas(empresaId, eventoId, s.vinculos, "regra", {
+            confianca: s.confianca,
+            motivo: s.motivo,
+          });
+          n++;
+        }
+        if (n > 0) await sincronizarMes(empresaId, dados.mes, base);
+        return n;
+      },
+      (n) => `${n} nota(s) vinculada(s) e contabilidade atualizada.`
+    );
 
   // A IA só sugere: a sugestão aparece na linha e a pessoa decide se aceita.
   const pedirIA = async (d) => {
@@ -135,10 +163,14 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
       (r) =>
         `Receita consultada: ${r.notas_novas} nota(s) nova(s)` +
         (r.notas_canceladas ? `, ${r.notas_canceladas} cancelada(s)` : "") +
-        (r.ha_mais ? ". Ainda há mais documentos: consulte de novo." : ". Próxima consulta liberada em 1 hora.")
+        (r.ha_mais
+          ? ". Ainda há mais documentos: consulte de novo."
+          : ". Próxima consulta liberada em 1 hora.")
     );
 
-  const altas = linhas.filter((d) => dados.sugestoes.get(chaveDoEvento(d.evento))?.confianca === "alta").length;
+  const altas = linhas.filter(
+    (d) => dados.sugestoes.get(chaveDoEvento(d.evento))?.confianca === "alta"
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -151,7 +183,12 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
               ["justificados", "Justificados"],
               ["todos", "Todos"],
             ].map(([v, rotulo]) => (
-              <Button key={v} size="sm" variant={filtro === v ? "default" : "outline"} onClick={() => setFiltro(v)}>
+              <Button
+                key={v}
+                size="sm"
+                variant={filtro === v ? "default" : "outline"}
+                onClick={() => setFiltro(v)}
+              >
                 {rotulo}
               </Button>
             ))}
@@ -184,7 +221,9 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
           )}
           {linhas.length === 0 ? (
             <p className="text-sm text-slate-500">
-              {filtro === "pendentes" ? "Nenhum pagamento pendente de documento neste mês." : "Nada para mostrar."}
+              {filtro === "pendentes"
+                ? "Nenhum pagamento pendente de documento neste mês."
+                : "Nada para mostrar."}
             </p>
           ) : (
             <Table>
@@ -209,15 +248,21 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                       <TableRow>
                         <TableCell className="whitespace-nowrap">{dataBR(d.evento.data)}</TableCell>
                         <TableCell>
-                          <p className="font-medium">{d.evento.contraparte_nome || "Sem fornecedor"}</p>
+                          <p className="font-medium">
+                            {d.evento.contraparte_nome || "Sem fornecedor"}
+                          </p>
                           <p className="text-xs text-slate-500">{d.evento.descricao || "—"}</p>
                           {justificativa && (
                             <p className="mt-1 text-xs text-slate-600">
-                              Justificativa{justificativa.autor_nome ? ` de ${justificativa.autor_nome}` : ""}: {justificativa.texto}
+                              Justificativa
+                              {justificativa.autor_nome ? ` de ${justificativa.autor_nome}` : ""}:{" "}
+                              {justificativa.texto}
                             </p>
                           )}
                         </TableCell>
-                        <TableCell className="text-right whitespace-nowrap">{formatBRL(d.evento.valor)}</TableCell>
+                        <TableCell className="text-right whitespace-nowrap">
+                          {formatBRL(d.evento.valor)}
+                        </TableCell>
                         <TableCell>
                           <Badge className={COR[d.situacao]}>{SITUACOES[d.situacao]}</Badge>
                         </TableCell>
@@ -232,7 +277,14 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                                   onClick={() =>
                                     comEvento(
                                       d,
-                                      (id) => vincularNotas(empresaId, id, sugestao.vinculos, "regra", sugestao),
+                                      (id) =>
+                                        vincularNotas(
+                                          empresaId,
+                                          id,
+                                          sugestao.vinculos,
+                                          "regra",
+                                          sugestao
+                                        ),
                                       "Nota vinculada."
                                     )
                                   }
@@ -240,18 +292,37 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                                   Aceitar nota sugerida
                                 </Button>
                               )}
-                              <Button size="sm" variant="outline" onClick={() => abrir(chave, "nota")}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrir(chave, "nota")}
+                              >
                                 Escolher nota
                               </Button>
                               {!sugestao && (
-                                <Button size="sm" variant="outline" disabled={pensando === chave} onClick={() => pedirIA(d)}>
-                                  {pensando === chave ? "Consultando a IA..." : "Pedir sugestão à IA"}
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={pensando === chave}
+                                  onClick={() => pedirIA(d)}
+                                >
+                                  {pensando === chave
+                                    ? "Consultando a IA..."
+                                    : "Pedir sugestão à IA"}
                                 </Button>
                               )}
-                              <Button size="sm" variant="outline" onClick={() => abrir(chave, "outro")}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrir(chave, "outro")}
+                              >
                                 Outro documento
                               </Button>
-                              <Button size="sm" variant="outline" onClick={() => abrir(chave, "justificar")}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => abrir(chave, "justificar")}
+                              >
                                 Justificar
                               </Button>
                             </div>
@@ -261,12 +332,14 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                               {sugestoesIA[chave].nota ? (
                                 <>
                                   <p>
-                                    Sugestão da IA: nota nº {sugestoesIA[chave].nota.numero || "—"} de{" "}
-                                    {sugestoesIA[chave].nota.emitente || "—"}, {formatBRL(sugestoesIA[chave].nota.valor)},{" "}
-                                    emitida em {dataBR(sugestoesIA[chave].nota.data_emissao)}.
+                                    Sugestão da IA: nota nº {sugestoesIA[chave].nota.numero || "—"}{" "}
+                                    de {sugestoesIA[chave].nota.emitente || "—"},{" "}
+                                    {formatBRL(sugestoesIA[chave].nota.valor)}, emitida em{" "}
+                                    {dataBR(sugestoesIA[chave].nota.data_emissao)}.
                                   </p>
                                   <p>
-                                    {sugestoesIA[chave].motivo} ({CONFIANCA[sugestoesIA[chave].confianca].toLowerCase()}).
+                                    {sugestoesIA[chave].motivo} (
+                                    {CONFIANCA[sugestoesIA[chave].confianca].toLowerCase()}).
                                   </p>
                                   <Button
                                     size="sm"
@@ -282,7 +355,10 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                                             [
                                               {
                                                 nota_id: sugestoesIA[chave].nota.id,
-                                                valor: Math.min(Number(sugestoesIA[chave].nota.valor), Number(d.evento.valor)),
+                                                valor: Math.min(
+                                                  Number(sugestoesIA[chave].nota.valor),
+                                                  Number(d.evento.valor)
+                                                ),
                                               },
                                             ],
                                             "ia",
@@ -302,7 +378,8 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                           )}
                           {sugestao && pendente && (
                             <p className="mt-1 text-xs text-slate-500">
-                              Sugestão: {sugestao.motivo} ({CONFIANCA[sugestao.confianca].toLowerCase()}).
+                              Sugestão: {sugestao.motivo} (
+                              {CONFIANCA[sugestao.confianca].toLowerCase()}).
                             </p>
                           )}
                         </TableCell>
@@ -321,16 +398,22 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                                 />
                                 {candidatas(d).length === 0 ? (
                                   <p className="text-sm text-slate-500">
-                                    Nenhuma nota livre encontrada. Importe o XML da nota no Financeiro ou busque as notas na Receita.
+                                    Nenhuma nota livre encontrada. Importe o XML da nota no
+                                    Financeiro ou busque as notas na Receita.
                                   </p>
                                 ) : (
                                   candidatas(d).map((n) => (
-                                    <div key={n.id} className="flex flex-wrap items-center gap-3 text-sm">
+                                    <div
+                                      key={n.id}
+                                      className="flex flex-wrap items-center gap-3 text-sm"
+                                    >
                                       <span className="w-24">{dataBR(n.data_emissao)}</span>
                                       <span className="flex-1 min-w-[12rem]">
                                         {n.emit_nome || "—"} · nº {n.numero || "—"}
                                       </span>
-                                      <span className="w-28 text-right">{formatBRL(n.valor_total)}</span>
+                                      <span className="w-28 text-right">
+                                        {formatBRL(n.valor_total)}
+                                      </span>
                                       <Button
                                         size="sm"
                                         disabled={ocupado}
@@ -339,7 +422,13 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                                             d,
                                             (id) =>
                                               vincularNotas(empresaId, id, [
-                                                { nota_id: n.id, valor: Math.min(Number(n.valor_total), Number(d.evento.valor)) },
+                                                {
+                                                  nota_id: n.id,
+                                                  valor: Math.min(
+                                                    Number(n.valor_total),
+                                                    Number(d.evento.valor)
+                                                  ),
+                                                },
                                               ]),
                                             "Nota vinculada."
                                           )
@@ -355,17 +444,27 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                             {modo === "outro" && (
                               <div className="space-y-2">
                                 <p className="text-sm text-slate-600">
-                                  Descreva o documento (recibo, contrato, guia). Ele só resolve a pendência nas categorias que
-                                  aceitam outro documento; nas que exigem nota, use a justificativa.
+                                  Descreva o documento (recibo, contrato, guia). Ele só resolve a
+                                  pendência nas categorias que aceitam outro documento; nas que
+                                  exigem nota, use a justificativa.
                                 </p>
-                                <Input className="max-w-md" placeholder="Ex.: recibo de aluguel de março" value={texto} onChange={(e) => setTexto(e.target.value)} />
+                                <Input
+                                  className="max-w-md"
+                                  placeholder="Ex.: recibo de aluguel de março"
+                                  value={texto}
+                                  onChange={(e) => setTexto(e.target.value)}
+                                />
                                 <Button
                                   size="sm"
                                   disabled={ocupado || texto.trim().length < 5}
                                   onClick={() =>
                                     comEvento(
                                       d,
-                                      (id) => vincularOutroDocumento(empresaId, id, { valor: d.evento.valor, descricao: texto.trim() }),
+                                      (id) =>
+                                        vincularOutroDocumento(empresaId, id, {
+                                          valor: d.evento.valor,
+                                          descricao: texto.trim(),
+                                        }),
                                       "Documento registrado."
                                     )
                                   }
@@ -377,13 +476,25 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
                             {modo === "justificar" && (
                               <div className="space-y-2">
                                 <p className="text-sm text-slate-600">
-                                  Explique por que não há documento. Fica gravado quem justificou e quando.
+                                  Explique por que não há documento. Fica gravado quem justificou e
+                                  quando.
                                 </p>
-                                <Textarea className="max-w-xl" rows={2} value={texto} onChange={(e) => setTexto(e.target.value)} />
+                                <Textarea
+                                  className="max-w-xl"
+                                  rows={2}
+                                  value={texto}
+                                  onChange={(e) => setTexto(e.target.value)}
+                                />
                                 <Button
                                   size="sm"
                                   disabled={ocupado || texto.trim().length < 10}
-                                  onClick={() => comEvento(d, (id) => justificar(empresaId, id, texto.trim()), "Justificativa gravada.")}
+                                  onClick={() =>
+                                    comEvento(
+                                      d,
+                                      (id) => justificar(empresaId, id, texto.trim()),
+                                      "Justificativa gravada."
+                                    )
+                                  }
                                 >
                                   Gravar justificativa
                                 </Button>
@@ -406,7 +517,9 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Notas contra a empresa sem pagamento lançado ({dados.notasSemPagamento.length})</CardTitle>
+          <CardTitle className="text-base">
+            Notas contra a empresa sem pagamento lançado ({dados.notasSemPagamento.length})
+          </CardTitle>
         </CardHeader>
         <CardContent>
           {dados.notasSemPagamento.length === 0 ? (
@@ -414,7 +527,8 @@ export default function ConferenciaDocumentos({ empresaId, dados, base, fechado,
           ) : (
             <>
               <p className="mb-3 text-sm text-slate-600">
-                Pode ser conta a pagar ainda não lançada, compra que ninguém reconhece ou nota emitida por engano.
+                Pode ser conta a pagar ainda não lançada, compra que ninguém reconhece ou nota
+                emitida por engano.
               </p>
               <Table>
                 <TableHeader>

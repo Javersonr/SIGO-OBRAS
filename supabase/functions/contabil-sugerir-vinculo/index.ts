@@ -58,12 +58,15 @@ Deno.serve(
         .limit(1)
         .maybeSingle();
       if (error) return fail("Erro ao conferir o acesso — tente de novo.", 500);
-      if (!vinculo || vinculo.perfil === "Cliente") return fail("Você não tem acesso a esta empresa", 403);
+      if (!vinculo || vinculo.perfil === "Cliente")
+        return fail("Você não tem acesso a esta empresa", 403);
     }
 
     const { data: evento } = await admin
       .from("contabil_evento")
-      .select("id, origem, origem_id, tipo, valor, data, contraparte_cnpj, contraparte_nome, descricao")
+      .select(
+        "id, origem, origem_id, tipo, valor, data, contraparte_cnpj, contraparte_nome, descricao"
+      )
       .eq("id", eventoId)
       .eq("empresa_id", empresaId)
       .maybeSingle();
@@ -99,7 +102,8 @@ Deno.serve(
         .select("nota_id, valor")
         .eq("empresa_id", empresaId)
         .in("nota_id", ids);
-      for (const v of vinculos ?? []) usado.set(v.nota_id, (usado.get(v.nota_id) ?? 0) + Number(v.valor));
+      for (const v of vinculos ?? [])
+        usado.set(v.nota_id, (usado.get(v.nota_id) ?? 0) + Number(v.valor));
     }
     const livres: CandidataIA[] = (notas ?? [])
       .filter((n) => Number(n.valor_total ?? 0) - (usado.get(n.id) ?? 0) > 0.005)
@@ -112,7 +116,11 @@ Deno.serve(
         data_emissao: n.data_emissao,
       }));
     if (!livres.length) {
-      return ok({ nota_id: null, confianca: "baixa", motivo: "Não há nota livre no período para comparar." });
+      return ok({
+        nota_id: null,
+        confianca: "baixa",
+        motivo: "Não há nota livre no período para comparar.",
+      });
     }
     const candidatas = escolherCandidatas(pagamento, livres);
 
@@ -135,7 +143,9 @@ Deno.serve(
 
     const estouro = await verificarCotaGeral(admin, usuario);
     if (estouro) {
-      return fail("A cota diária de IA da empresa acabou. Tente amanhã.", 429, { codigo: "COTA_IA" });
+      return fail("A cota diária de IA da empresa acabou. Tente amanhã.", 429, {
+        codigo: "COTA_IA",
+      });
     }
 
     const medidor = novoMedidor();

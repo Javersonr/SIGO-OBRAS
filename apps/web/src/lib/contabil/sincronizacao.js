@@ -34,7 +34,11 @@ export function mesDe(data) {
 
 function historicoDe(evento) {
   const rotulo =
-    evento.tipo === "despesa" ? "Pagamento" : evento.tipo === "receita" ? "Recebimento" : "Transferência";
+    evento.tipo === "despesa"
+      ? "Pagamento"
+      : evento.tipo === "receita"
+        ? "Recebimento"
+        : "Transferência";
   const quem = evento.contraparte_nome ? ` - ${evento.contraparte_nome}` : "";
   const oque = evento.descricao ? `: ${evento.descricao}` : "";
   return `${rotulo}${quem}${oque}`.slice(0, 300);
@@ -48,7 +52,14 @@ export function planejarSincronizacao({ desejados, gravados, mesesFechados, data
   const fechado = (data) => mesesFechados?.has?.(mesDe(data)) ?? false;
   const atuais = new Map((gravados || []).map((g) => [chaveDoEvento(g.evento), g]));
   const itens = [];
-  const resumo = { novos: 0, alterados: 0, removidos: 0, so_situacao: 0, iguais: 0, ajustes_em_mes_fechado: 0 };
+  const resumo = {
+    novos: 0,
+    alterados: 0,
+    removidos: 0,
+    so_situacao: 0,
+    iguais: 0,
+    ajustes_em_mes_fechado: 0,
+  };
   const vistos = new Set();
 
   for (const d of desejados || []) {

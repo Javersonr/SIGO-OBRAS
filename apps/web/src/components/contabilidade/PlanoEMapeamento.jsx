@@ -3,12 +3,24 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { formatBRL } from "@/lib/formatters";
 import { planoModeloConstrutora, validarPlano, codigoDoPai } from "@/lib/contabil/plano-modelo";
 import { NATUREZAS, naturezaDevedora } from "@/lib/contabil/relatorios";
 import { centavos, reais } from "@/lib/contabil/dinheiro";
-import { importarPlano, salvarMapaCategoria, salvarMapaBanco, gravarAbertura } from "@/lib/contabil/dados";
+import {
+  importarPlano,
+  salvarMapaCategoria,
+  salvarMapaBanco,
+  gravarAbertura,
+} from "@/lib/contabil/dados";
 
 const REGRAS = {
   exige_nota: "Exige nota fiscal",
@@ -25,23 +37,30 @@ const NATUREZA_POR_PALAVRA = {
   despesa: "despesa",
   custo: "despesa",
 };
-const semAcento = (t) => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const semAcento = (t) =>
+  String(t)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 
 // Uma conta por linha: codigo;nome;natureza;tipo  (tipo: S = sintética, A = analítica)
 export function lerPlanoColado(texto) {
   const contas = [];
   const erros = [];
-  String(texto).split(/\r?\n/).forEach((linha, i) => {
-    if (!linha.trim()) return;
-    const [codigo, nome, natureza, tipo] = linha.split(/[;\t]/).map((p) => p.trim());
-    const nat = NATUREZA_POR_PALAVRA[semAcento(natureza || "")];
-    const tp = /^s/i.test(tipo || "") ? "sintetica" : /^a/i.test(tipo || "") ? "analitica" : null;
-    if (!codigo || !nome || !nat || !tp) {
-      erros.push(`Linha ${i + 1}: use "código;nome;natureza;S ou A"`);
-      return;
-    }
-    contas.push({ codigo, nome, natureza: nat, tipo: tp, funcao: null });
-  });
+  String(texto)
+    .split(/\r?\n/)
+    .forEach((linha, i) => {
+      if (!linha.trim()) return;
+      const [codigo, nome, natureza, tipo] = linha.split(/[;\t]/).map((p) => p.trim());
+      const nat = NATUREZA_POR_PALAVRA[semAcento(natureza || "")];
+      const tp = /^s/i.test(tipo || "") ? "sintetica" : /^a/i.test(tipo || "") ? "analitica" : null;
+      if (!codigo || !nome || !nat || !tp) {
+        erros.push(`Linha ${i + 1}: use "código;nome;natureza;S ou A"`);
+        return;
+      }
+      contas.push({ codigo, nome, natureza: nat, tipo: tp, funcao: null });
+    });
   const codigos = new Set(contas.map((c) => c.codigo));
   for (const c of contas) c.codigo_pai = codigoDoPai(c.codigo, codigos);
   return { contas, erros };
@@ -72,33 +91,55 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
   const [dataAbertura, setDataAbertura] = useState(`${new Date().getFullYear()}-01-01`);
   const [saldos, setSaldos] = useState({});
 
-  const analiticas = useMemo(() => (base?.contas || []).filter((c) => c.tipo === "analitica" && c.ativo), [base]);
+  const analiticas = useMemo(
+    () => (base?.contas || []).filter((c) => c.tipo === "analitica" && c.ativo),
+    [base]
+  );
   const patrimoniais = useMemo(
-    () => analiticas.filter((c) => ["ativo", "passivo", "patrimonio_liquido"].includes(c.natureza) && !c.funcao),
+    () =>
+      analiticas.filter(
+        (c) => ["ativo", "passivo", "patrimonio_liquido"].includes(c.natureza) && !c.funcao
+      ),
     [analiticas]
   );
   if (!base) return null;
 
-  const usarModelo = () => executar(() => importarPlano(empresaId, planoModeloConstrutora()), "Plano de contas modelo gravado.");
+  const usarModelo = () =>
+    executar(
+      () => importarPlano(empresaId, planoModeloConstrutora()),
+      "Plano de contas modelo gravado."
+    );
 
   const importarColado = () => {
     const { contas, erros } = lerPlanoColado(colado);
     // quem importa o plano do contador mantém as contas de apoio do sistema
     const apoio = planoModeloConstrutora().filter((c) => c.funcao);
     const jaTem = new Set((base.contas || []).filter((c) => c.funcao).map((c) => c.funcao));
-    const faltam = apoio.filter((c) => !jaTem.has(c.funcao) && !contas.some((x) => x.codigo === c.codigo));
+    const faltam = apoio.filter(
+      (c) => !jaTem.has(c.funcao) && !contas.some((x) => x.codigo === c.codigo)
+    );
     const todos = [...contas, ...faltam.map((c) => ({ ...c, codigo_pai: null }))];
-    const problemas = [...erros, ...validarPlano(todos).filter((e) => !e.includes("conta de apoio") || jaTem.size === 0)];
+    const problemas = [
+      ...erros,
+      ...validarPlano(todos).filter((e) => !e.includes("conta de apoio") || jaTem.size === 0),
+    ];
     setErrosImport(problemas);
     if (problemas.length === 0 && contas.length > 0) {
-      executar(() => importarPlano(empresaId, todos), `${contas.length} conta(s) importada(s).`).then(() => setColado(""));
+      executar(
+        () => importarPlano(empresaId, todos),
+        `${contas.length} conta(s) importada(s).`
+      ).then(() => setColado(""));
     }
   };
 
   // Saldos de abertura: ativo a débito; passivo e PL a crédito. Tem de fechar.
   const totais = patrimoniais.reduce(
     (t, c) => {
-      const v = centavos(String(saldos[c.id] || "").replace(/\./g, "").replace(",", "."));
+      const v = centavos(
+        String(saldos[c.id] || "")
+          .replace(/\./g, "")
+          .replace(",", ".")
+      );
       if (naturezaDevedora(c.natureza)) t.debito += v;
       else t.credito += v;
       return t;
@@ -111,10 +152,19 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
       .map((c) => ({
         conta_id: c.id,
         natureza: naturezaDevedora(c.natureza) ? "D" : "C",
-        valor: reais(centavos(String(saldos[c.id] || "").replace(/\./g, "").replace(",", "."))),
+        valor: reais(
+          centavos(
+            String(saldos[c.id] || "")
+              .replace(/\./g, "")
+              .replace(",", ".")
+          )
+        ),
       }))
       .filter((p) => p.valor > 0);
-    executar(() => gravarAbertura(empresaId, dataAbertura, partidas), "Saldos de abertura gravados.").then(() => setSaldos({}));
+    executar(
+      () => gravarAbertura(empresaId, dataAbertura, partidas),
+      "Saldos de abertura gravados."
+    ).then(() => setSaldos({}));
   };
 
   return (
@@ -127,7 +177,8 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
           {base.contas.length === 0 && (
             <div className="space-y-2">
               <p className="text-sm text-slate-600">
-                Comece pelo modelo de construtora (cerca de 90 contas) ou cole abaixo o plano que o contador enviou.
+                Comece pelo modelo de construtora (cerca de 90 contas) ou cole abaixo o plano que o
+                contador enviou.
               </p>
               <Button disabled={ocupado} onClick={usarModelo}>
                 Usar o modelo de construtora
@@ -136,7 +187,8 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
           )}
           {!base.planoCompleto && base.contas.length > 0 && (
             <p className="text-sm text-amber-700">
-              Faltam as contas de apoio do sistema (pendente de documentação e contas a classificar).{" "}
+              Faltam as contas de apoio do sistema (pendente de documentação e contas a
+              classificar).{" "}
               <button type="button" className="underline" onClick={usarModelo}>
                 Acrescentar pelo modelo
               </button>
@@ -144,13 +196,21 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
           )}
 
           <details>
-            <summary className="cursor-pointer text-sm font-medium">Importar o plano do contador (colar)</summary>
+            <summary className="cursor-pointer text-sm font-medium">
+              Importar o plano do contador (colar)
+            </summary>
             <div className="mt-2 space-y-2">
               <p className="text-sm text-slate-600">
-                Uma conta por linha, no formato <code>código;nome;natureza;S ou A</code>. Natureza: ativo, passivo, PL, receita
-                ou despesa. S = sintética (grupo), A = analítica (recebe lançamento). Copiar de uma planilha também funciona.
+                Uma conta por linha, no formato <code>código;nome;natureza;S ou A</code>. Natureza:
+                ativo, passivo, PL, receita ou despesa. S = sintética (grupo), A = analítica (recebe
+                lançamento). Copiar de uma planilha também funciona.
               </p>
-              <Textarea rows={6} value={colado} onChange={(e) => setColado(e.target.value)} placeholder={"1;ATIVO;ativo;S\n1.1.1.01;Caixa;ativo;A"} />
+              <Textarea
+                rows={6}
+                value={colado}
+                onChange={(e) => setColado(e.target.value)}
+                placeholder={"1;ATIVO;ativo;S\n1.1.1.01;Caixa;ativo;A"}
+              />
               {errosImport.length > 0 && (
                 <ul className="list-disc pl-5 text-sm text-red-700">
                   {errosImport.slice(0, 8).map((e) => (
@@ -158,7 +218,11 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                   ))}
                 </ul>
               )}
-              <Button variant="outline" disabled={ocupado || !colado.trim()} onClick={importarColado}>
+              <Button
+                variant="outline"
+                disabled={ocupado || !colado.trim()}
+                onClick={importarColado}
+              >
                 Importar
               </Button>
             </div>
@@ -177,12 +241,20 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                 <TableBody>
                   {base.contas.map((c) => (
                     <TableRow key={c.id}>
-                      <TableCell className="whitespace-nowrap font-mono text-xs">{c.codigo}</TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-xs">
+                        {c.codigo}
+                      </TableCell>
                       <TableCell className={c.tipo === "sintetica" ? "font-semibold" : ""}>
                         {c.nome}
-                        {c.funcao && <span className="ml-2 text-xs text-slate-500">(conta de apoio do sistema)</span>}
+                        {c.funcao && (
+                          <span className="ml-2 text-xs text-slate-500">
+                            (conta de apoio do sistema)
+                          </span>
+                        )}
                       </TableCell>
-                      <TableCell className="text-sm text-slate-600">{NATUREZAS[c.natureza]}</TableCell>
+                      <TableCell className="text-sm text-slate-600">
+                        {NATUREZAS[c.natureza]}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -196,12 +268,15 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
         <>
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Categorias do Financeiro → conta contábil e documento exigido</CardTitle>
+              <CardTitle className="text-base">
+                Categorias do Financeiro → conta contábil e documento exigido
+              </CardTitle>
             </CardHeader>
             <CardContent>
               <p className="mb-3 text-sm text-slate-600">
-                Diga em qual conta cada categoria é lançada e que documento ela exige. Folha, impostos e tarifas bancárias
-                normalmente aceitam outro documento; transferências e empréstimos não exigem.
+                Diga em qual conta cada categoria é lançada e que documento ela exige. Folha,
+                impostos e tarifas bancárias normalmente aceitam outro documento; transferências e
+                empréstimos não exigem.
               </p>
               <Table>
                 <TableHeader>
@@ -215,8 +290,15 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                   {base.categorias.map((cat) => {
                     const mapa = base.mapaCategorias.find((m) => m.categoria_id === cat.id);
                     const natureza = cat.tipo === "Receita" ? "receita" : "despesa";
-                    const regra = mapa?.regra_documento || (cat.tipo === "Receita" ? "nao_exige" : "exige_nota");
-                    const opcoes = analiticas.filter((c) => c.natureza === natureza || c.natureza === "ativo" || c.natureza === "passivo");
+                    const regra =
+                      mapa?.regra_documento ||
+                      (cat.tipo === "Receita" ? "nao_exige" : "exige_nota");
+                    const opcoes = analiticas.filter(
+                      (c) =>
+                        c.natureza === natureza ||
+                        c.natureza === "ativo" ||
+                        c.natureza === "passivo"
+                    );
                     return (
                       <TableRow key={cat.id}>
                         <TableCell>
@@ -228,7 +310,12 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                             valor={mapa?.conta_id}
                             disabled={ocupado}
                             onChange={(conta_id) =>
-                              executar(() => salvarMapaCategoria(empresaId, cat.id, { conta_id, regra_documento: regra }))
+                              executar(() =>
+                                salvarMapaCategoria(empresaId, cat.id, {
+                                  conta_id,
+                                  regra_documento: regra,
+                                })
+                              )
                             }
                           />
                         </TableCell>
@@ -240,7 +327,10 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                             aria-label={`Documento exigido para ${cat.nome}`}
                             onChange={(e) =>
                               executar(() =>
-                                salvarMapaCategoria(empresaId, cat.id, { conta_id: mapa?.conta_id, regra_documento: e.target.value })
+                                salvarMapaCategoria(empresaId, cat.id, {
+                                  conta_id: mapa?.conta_id,
+                                  regra_documento: e.target.value,
+                                })
                               )
                             }
                           >
@@ -261,7 +351,9 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Bancos e caixas do Financeiro → conta contábil</CardTitle>
+              <CardTitle className="text-base">
+                Bancos e caixas do Financeiro → conta contábil
+              </CardTitle>
             </CardHeader>
             <CardContent>
               <Table>
@@ -279,10 +371,16 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                       </TableCell>
                       <TableCell>
                         <SeletorConta
-                          contas={analiticas.filter((c) => c.natureza === "ativo" || c.natureza === "passivo")}
-                          valor={base.mapaBancos.find((m) => m.conta_financeira_id === b.id)?.conta_id}
+                          contas={analiticas.filter(
+                            (c) => c.natureza === "ativo" || c.natureza === "passivo"
+                          )}
+                          valor={
+                            base.mapaBancos.find((m) => m.conta_financeira_id === b.id)?.conta_id
+                          }
                           disabled={ocupado}
-                          onChange={(contaId) => executar(() => salvarMapaBanco(empresaId, b.id, contaId))}
+                          onChange={(contaId) =>
+                            executar(() => salvarMapaBanco(empresaId, b.id, contaId))
+                          }
                         />
                       </TableCell>
                     </TableRow>
@@ -298,14 +396,21 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
             </CardHeader>
             <CardContent className="space-y-3">
               <p className="text-sm text-slate-600">
-                Digite os saldos do último balanço (ex.: 31/12 do ano anterior). O total do ativo tem de ser igual ao do
-                passivo mais o patrimônio líquido. Grave uma vez só: para corrigir depois, lance a diferença.
+                Digite os saldos do último balanço (ex.: 31/12 do ano anterior). O total do ativo
+                tem de ser igual ao do passivo mais o patrimônio líquido. Grave uma vez só: para
+                corrigir depois, lance a diferença.
               </p>
               <div className="flex items-center gap-2">
                 <label className="text-sm" htmlFor="data-abertura">
                   Data da abertura
                 </label>
-                <Input id="data-abertura" type="date" className="w-44" value={dataAbertura} onChange={(e) => setDataAbertura(e.target.value)} />
+                <Input
+                  id="data-abertura"
+                  type="date"
+                  className="w-44"
+                  value={dataAbertura}
+                  onChange={(e) => setDataAbertura(e.target.value)}
+                />
               </div>
               <div className="max-h-80 overflow-auto rounded-md border">
                 <Table>
@@ -314,7 +419,8 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                       <TableRow key={c.id}>
                         <TableCell className="font-mono text-xs">{c.codigo}</TableCell>
                         <TableCell>
-                          {c.nome} <span className="text-xs text-slate-500">({NATUREZAS[c.natureza]})</span>
+                          {c.nome}{" "}
+                          <span className="text-xs text-slate-500">({NATUREZAS[c.natureza]})</span>
                         </TableCell>
                         <TableCell className="w-44">
                           <Input
@@ -331,8 +437,10 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                 </Table>
               </div>
               <p className={`text-sm ${aberturaFecha ? "text-emerald-700" : "text-slate-600"}`}>
-                Ativo: {formatBRL(reais(totais.debito))} · Passivo + PL: {formatBRL(reais(totais.credito))}
-                {totais.debito !== totais.credito && ` · Diferença: ${formatBRL(reais(Math.abs(totais.debito - totais.credito)))}`}
+                Ativo: {formatBRL(reais(totais.debito))} · Passivo + PL:{" "}
+                {formatBRL(reais(totais.credito))}
+                {totais.debito !== totais.credito &&
+                  ` · Diferença: ${formatBRL(reais(Math.abs(totais.debito - totais.credito)))}`}
               </p>
               <Button disabled={ocupado || !aberturaFecha || !dataAbertura} onClick={gravarSaldos}>
                 Gravar saldos de abertura

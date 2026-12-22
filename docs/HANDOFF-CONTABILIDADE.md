@@ -7,17 +7,17 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 
 ## O que existe
 
-| Peça | Onde | Testes |
-|---|---|---|
-| Motor contábil (funções puras) | `apps/web/src/lib/contabil/` | Vitest, 54 testes |
-| Banco: 10 tabelas `contabil_*`, RLS, travas e 5 funções | `supabase/migrations/0193_contabilidade_base.sql` | PGlite, 12 testes (`supabase/tests/contabil/t0193.mjs`) |
-| Telas: aba "Livros contábeis" em Contabilidade | `apps/web/src/components/contabilidade/` | lint + build |
-| Busca de notas na Receita (consulta) | `supabase/functions/dfe-consultar/`, `_shared/dfe/` | `node --test`, 6 testes (só leitura da resposta) |
-| Sugestão de nota por IA | `supabase/functions/contabil-sugerir-vinculo/`, `_shared/contabil/` | `node --test`, 4 testes (pedido e conferência da resposta) |
+| Peça                                                    | Onde                                                                | Testes                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Motor contábil (funções puras)                          | `apps/web/src/lib/contabil/`                                        | Vitest, 54 testes                                          |
+| Banco: 10 tabelas `contabil_*`, RLS, travas e 5 funções | `supabase/migrations/0193_contabilidade_base.sql`                   | PGlite, 12 testes (`supabase/tests/contabil/t0193.mjs`)    |
+| Telas: aba "Livros contábeis" em Contabilidade          | `apps/web/src/components/contabilidade/`                            | lint + build                                               |
+| Busca de notas na Receita (consulta)                    | `supabase/functions/dfe-consultar/`, `_shared/dfe/`                 | `node --test`, 6 testes (só leitura da resposta)           |
+| Sugestão de nota por IA                                 | `supabase/functions/contabil-sugerir-vinculo/`, `_shared/contabil/` | `node --test`, 4 testes (pedido e conferência da resposta) |
 
 ## Como funciona
 
-1. **Porta de entrada.** Todo fato financeiro vira um *evento* (`contabil_evento`). Hoje a origem é o
+1. **Porta de entrada.** Todo fato financeiro vira um _evento_ (`contabil_evento`). Hoje a origem é o
    Financeiro do SIGO (`transacao_financeira` com status Realizado e `transacao_transferencia`).
    O módulo não tem chave estrangeira para a origem: outra fonte (extrato, planilha) entra pelo mesmo formato.
 2. **Sincronização.** A tela calcula o que a contabilidade deveria ter, compara com o gravado e manda só a

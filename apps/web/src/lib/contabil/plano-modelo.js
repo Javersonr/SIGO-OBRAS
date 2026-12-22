@@ -154,8 +154,10 @@ export function validarPlano(contas) {
     "disponivel_a_classificar",
   ]) {
     const achadas = contas.filter((c) => c.funcao === funcao);
-    if (achadas.length !== 1) erros.push(`O plano precisa de exatamente uma conta de apoio "${funcao}"`);
-    else if (achadas[0].tipo !== "analitica") erros.push(`Conta de apoio "${funcao}" precisa ser analítica`);
+    if (achadas.length !== 1)
+      erros.push(`O plano precisa de exatamente uma conta de apoio "${funcao}"`);
+    else if (achadas[0].tipo !== "analitica")
+      erros.push(`Conta de apoio "${funcao}" precisa ser analítica`);
   }
   return erros;
 }

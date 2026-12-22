@@ -208,6 +208,11 @@ export function razao(conta, partidas, { inicio, fim }) {
     saldo += v;
     linhas.push({ ...p, saldo: apresentar(conta, saldo) });
   }
-  const anterior = saldo - linhas.reduce((s, l) => s + (l.natureza === "D" ? 1 : -1) * centavos(l.valor), 0);
-  return { saldo_anterior: apresentar(conta, anterior), linhas, saldo_final: apresentar(conta, saldo) };
+  const anterior =
+    saldo - linhas.reduce((s, l) => s + (l.natureza === "D" ? 1 : -1) * centavos(l.valor), 0);
+  return {
+    saldo_anterior: apresentar(conta, anterior),
+    linhas,
+    saldo_final: apresentar(conta, saldo),
+  };
 }

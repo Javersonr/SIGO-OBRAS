@@ -39,7 +39,9 @@ const BUCKET_CERTIFICADOS = "certificados-assinatura";
 function pemDoDer(der: Uint8Array): string {
   let bin = "";
   for (const b of der) bin += String.fromCharCode(b);
-  const b64 = btoa(bin).replace(/(.{64})/g, "$1\n").trim();
+  const b64 = btoa(bin)
+    .replace(/(.{64})/g, "$1\n")
+    .trim();
   return `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
 }
 
@@ -82,7 +84,9 @@ Deno.serve(
 
     const { data: controle } = await admin
       .from("contabil_dfe_controle")
-      .select("ultimo_nsu, max_nsu, ultima_consulta, proxima_consulta_apos, ultimo_status, ultimo_motivo, notas_gravadas")
+      .select(
+        "ultimo_nsu, max_nsu, ultima_consulta, proxima_consulta_apos, ultimo_status, ultimo_motivo, notas_gravadas"
+      )
       .eq("empresa_id", empresaId)
       .maybeSingle();
     const agora = new Date();
@@ -101,7 +105,11 @@ Deno.serve(
       });
     }
 
-    const { data: empresa } = await admin.from("empresa").select("id, cnpj, estado").eq("id", empresaId).maybeSingle();
+    const { data: empresa } = await admin
+      .from("empresa")
+      .select("id, cnpj, estado")
+      .eq("id", empresaId)
+      .maybeSingle();
     const cnpj = soDigitos(empresa?.cnpj);
     const cUF = codigoDaUf(empresa?.estado);
     if (cnpj.length !== 14) return fail("Cadastre o CNPJ da empresa antes de consultar", 400);
@@ -118,7 +126,10 @@ Deno.serve(
       .order("valido_ate", { ascending: false });
     if (cErr) return fail("Erro ao ler os certificados", 500);
     if (!certs?.length) {
-      return fail("Cadastre um certificado A1 do tipo e-CNPJ válido (Configuração > Certificado).", 400);
+      return fail(
+        "Cadastre um certificado A1 do tipo e-CNPJ válido (Configuração > Certificado).",
+        400
+      );
     }
 
     const forgeMod = await import("npm:node-forge@1.4.4");
@@ -128,7 +139,9 @@ Deno.serve(
     let pemChave = "";
     for (const c of certs) {
       const prefixo = BUCKET_CERTIFICADOS + "/";
-      const caminho = String(c.arquivo_ref ?? "").startsWith(prefixo) ? String(c.arquivo_ref).slice(prefixo.length) : null;
+      const caminho = String(c.arquivo_ref ?? "").startsWith(prefixo)
+        ? String(c.arquivo_ref).slice(prefixo.length)
+        : null;
       if (!caminho) continue;
       const { data: blob } = await admin.storage.from(BUCKET_CERTIFICADOS).download(caminho);
       const { data: senha } = await admin.rpc("certificado_assinatura_senha", { p_id: c.id });
@@ -153,7 +166,11 @@ Deno.serve(
       return fail("Este servidor não permite conexão com certificado de cliente.", 501);
     }
     const caCerts = certificadosDoPem(Deno.env.get("ICP_BRASIL_CA_PEM"));
-    const cliente = criarCliente({ cert: pemCert, key: pemChave, ...(caCerts.length ? { caCerts } : {}) });
+    const cliente = criarCliente({
+      cert: pemCert,
+      key: pemChave,
+      ...(caCerts.length ? { caCerts } : {}),
+    });
 
     let ultNSU = controle?.ultimo_nsu ?? "0";
     let maxNSU = controle?.max_nsu ?? null;
@@ -207,7 +224,10 @@ Deno.serve(
           if (existente) {
             // nota já importada (XML no Financeiro): não sobrescreve, só registra o cancelamento
             if (lido.cancelada && existente.status !== "Cancelada") {
-              await admin.from("nota_fiscal_eletronica").update({ status: "Cancelada" }).eq("id", existente.id);
+              await admin
+                .from("nota_fiscal_eletronica")
+                .update({ status: "Cancelada" })
+                .eq("id", existente.id);
               canceladas++;
             }
             continue;
@@ -231,7 +251,8 @@ Deno.serve(
             nsu: doc.nsu,
             observacoes: lido.completa ? null : "Resumo vindo da Receita (sem os itens da nota).",
           });
-          if (insErr && insErr.code !== "23505") throw new Error("Erro ao gravar a nota: " + insErr.message);
+          if (insErr && insErr.code !== "23505")
+            throw new Error("Erro ao gravar a nota: " + insErr.message);
           if (!insErr) novas++;
         }
 
@@ -240,7 +261,8 @@ Deno.serve(
         const passo = proximoPasso(r);
         if (passo === "continuar") continue;
         if (passo === "esperar") esperar = esperarAte(new Date());
-        if (passo === "erro") throw new Error(`A Receita recusou a consulta: ${r.cStat} ${r.xMotivo}`);
+        if (passo === "erro")
+          throw new Error(`A Receita recusou a consulta: ${r.cStat} ${r.xMotivo}`);
         break;
       }
     } catch (e) {

@@ -51,7 +51,9 @@ describe("planejar sincronização", () => {
     const r = planejarSincronizacao({
       ...base,
       desejados: [{ evento: ev("t1"), situacao: "com_nota", partidas: par("mat", "banco") }],
-      gravados: [{ evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") }],
+      gravados: [
+        { evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") },
+      ],
     });
     expect(r.itens).toHaveLength(0);
     expect(r.resumo.iguais).toBe(1);
@@ -60,8 +62,16 @@ describe("planejar sincronização", () => {
   it("valor ou conta mudou: estorna e relança", () => {
     const r = planejarSincronizacao({
       ...base,
-      desejados: [{ evento: ev("t1", { valor: 150 }), situacao: "com_nota", partidas: par("mat", "banco", 150) }],
-      gravados: [{ evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") }],
+      desejados: [
+        {
+          evento: ev("t1", { valor: 150 }),
+          situacao: "com_nota",
+          partidas: par("mat", "banco", 150),
+        },
+      ],
+      gravados: [
+        { evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") },
+      ],
     });
     expect(r.resumo.alterados).toBe(1);
     expect(r.itens[0].estornar_anteriores).toBe(true);
@@ -73,7 +83,12 @@ describe("planejar sincronização", () => {
     const r = planejarSincronizacao({
       ...base,
       desejados: [{ evento: ev("t1"), situacao: "com_nota", partidas: par("mat", "banco") }],
-      gravados: [{ evento: { ...ev("t1"), situacao_documento: "sem_documento" }, partidas: par("pend", "banco") }],
+      gravados: [
+        {
+          evento: { ...ev("t1"), situacao_documento: "sem_documento" },
+          partidas: par("pend", "banco"),
+        },
+      ],
     });
     expect(r.itens[0]).toMatchObject({ estornar_anteriores: true });
     expect(r.itens[0].lancamento.tipo).toBe("normal");
@@ -84,7 +99,12 @@ describe("planejar sincronização", () => {
       mesesFechados: new Set(["2026-03"]),
       dataAjuste: "2026-04-05",
       desejados: [{ evento: ev("t1"), situacao: "com_nota", partidas: par("mat", "banco") }],
-      gravados: [{ evento: { ...ev("t1"), situacao_documento: "sem_documento" }, partidas: par("pend", "banco") }],
+      gravados: [
+        {
+          evento: { ...ev("t1"), situacao_documento: "sem_documento" },
+          partidas: par("pend", "banco"),
+        },
+      ],
     });
     expect(r.itens[0].data_ajuste).toBe("2026-04-05");
     expect(r.itens[0].lancamento).toMatchObject({ data: "2026-04-05", tipo: "ajuste" });
@@ -94,8 +114,12 @@ describe("planejar sincronização", () => {
   it("só a situação mudou (ex.: justificado sem mexer nas contas): atualiza o evento", () => {
     const r = planejarSincronizacao({
       ...base,
-      desejados: [{ evento: ev("t1"), situacao: "com_outro_documento", partidas: par("mat", "banco") }],
-      gravados: [{ evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") }],
+      desejados: [
+        { evento: ev("t1"), situacao: "com_outro_documento", partidas: par("mat", "banco") },
+      ],
+      gravados: [
+        { evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") },
+      ],
     });
     expect(r.itens).toHaveLength(1);
     expect(r.itens[0].lancamento).toBeUndefined();
@@ -106,7 +130,9 @@ describe("planejar sincronização", () => {
     const r = planejarSincronizacao({
       ...base,
       desejados: [],
-      gravados: [{ evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") }],
+      gravados: [
+        { evento: { ...ev("t1"), situacao_documento: "com_nota" }, partidas: par("mat", "banco") },
+      ],
     });
     expect(r.resumo.removidos).toBe(1);
     expect(r.itens[0]).toMatchObject({ estornar_anteriores: true, evento: { removido: true } });

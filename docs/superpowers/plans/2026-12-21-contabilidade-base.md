@@ -23,18 +23,18 @@ telas como abas novas de `pages/Contabilidade.jsx`.
 
 ## Tarefas
 
-| # | Entrega | Arquivos | Teste |
-|---|---|---|---|
-| 1 | Dinheiro em centavos e modelo de plano de contas de construtora | `lib/contabil/dinheiro.js`, `plano-modelo.js` | Vitest |
-| 2 | Porta de entrada: transação/transferência do Financeiro → evento | `lib/contabil/eventos.js` | Vitest |
-| 3 | Situação de documento e casamento pagamento × nota | `lib/contabil/documentos.js` | Vitest |
-| 4 | Partidas: gerar, validar, regularizar, estornar | `lib/contabil/partidas.js` | Vitest |
-| 5 | Balancete, DRE e balanço | `lib/contabil/relatorios.js` | Vitest |
-| 6 | Migração: 10 tabelas, RLS, RPCs de gravação e fechamento | `supabase/migrations/0193_contabilidade_base.sql` | PGlite `supabase/tests/contabil/` |
-| 7 | Abas: plano de contas, mapeamento, conferência, razão, relatórios, fechamento | `components/contabilidade/*`, `pages/Contabilidade.jsx` | Vitest nas funções de apoio + lint |
-| 8 | Busca de notas na Receita (resumos, sem manifestação) | `supabase/functions/dfe-consultar/`, `_shared/dfe.ts` | teste da leitura da resposta com XML sintético |
-| 9 | Sugestão de vínculo por IA | `supabase/functions/contabil-sugerir-vinculo/` | teste do contrato de entrada/saída |
-| 10 | Suíte completa, lint, handoff em `docs/HANDOFF-CONTABILIDADE.md` | — | `npm test`, `npm run lint` |
+| #   | Entrega                                                                       | Arquivos                                                | Teste                                          |
+| --- | ----------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------- |
+| 1   | Dinheiro em centavos e modelo de plano de contas de construtora               | `lib/contabil/dinheiro.js`, `plano-modelo.js`           | Vitest                                         |
+| 2   | Porta de entrada: transação/transferência do Financeiro → evento              | `lib/contabil/eventos.js`                               | Vitest                                         |
+| 3   | Situação de documento e casamento pagamento × nota                            | `lib/contabil/documentos.js`                            | Vitest                                         |
+| 4   | Partidas: gerar, validar, regularizar, estornar                               | `lib/contabil/partidas.js`                              | Vitest                                         |
+| 5   | Balancete, DRE e balanço                                                      | `lib/contabil/relatorios.js`                            | Vitest                                         |
+| 6   | Migração: 10 tabelas, RLS, RPCs de gravação e fechamento                      | `supabase/migrations/0193_contabilidade_base.sql`       | PGlite `supabase/tests/contabil/`              |
+| 7   | Abas: plano de contas, mapeamento, conferência, razão, relatórios, fechamento | `components/contabilidade/*`, `pages/Contabilidade.jsx` | Vitest nas funções de apoio + lint             |
+| 8   | Busca de notas na Receita (resumos, sem manifestação)                         | `supabase/functions/dfe-consultar/`, `_shared/dfe.ts`   | teste da leitura da resposta com XML sintético |
+| 9   | Sugestão de vínculo por IA                                                    | `supabase/functions/contabil-sugerir-vinculo/`          | teste do contrato de entrada/saída             |
+| 10  | Suíte completa, lint, handoff em `docs/HANDOFF-CONTABILIDADE.md`              | —                                                       | `npm test`, `npm run lint`                     |
 
 ## Interfaces do motor (nomes fixos para as demais tarefas)
 

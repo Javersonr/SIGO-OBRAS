@@ -35,17 +35,26 @@ export const ESQUEMA = {
   additionalProperties: false,
   required: ["nota", "confianca", "motivo"],
   properties: {
-    nota: { type: "integer", description: "Número da nota escolhida na lista, ou 0 se nenhuma serve" },
+    nota: {
+      type: "integer",
+      description: "Número da nota escolhida na lista, ou 0 se nenhuma serve",
+    },
     confianca: { type: "string", enum: ["alta", "media", "baixa"] },
     motivo: { type: "string", description: "Uma frase curta, em português, explicando a escolha" },
   },
 };
 
 const limpo = (t: unknown, max = 160) =>
-  String(t ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max) || "não informado";
+  String(t ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, max) || "não informado";
 
 const brl = (v: number | null) =>
-  v == null ? "não informado" : v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  v == null
+    ? "não informado"
+    : v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Ordena as candidatas pelo que mais aproxima do pagamento e corta a lista. */
 export function escolherCandidatas(p: PagamentoIA, notas: CandidataIA[]): CandidataIA[] {
@@ -53,7 +62,8 @@ export function escolherCandidatas(p: PagamentoIA, notas: CandidataIA[]): Candid
   const pontos = (n: CandidataIA) => {
     let s = 0;
     if (cnpj && String(n.cnpj ?? "").replace(/\D/g, "") === cnpj) s += 100;
-    if (n.valor != null && p.valor > 0) s += Math.max(0, 50 - (Math.abs(n.valor - p.valor) / p.valor) * 50);
+    if (n.valor != null && p.valor > 0)
+      s += Math.max(0, 50 - (Math.abs(n.valor - p.valor) / p.valor) * 50);
     if (n.data_emissao && p.data) {
       const dias = Math.abs((Date.parse(n.data_emissao) - Date.parse(p.data)) / 86400000);
       s += Math.max(0, 20 - dias / 3);
@@ -82,7 +92,9 @@ export function montarPrompt(p: PagamentoIA, candidatas: CandidataIA[], temAnexo
     "- Fornecedor com nome fantasia diferente da razão social é comum; compare também CNPJ, valor e data.",
     '- "alta" só quando emitente e valor batem sem dúvida. Na dúvida, use "baixa".',
     "- Não invente dados. O motivo é uma frase curta em português do Brasil.",
-    temAnexo ? "- Há um arquivo anexado ao pagamento (comprovante, recibo ou a própria nota): use-o como pista." : "",
+    temAnexo
+      ? "- Há um arquivo anexado ao pagamento (comprovante, recibo ou a própria nota): use-o como pista."
+      : "",
     "",
     "PAGAMENTO",
     `valor: R$ ${brl(p.valor)} | data: ${limpo(p.data, 10)} | fornecedor: ${limpo(p.fornecedor)} | ` +
@@ -101,7 +113,11 @@ export function montarPrompt(p: PagamentoIA, candidatas: CandidataIA[], temAnexo
  * Confere o que a IA devolveu. Nunca aceita nota fora da lista enviada, e rebaixa a
  * confiança quando o valor da nota escolhida é menor que o pagamento.
  */
-export function conferirResposta(resultado: unknown, p: PagamentoIA, candidatas: CandidataIA[]): SugestaoIA {
+export function conferirResposta(
+  resultado: unknown,
+  p: PagamentoIA,
+  candidatas: CandidataIA[]
+): SugestaoIA {
   const r = (resultado ?? {}) as Record<string, unknown>;
   const indice = Number(r.nota);
   const motivo = limpo(r.motivo, 240);
