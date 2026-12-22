@@ -62,7 +62,7 @@ import {
 import { mesmoRecurso } from "../_shared/conector/porta.ts";
 import { acaoAbreSoComLink } from "../_shared/conector/envio-regras.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
-import { limparEnviosVencidos } from "../_shared/conector/limpeza-envio.ts";
+import { limparEnviosVencidos, limparPartesVencidas } from "../_shared/conector/limpeza-envio.ts";
 import { revogarAutorizacao } from "../_shared/conector/revogar.ts";
 import { acaoConcluirEnvio, acaoLinkEnvio, type UsuarioTela } from "./envio-tela.ts";
 import { sessaoAnteriorATrocaDeSenha } from "../_shared/conector/sessao.ts";
@@ -624,10 +624,9 @@ async function acaoDaTela(req: Request, admin: Admin): Promise<Response> {
       )
     );
     if (recusa) return recusa;
-    console.log(
-      "[conector] limpeza dos envios:",
-      JSON.stringify(await limparEnviosVencidos(admin, admin.storage, new Date()))
-    );
+    const envios = await limparEnviosVencidos(admin, admin.storage, new Date());
+    const partes = await limparPartesVencidas(admin, admin.storage);
+    console.log("[conector] limpeza dos envios:", JSON.stringify({ ...envios, partes }));
     return ok({});
   }
   const uc = await usuarioDaSessao(req, admin);

@@ -34,6 +34,8 @@ await db.exec(`
   create function cron.unschedule(n text) returns boolean language plpgsql as
     $$ begin delete from cron.job where jobname = n;
        if not found then raise exception 'sem o job %', n; end if; return true; end $$;
+  create schema storage;
+  create table storage.objects (bucket_id text, name text, created_at timestamptz, updated_at timestamptz);
   create schema net;
   create table net.pedido (url text, headers jsonb, body jsonb);
   create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int)
@@ -79,6 +81,20 @@ assert.match(p.url, /\/functions\/v1\/mcp-oauth$/);
 assert.deepEqual(p.body, { acao: "limpar_envios" });
 assert.deepEqual(Object.keys(p.headers), ["Content-Type"]);
 
+// partes: só as de conector-partes, no bucket certo, paradas há mais de 1 dia; e elas também acionam
+await db.exec(`update mcp_link_envio set arquivos_limpos_em = now(); delete from net.pedido`);
+assert.equal(await acionar(), false);
+await db.exec(`insert into storage.objects values
+  ('anexos-oportunidade', 'e/conector-partes/a/x-2/parte-001', now() - interval '2 days', now() - interval '2 days'),
+  ('anexos-oportunidade', 'e/conector-partes/a/x-2/parte-002', now() - interval '2 days', now()),
+  ('anexos-oportunidade', 'e/2026/12/edital.pdf', now() - interval '9 days', null),
+  ('certificados', 'e/conector-partes/a/x-2/parte-001', now() - interval '2 days', null)`);
+const partes = (await db.query("select * from conector_partes_vencidas() as nome")).rows;
+assert.deepEqual(partes, [{ nome: "e/conector-partes/a/x-2/parte-001" }]);
+assert.equal(await acionar(), true);
+assert.equal(await pedidos(), 1);
+await db.exec(`update mcp_link_envio set arquivos_limpos_em = null where id = '${uid(12)}'`);
+
 // a linha só sai depois de 30 dias E de limpa
 await link(13, "31 days", false);
 await link(14, "31 days", true);
@@ -87,7 +103,11 @@ const ids = (await db.query("select id from mcp_link_envio order by id")).rows.m
 assert.deepEqual(ids, [10, 11, 12, 13].map(uid));
 
 // só o servidor executa
-for (const f of ["conector_limpeza_envio()", "conector_limpeza_arquivos_acionar()"]) {
+for (const f of [
+  "conector_limpeza_envio()",
+  "conector_partes_vencidas()",
+  "conector_limpeza_arquivos_acionar()",
+]) {
   for (const [papel, pode] of [
     ["anon", false],
     ["authenticated", false],

@@ -8,9 +8,12 @@
 -- O banco não apaga objeto do Storage; quem apaga é a Edge Function mcp-oauth (ação limpar_envios,
 -- _shared/conector/limpeza-envio.ts), acionada por aqui quando há link vencido por limpar. Ela só apaga
 -- o que venceu há mais de 3 horas, não foi registrado e não está em nenhuma linha (nem excluída).
+-- O mesmo vale para as partes do anexar_arquivo_do_chat (<empresa>/conector-partes/…) de um arquivo que
+-- nunca se completou: saem depois de 1 dia.
 --
 --   * mcp_link_envio.arquivos_limpos_em: quando a limpeza passou por aquele link;
 --   * conector_limpeza_envio (0149): a linha só sai 30 dias depois de vencer E depois da limpeza;
+--   * conector_partes_vencidas: os caminhos das partes com mais de 1 dia (até 500 por vez);
 --   * conector_limpeza_arquivos_acionar: chama a função se há o que limpar (cron a cada 6 horas).
 --
 -- Ordem: aplicar ANTES do deploy do mcp-oauth (a ação lê a coluna nova). Sem o deploy, o acionamento só
@@ -45,6 +48,31 @@ begin
 end;
 $$;
 
+create or replace function public.conector_partes_vencidas()
+returns setof text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if not public.chamador_eh_servidor() then
+    raise exception 'Acesso negado' using errcode = '42501';
+  end if;
+  return query
+    select o.name::text
+      from storage.objects o
+     where o.bucket_id = 'anexos-oportunidade'
+       and o.name like '%/conector-partes/%'
+       and coalesce(o.updated_at, o.created_at) < now() - interval '1 day'
+     order by o.name
+     limit 500;
+end;
+$$;
+
+comment on function public.conector_partes_vencidas() is
+  'Conector de IA: partes de arquivo do anexar_arquivo_do_chat paradas há mais de 1 dia (o arquivo nunca se completou). Só o servidor lê; quem apaga é o mcp-oauth (limpar_envios).';
+
 -- Sem chave no cabeçalho: a ação não aceita entrada e só apaga o que já podia ser apagado.
 create or replace function public.conector_limpeza_arquivos_acionar()
 returns boolean
@@ -62,7 +90,7 @@ begin
       from public.mcp_link_envio l
      where l.arquivos_limpos_em is null
        and l.expira_em < now() - interval '3 hours'
-  ) then
+  ) and not exists (select 1 from public.conector_partes_vencidas()) then
     return false;
   end if;
 
@@ -82,11 +110,13 @@ end;
 $$;
 
 comment on function public.conector_limpeza_arquivos_acionar() is
-  'Conector de IA: se há link de envio vencido há mais de 3 horas com arquivos por limpar, chama o mcp-oauth (ação limpar_envios) e devolve true; senão false. Cron a cada 6 horas.';
+  'Conector de IA: se há link de envio vencido há mais de 3 horas com arquivos por limpar, ou parte de arquivo parada há mais de 1 dia, chama o mcp-oauth (ação limpar_envios) e devolve true; senão false. Cron a cada 6 horas.';
 
 revoke all on function public.conector_limpeza_envio() from public, anon, authenticated;
+revoke all on function public.conector_partes_vencidas() from public, anon, authenticated;
 revoke all on function public.conector_limpeza_arquivos_acionar() from public, anon, authenticated;
 grant execute on function public.conector_limpeza_envio() to service_role;
+grant execute on function public.conector_partes_vencidas() to service_role;
 grant execute on function public.conector_limpeza_arquivos_acionar() to service_role;
 
 do $$ begin perform cron.unschedule('conector_limpeza_arquivos'); exception when others then null; end $$;

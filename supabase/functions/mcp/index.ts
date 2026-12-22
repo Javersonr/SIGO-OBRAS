@@ -32,6 +32,7 @@ import { ehDescoberta, tratarPostMcp, type RespostaHttp } from "../_shared/mcp/p
 import { resolverChave } from "./contexto.ts";
 import { despachar, limiteDaHora } from "./despacho.ts";
 import { servidorDaPorta } from "./catalogo.ts";
+import { responderDescoberta } from "./descoberta.ts";
 import { carregarLibs, resolverDns } from "./gerador.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -146,19 +147,17 @@ async function atender(req: Request): Promise<Response> {
   const admin = createAdminClient();
   const ip = ipDeQuemChamou(req);
   const porta = portaDaRequisicao(req.headers);
+  // na porta direta o corpo só é lido depois da chave conferida; a do diretório já o limita no repasse
+  const corpo = porta === "diretorio" ? await req.text() : null;
+  if (corpo !== null && ehDescoberta(corpo)) {
+    const d = await responderDescoberta(req.headers, corpo, ENVIO_DIRETO, () =>
+      resolverChave(admin, bearer)
+    );
+    return d ? comCors(req, d) : naoAutorizado(req, true);
+  }
   const r = await resolverChave(admin, bearer);
   if (!r.ok) {
     if (r.motivo === "chave_invalida") return naoAutorizado(req, true);
-    // No diretório, um erro no server/discover que não seja 401 faz o Claude parar de mandar arquivo para
-    // TODAS as contas por cerca de um dia. A resposta é a mesma para todo mundo e não tem dado de empresa:
-    // quem perdeu o acesso recebe a descoberta e é recusado na chamada seguinte.
-    const corpo = porta === "diretorio" ? await req.text() : "";
-    if (ehDescoberta(corpo)) {
-      const servidor = servidorDaPorta(porta, envioDiretoLigado(ENVIO_DIRETO, null), () => () => {
-        throw new Error("a descoberta não executa ferramenta");
-      });
-      return comCors(req, await tratarPostMcp(req.headers, corpo, servidor));
-    }
     if (r.motivo === "indisponivel") {
       // Falha passageira do banco: nunca é negação, e não vira linha em
       // mcp_auditoria (auditoria é só para acesso de fato negado).
@@ -233,5 +232,5 @@ async function atender(req: Request): Promise<Response> {
         auditar: (linha) => auditar(admin, { ...base, ...linha }),
       })
   );
-  return comCors(req, await tratarPostMcp(req.headers, await req.text(), servidor));
+  return comCors(req, await tratarPostMcp(req.headers, corpo ?? (await req.text()), servidor));
 }

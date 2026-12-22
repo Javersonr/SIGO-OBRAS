@@ -5,6 +5,7 @@ import {
   FOLGA_DEPOIS_DE_VENCER_MS,
   LINKS_POR_LIMPEZA,
   limparEnviosVencidos,
+  limparPartesVencidas,
 } from "./limpeza-envio.ts";
 import { VALIDADE_LINK_MS } from "./envio-regras.ts";
 import { criarFakeAdmin, type ChamadaFake } from "./testes/fake-admin.ts";
@@ -31,6 +32,7 @@ const vencido = (id: string, nomes: string[], extra: Record<string, unknown> = {
   bucket: BUCKET,
   arquivos: nomes.map((n, i) => arquivo(i + 1, caminho(n))),
   registrados: [],
+  usado_em: null,
   ...extra,
 });
 
@@ -128,6 +130,33 @@ test("não deu para conferir se está em uso: não apaga nem marca, fica para a 
   assert.equal(m.objetos.has(ref("solto")), true);
   assert.deepEqual(m.marcados(), []);
   erro.mock.restore();
+});
+
+test("link usado sem a lista do que entrou: não apaga, marca e avisa", async () => {
+  const aviso = mock.method(console, "warn", () => {});
+  const m = montar([vencido(L1, ["talvez-em-uso"], { usado_em: "2026-12-22T08:00:00Z" })]);
+  m.objetos.set(ref("talvez-em-uso"), new Uint8Array([1]));
+  const r = await limparEnviosVencidos(m.admin, m.storage, AGORA);
+  assert.deepEqual(r, { links: 1, arquivos: 0, falhas: 0 });
+  assert.equal(m.objetos.size, 1);
+  assert.equal(m.marcados().length, 1);
+  assert.equal(aviso.mock.callCount(), 1);
+  aviso.mock.restore();
+});
+
+test("partes que nunca se completaram: apaga só o que tem o formato de parte", async () => {
+  const parte = `${E}/conector-partes/${L1}/${"a".repeat(64)}-3/parte-001`;
+  const fake = criarFakeAdmin((c) =>
+    c.tabela === "conector_partes_vencidas" ? { data: [parte, caminho("edital")] } : undefined
+  );
+  fake.objetos.set(`${BUCKET}/${parte}`, new Uint8Array([1]));
+  fake.objetos.set(ref("edital"), new Uint8Array([1]));
+  assert.equal(await limparPartesVencidas(fake.admin, fake.storage), 1);
+  assert.deepEqual([...fake.objetos.keys()], [ref("edital")]);
+
+  const vazio = criarFakeAdmin(() => ({ data: [] }));
+  assert.equal(await limparPartesVencidas(vazio.admin, vazio.storage), 0);
+  assert.equal(vazio.chamadasStorage.length, 0);
 });
 
 test("caminho fora da pasta da empresa do link: não apaga; os outros links seguem", async () => {
