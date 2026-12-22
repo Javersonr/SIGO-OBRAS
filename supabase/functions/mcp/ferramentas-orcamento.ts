@@ -25,6 +25,7 @@ import {
   validarDesconto,
   type ItemOrcamento,
 } from "../_shared/orcamento/desconto.ts";
+import { descontoParaLance, validarLance } from "../_shared/orcamento/lance.ts";
 import {
   LIMITE_LINHAS,
   validarLinhasModelo,
@@ -275,12 +276,15 @@ const IMPORTAR_ORCAMENTO: Ferramenta = {
 
 // ─── aplicar_desconto ───────────────────────────────────────────────────────
 
+const emReais = (v: number): string =>
+  `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 const APLICAR_DESCONTO: Ferramenta = {
   def: {
     name: "aplicar_desconto",
     title: "Aplicar o desconto da proposta",
     description:
-      "Aplica o desconto linear em % a todos os itens importados (os que têm preço de referência) e grava o % da proposta: unitário = TRUNCAR(referência × (1 − desconto), 2) e total = ARREDONDAR(quantidade × unitário, 2), as contas da tela. Pergunte o desconto ao usuário antes. Devolve o total de referência, o total da proposta e o desconto real.",
+      "Aplica o desconto linear em % a todos os itens importados (os que têm preço de referência) e grava o % da proposta: unitário = TRUNCAR(referência × (1 − desconto), 2) e total = ARREDONDAR(quantidade × unitário, 2), as contas da tela. Informe desconto_pct OU valor_alvo (o valor do lance ou o total que o usuário quer): com valor_alvo o SIGO acha o menor desconto cujo total não passa dele e devolve diferenca_para_o_alvo; mostre a diferença ao usuário. Pergunte o desconto ou o valor ao usuário antes. Devolve o total de referência, o total da proposta e o desconto real.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -288,16 +292,26 @@ const APLICAR_DESCONTO: Ferramenta = {
         oportunidade_id: ID_OPORTUNIDADE,
         desconto_pct: {
           type: ["number", "string"],
-          description: "de 0 a 99,99, até 2 casas (12,35 ou 12.35)",
+          description: "de 0 a 99,99, até 2 casas (12,35 ou 12.35); não use junto com valor_alvo",
+        },
+        valor_alvo: {
+          type: ["number", "string"],
+          description: 'valor do lance em R$, com 2 casas (150000.50 ou "150.000,50")',
         },
       },
-      required: ["oportunidade_id", "desconto_pct"],
+      required: ["oportunidade_id"],
     },
     annotations: GRAVACAO(true),
   },
   async executar(args, deps) {
     const id = uuidOuNull(args.oportunidade_id);
-    const v = validarDesconto(args.desconto_pct);
+    const informado = (v: unknown) => v !== undefined && v !== null;
+    if (informado(args.desconto_pct) === informado(args.valor_alvo)) {
+      const erro = "Informe desconto_pct ou valor_alvo, um dos dois";
+      return falha(`${erro}.`, "validacao", { erros: [erro] }, id);
+    }
+    const lance = informado(args.valor_alvo) ? validarLance(args.valor_alvo) : null;
+    const v = lance ?? validarDesconto(args.desconto_pct);
     if (!v.ok) return falha(`${v.erro}.`, "validacao", { erros: [v.erro] }, id);
 
     const op = await lerOportunidade<{ id: string }>(deps, id, "id");
@@ -307,9 +321,21 @@ const APLICAR_DESCONTO: Ferramenta = {
       deps.db.lerTodos<ItemOrcamento>("orcamento_item", COLUNAS_ITEM, (q) =>
         q.eq("oportunidade_id", id)
       );
+    const itens = await lerItens();
+    let pct = v.valor;
     let alteracoes: ReturnType<typeof aplicarDesconto>;
+    let recusa: Extract<ReturnType<typeof descontoParaLance>, { ok: false }> | null = null;
     try {
-      alteracoes = aplicarDesconto(await lerItens(), v.valor);
+      // com o lance, `v.valor` é dinheiro: o % sai da conta
+      if (lance) {
+        const r = descontoParaLance(itens, v.valor);
+        if (r.ok) pct = r.pct;
+        else {
+          pct = 0;
+          recusa = r;
+        }
+      }
+      alteracoes = aplicarDesconto(itens, pct);
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
       return falha(`Nada foi alterado: ${e.message}.`, "validacao", { erros: [e.message] }, id);
@@ -322,12 +348,22 @@ const APLICAR_DESCONTO: Ferramenta = {
         id
       );
     }
+    if (recusa) {
+      return falha(
+        recusa.motivo === "acima_da_referencia"
+          ? `Nada foi alterado: o valor ${emReais(v.valor)} passa do total sem desconto (${emReais(recusa.limite)}).`
+          : `Nada foi alterado: nem com 99,99% de desconto o total chega a ${emReais(v.valor)}; o menor total é ${emReais(recusa.limite)}.`,
+        recusa.motivo,
+        { valor_alvo: v.valor, limite: recusa.limite },
+        id
+      );
+    }
 
     const r = await deps.db.rpc<{ ok: boolean; motivo?: string; itens?: number }>(
       "conector_aplicar_desconto",
       {
         p_oportunidade_id: id,
-        p_pct: v.valor,
+        p_pct: pct,
         p_alteracoes: alteracoes,
         p_usuario_nome: nomeDoUsuario(deps),
       }
@@ -348,11 +384,17 @@ const APLICAR_DESCONTO: Ferramenta = {
     const resumo = resumoOrcamento(await lerItens());
     return sucesso(
       {
-        desconto_pct: v.valor,
+        desconto_pct: pct,
         itens_alterados: Number(r.itens) || 0,
         total_referencia: resumo.totalReferencia,
         total_proposta: resumo.totalProposta,
         desconto_real: resumo.descontoReal,
+        ...(lance
+          ? {
+              valor_alvo: v.valor,
+              diferenca_para_o_alvo: Math.round((v.valor - resumo.totalProposta) * 100) / 100,
+            }
+          : {}),
         link: linkOportunidade(id),
       },
       { alvo: id }
@@ -536,12 +578,33 @@ const IMPORTAR_CRONOGRAMA: Ferramenta = {
 
 // ─── registrar_proposta ─────────────────────────────────────────────────────
 
+interface PropostaGravada {
+  id: string;
+  versao: number;
+  valor: number | string;
+  descricao: string | null;
+  status: string;
+  data_envio: string | null;
+  criado_por_nome: string | null;
+  created_at: string;
+}
+
+/** As versões da proposta, da mais nova para a mais antiga. */
+const lerPropostas = async (deps: DepsFerramenta, id: string): Promise<PropostaGravada[]> =>
+  (
+    await deps.db.lerTodos<PropostaGravada>(
+      "proposta_oportunidade",
+      "id, versao, valor, descricao, status, data_envio, criado_por_nome, created_at",
+      (q) => q.eq("oportunidade_id", id)
+    )
+  ).sort((a, b) => Number(b.versao) - Number(a.versao));
+
 const REGISTRAR_PROPOSTA: Ferramenta = {
   def: {
     name: "registrar_proposta",
     title: "Registrar a versão da proposta",
     description:
-      'Registra uma nova versão da proposta da oportunidade (status Rascunho), com o total da proposta do orçamento atual e a descrição "Orçamento com desconto de … — N itens", como o "Registrar como nova versão" do Exportar proposta. Chame depois de importar_orcamento e aplicar_desconto. Os arquivos oficiais saem de gerar_documentos_proposta.',
+      'Registra uma nova versão da proposta da oportunidade (status Rascunho), com o total da proposta do orçamento atual e a descrição "Orçamento com desconto de … — N itens", como o "Registrar como nova versão" do Exportar proposta. Se a última versão já é um Rascunho igual (mesmo valor e desconto), não cria outra: devolve a mesma, com ja_registrada: true. Chame depois de importar_orcamento e aplicar_desconto. Os arquivos oficiais saem de gerar_documentos_proposta.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -576,6 +639,30 @@ const REGISTRAR_PROPOSTA: Ferramenta = {
       descontoReal: resumo.descontoReal,
       qtdItens: resumo.qtdItens,
     });
+    const proximo =
+      "Gere os arquivos oficiais com gerar_documentos_proposta (ou na tela: Orçamento → Exportar proposta e " +
+      "Planejamento → Exportar cronograma, desmarcando 'Registrar como nova versão').";
+    // só a ÚLTIMA versão conta: voltar a um valor antigo depois de outra versão é uma proposta nova
+    const [ultima] = await lerPropostas(deps, id);
+    if (
+      ultima?.status === "Rascunho" &&
+      Number(ultima.valor) === valor &&
+      ultima.descricao === descricao
+    ) {
+      return sucesso(
+        {
+          proposta_id: ultima.id,
+          versao: ultima.versao,
+          valor,
+          descricao,
+          status: "Rascunho",
+          ja_registrada: true,
+          lembrete: `Nada mudou desde a versão v${ultima.versao} (Rascunho): nenhuma versão nova foi criada. ${proximo}`,
+          link: linkOportunidade(id),
+        },
+        { alvo: id }
+      );
+    }
     const [criada] = await deps.db.inserir<{ id: string; versao: number }>(
       "proposta_oportunidade",
       [
@@ -597,10 +684,8 @@ const REGISTRAR_PROPOSTA: Ferramenta = {
         valor,
         descricao,
         status: "Rascunho",
-        lembrete:
-          `A versão v${criada?.versao ?? "?"} foi registrada como Rascunho. Gere os arquivos oficiais com ` +
-          "gerar_documentos_proposta (ou na tela: Orçamento → Exportar proposta e Planejamento → " +
-          "Exportar cronograma, desmarcando 'Registrar como nova versão').",
+        ja_registrada: false,
+        lembrete: `A versão v${criada?.versao ?? "?"} foi registrada como Rascunho. ${proximo}`,
         link: linkOportunidade(id),
       },
       { alvo: id }
@@ -610,12 +695,14 @@ const REGISTRAR_PROPOSTA: Ferramenta = {
 
 // ─── ler_orcamento ──────────────────────────────────────────────────────────
 
+const MAX_PROPOSTAS_LISTADAS = 20;
+
 const LER_ORCAMENTO: Ferramenta = {
   def: {
     name: "ler_orcamento",
     title: "Ler o orçamento da oportunidade",
     description:
-      "Mostra o orçamento gravado na oportunidade: informações da planilha, desconto, total de referência, total da proposta, desconto real, etapas com subtotal, itens (paginados, sem as etapas) com preço de referência e preço com desconto, e o cronograma (meses, % por etapa e se cada linha fecha 100,00%).",
+      "Mostra o orçamento gravado na oportunidade: informações da planilha, desconto, total de referência, total da proposta, desconto real, etapas com subtotal, itens (paginados, sem as etapas) com preço de referência e preço com desconto, o cronograma (meses, % por etapa e se cada linha fecha 100,00%) e as versões da proposta já registradas (propostas, da mais nova para a mais antiga).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -645,6 +732,7 @@ const LER_ORCAMENTO: Ferramenta = {
     const subtotais = subtotaisEtapas(todos);
     const itens = todos.filter((i) => !i.etapa);
 
+    const propostas = await lerPropostas(deps, id);
     const cron = normalizarCronograma(op.cronograma_ff);
     const resumoCron = cron.meses > 0 ? resumoCronograma(etapasDoOrcamento(todos), cron) : null;
     const info =
@@ -692,6 +780,17 @@ const LER_ORCAMENTO: Ferramenta = {
               todas_fecham: resumoCron.todasFecham,
             }
           : null,
+        total_de_propostas: propostas.length,
+        propostas: propostas.slice(0, MAX_PROPOSTAS_LISTADAS).map((p) => ({
+          versao: p.versao,
+          valor: numeroOuNull(p.valor),
+          descricao: p.descricao ?? null,
+          status: p.status,
+          // o rascunho ainda não foi enviado: a coluna tem data padrão, e a tela também a esconde
+          data_envio: p.status === "Rascunho" ? null : (p.data_envio ?? null),
+          registrada_em: p.created_at ?? null,
+          registrada_por: p.criado_por_nome ?? null,
+        })),
         link: linkOportunidade(id),
       },
       { alvo: id }
@@ -715,7 +814,7 @@ export const INSTRUCOES_ORCAMENTO: string[] = [
 export const ROTEIRO_ORCAMENTO: readonly string[] = [
   "Monte as linhas no formato do modelo SIGO, com as regras da skill orcamento-prefeitura-sigo: etapa de nível 1 sem quantidade e preço, a numeração da prefeitura, preço unitário COM BDI e SEM desconto, e a data-base e a fonte de preços em informacoes.",
   "Mostre ao usuário o resumo: etapas, itens, total e a diferença para o total da prefeitura.",
-  "Pergunte o desconto (%) da proposta.",
+  "Pergunte o desconto da proposta: o % ou o valor do lance (valor_alvo). Com o valor, mostre a diferenca_para_o_alvo.",
   "Grave nesta ordem: importar_orcamento → aplicar_desconto → importar_cronograma → registrar_proposta. Se importar_orcamento ou importar_cronograma responder ja_existe, pergunte ao usuário antes de chamar de novo com substituir: true.",
 ];
 

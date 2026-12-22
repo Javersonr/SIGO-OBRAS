@@ -204,3 +204,14 @@ verify_jwt = true
 
 [functions.saas-config]
 verify_jwt = true
+
+# Contabilidade: consulta de notas na Receita (NFeDistribuicaoDFe) com o certificado e-CNPJ da empresa.
+# É consulta, não declara nem manifesta nada. O JWT do SIGO é conferido dentro da função
+# (usuarioDaRequisicao); só Admin/dono consulta. Deploy com --no-verify-jwt.
+[functions.dfe-consultar]
+verify_jwt = false
+
+# Contabilidade: a IA sugere a nota de um pagamento (não grava vínculo). O JWT do SIGO é conferido
+# dentro da função (usuarioDaRequisicao). Deploy com --no-verify-jwt.
+[functions.contabil-sugerir-vinculo]
+verify_jwt = false

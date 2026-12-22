@@ -164,6 +164,9 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   assinarPdf: "assinar-pdf",
   // A IA lê o arquivo anexado e preenche os campos (atestados e certidões da habilitação)
   lerDocumentoIa: "ler-documento-ia",
+  // Contabilidade: busca de notas na Receita (consulta) e sugestão de nota por IA
+  dfeConsultar: "dfe-consultar",
+  contabilSugerirVinculo: "contabil-sugerir-vinculo",
 };
 
 async function invokeFn(nome, payload = {}) {

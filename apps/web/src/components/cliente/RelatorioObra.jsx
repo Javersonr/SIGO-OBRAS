@@ -4,12 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar, Download, Clock, CheckCircle2, AlertTriangle } from "lucide-react";
 import ImgStorage from "@/components/ImgStorage";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function RelatorioObra({ etapas, oportunidade, empresa }) {
-  const formatDate = (date) => {
-    if (!date) return "-";
-    return new Date(date).toLocaleDateString("pt-BR");
-  };
+  const formatDate = formatarDataBR;
 
   const calcularDias = (inicio, fim) => {
     if (!inicio || !fim) return "-";

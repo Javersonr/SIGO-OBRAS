@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { formatarDataBR } from "./utils";
 
 export default function RelatoriosCustomizados({ onCarregarTemplate }) {
   const { empresaAtiva, user } = useEmpresa();
@@ -181,8 +182,8 @@ function TemplateCard({ template, onCarregar, onFavorito, onExcluir, user }) {
             <div className="flex flex-wrap gap-2 text-xs text-slate-600">
               {filtros.dataInicio && (
                 <span className="bg-slate-100 px-2 py-0.5 rounded">
-                  {new Date(filtros.dataInicio).toLocaleDateString("pt-BR")} -{" "}
-                  {filtros.dataFim ? new Date(filtros.dataFim).toLocaleDateString("pt-BR") : "Hoje"}
+                  {formatarDataBR(filtros.dataInicio)} -{" "}
+                  {filtros.dataFim ? formatarDataBR(filtros.dataFim) : "Hoje"}
                 </span>
               )}
               {filtros.categoriaId && filtros.categoriaId !== "all" && (

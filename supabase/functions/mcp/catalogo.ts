@@ -13,12 +13,16 @@ import { ENVIAR_ARQUIVO } from "./ferramenta-enviar-arquivo.ts";
 import { FERRAMENTAS, INSTRUCOES, montarInstrucoes, PROMPTS } from "./ferramentas.ts";
 import { instrucoesArquivosDiretorio } from "./ferramentas-arquivos.ts";
 import type { Ferramenta } from "./registro.ts";
+import { comTravaDeObra } from "./trava-obra.ts";
 
 export interface Catalogo {
   ferramentas: Ferramenta[];
   instrucoes: string;
   prompts: PromptDef[];
 }
+
+/** A mesma trava da oportunidade que já virou obra que ferramentas.ts aplica às demais. */
+const ENVIAR_ARQUIVO_TRAVADO = comTravaDeObra(ENVIAR_ARQUIVO);
 
 export function catalogoDaPorta(porta: Porta, envioDireto: boolean): Catalogo {
   if (porta === "direta") {
@@ -27,7 +31,7 @@ export function catalogoDaPorta(porta: Porta, envioDireto: boolean): Catalogo {
   return {
     ferramentas: FERRAMENTAS.flatMap((f) => {
       if (f.def.name !== "anexar_arquivo_do_chat") return [f];
-      return envioDireto ? [ENVIAR_ARQUIVO] : [];
+      return envioDireto ? [ENVIAR_ARQUIVO_TRAVADO] : [];
     }),
     instrucoes: montarInstrucoes(instrucoesArquivosDiretorio(envioDireto)),
     prompts: PROMPTS,

@@ -246,6 +246,8 @@ export interface ArquivoOportunidadeFake {
   assinatura: string | null;
   usuario_nome: string | null;
   deleted_at: string | null;
+  /** Quando a linha nasceu: a troca no lugar NÃO mexe nela (0161). */
+  created_at?: string | null;
 }
 /** arquivo_texto_pagina (0149): o texto por página que o ler_edital_anexado devolve. */
 export interface PaginaTextoFake {
@@ -440,6 +442,7 @@ export function imitarGravarArquivo(
       assinatura: (p.p_assinatura as string | null) ?? null,
       usuario_nome: (p.p_usuario_nome as string | null) ?? null,
       deleted_at: null,
+      created_at: agora(),
     });
     return {
       data: {

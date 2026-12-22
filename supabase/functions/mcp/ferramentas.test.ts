@@ -215,7 +215,8 @@ const DO_CONTRATO: Record<string, [boolean, boolean, string[]]> = {
     ["confirmado_pelo_usuario", "tipo", "objeto", "quantitativos"],
   ],
   importar_orcamento: [false, false, ["oportunidade_id", "linhas"]],
-  aplicar_desconto: [false, true, ["oportunidade_id", "desconto_pct"]],
+  // desconto_pct OU valor_alvo: a ferramenta confere que veio um dos dois
+  aplicar_desconto: [false, true, ["oportunidade_id"]],
   importar_cronograma: [false, true, ["oportunidade_id", "meses", "linhas"]],
   registrar_proposta: [false, false, ["oportunidade_id"]],
   ler_orcamento: [true, true, ["oportunidade_id"]],

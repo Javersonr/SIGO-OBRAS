@@ -33,6 +33,8 @@ import {
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { lerData, temHora } from "@/lib/data-calendario";
 
 export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta, onEdit }) {
   const { empresaAtiva, user } = useEmpresa();
@@ -304,7 +306,7 @@ export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta,
                   <div className="col-span-2">
                     <p className="text-xs text-slate-600">Próxima Manutenção</p>
                     <p className="font-medium text-amber-600">
-                      {new Date(ferramenta.proxima_manutencao).toLocaleDateString("pt-BR")}
+                      {formatarDataBR(ferramenta.proxima_manutencao)}
                     </p>
                   </div>
                 )}
@@ -336,8 +338,8 @@ export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta,
                             <p className="font-medium text-slate-800">{manut.tipo_manutencao}</p>
                             <p className="text-xs text-slate-500">
                               {manut.data_manutencao
-                                ? new Date(manut.data_manutencao).toLocaleDateString("pt-BR")
-                                : `Previsto: ${new Date(manut.data_prevista).toLocaleDateString("pt-BR")}`}
+                                ? formatarDataBR(manut.data_manutencao)
+                                : `Previsto: ${formatarDataBR(manut.data_prevista)}`}
                             </p>
                           </div>
                         </div>
@@ -392,8 +394,8 @@ export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta,
             <div className="relative">
               {[...manutencoes, ...movimentacoes]
                 .sort((a, b) => {
-                  const dateA = new Date(a.data_manutencao || a.created_date);
-                  const dateB = new Date(b.data_manutencao || b.created_date);
+                  const dateA = lerData(a.data_manutencao || a.created_date);
+                  const dateB = lerData(b.data_manutencao || b.created_date);
                   return dateB - dateA;
                 })
                 .slice(0, 20)
@@ -423,16 +425,14 @@ export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta,
                           {isManutencao ? `Manutenção ${evento.tipo_manutencao}` : evento.tipo}
                         </p>
                         <p className="text-xs text-slate-500">
-                          {new Date(
-                            evento.data_manutencao || evento.created_date
-                          ).toLocaleDateString("pt-BR")}{" "}
-                          às{" "}
-                          {new Date(
-                            evento.data_manutencao || evento.created_date
-                          ).toLocaleTimeString("pt-BR", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {formatarDataBR(evento.data_manutencao || evento.created_date)}
+                          {temHora(evento.data_manutencao || evento.created_date) &&
+                            ` às ${lerData(
+                              evento.data_manutencao || evento.created_date
+                            ).toLocaleTimeString("pt-BR", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}`}
                         </p>
                         {isManutencao && evento.descricao && (
                           <p className="text-xs text-slate-600 mt-1">{evento.descricao}</p>

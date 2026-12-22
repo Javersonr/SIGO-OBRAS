@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export const gerarReciboMovimentacao = (movimentacao, empresa) => {
   const doc = new jsPDF();
@@ -83,11 +84,7 @@ export const gerarReciboMovimentacao = (movimentacao, empresa) => {
   doc.setFontSize(9);
 
   // Data
-  doc.text(
-    `Data da Movimentação: ${format(new Date(movimentacao.data_movimentacao), "dd/MM/yyyy", { locale: ptBR })}`,
-    15,
-    yPos
-  );
+  doc.text(`Data da Movimentação: ${formatarDataBR(movimentacao.data_movimentacao)}`, 15, yPos);
   yPos += 5;
 
   // Funcionário
@@ -105,7 +102,7 @@ export const gerarReciboMovimentacao = (movimentacao, empresa) => {
   // Data prevista de devolução (para empréstimos)
   if (movimentacao.tipo_movimentacao === "Empréstimo" && movimentacao.data_prevista_devolucao) {
     doc.text(
-      `Data Prevista de Devolução: ${format(new Date(movimentacao.data_prevista_devolucao), "dd/MM/yyyy", { locale: ptBR })}`,
+      `Data Prevista de Devolução: ${formatarDataBR(movimentacao.data_prevista_devolucao)}`,
       15,
       yPos
     );

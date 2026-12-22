@@ -18,6 +18,8 @@ import SheetModalComponent from "@/components/ui/sheet-modal";
 import { toast } from "sonner";
 import ImgStorage from "@/components/ImgStorage";
 import { useEmpresa } from "@/Layout";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { lerData, temHora } from "@/lib/data-calendario";
 
 const statusColors = {
   Disponível: "bg-green-100 text-green-700",
@@ -478,9 +480,7 @@ export default function FerramentaDetalhesModal({
                                   className="h-7 text-sm"
                                 />
                               ) : ferramentaCompleta?.data_vencimento_laudo ? (
-                                new Date(
-                                  ferramentaCompleta.data_vencimento_laudo
-                                ).toLocaleDateString("pt-BR")
+                                formatarDataBR(ferramentaCompleta.data_vencimento_laudo)
                               ) : (
                                 "-"
                               )}
@@ -576,18 +576,20 @@ export default function FerramentaDetalhesModal({
                                 </Badge>
                               </TableCell>
                               <TableCell className="text-sm whitespace-nowrap">
-                                {new Date(
-                                  mov.data_movimentacao || mov.created_date
-                                ).toLocaleDateString("pt-BR")}
-                                <br />
-                                <span className="text-xs text-slate-500">
-                                  {new Date(
-                                    mov.data_movimentacao || mov.created_date
-                                  ).toLocaleTimeString("pt-BR", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                </span>
+                                {formatarDataBR(mov.data_movimentacao || mov.created_date)}
+                                {temHora(mov.data_movimentacao || mov.created_date) && (
+                                  <>
+                                    <br />
+                                    <span className="text-xs text-slate-500">
+                                      {lerData(
+                                        mov.data_movimentacao || mov.created_date
+                                      ).toLocaleTimeString("pt-BR", {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </span>
+                                  </>
+                                )}
                               </TableCell>
                               <TableCell className="font-mono text-sm">
                                 {ferramentaCompleta?.codigo || mov.ferramenta_codigo || "-"}

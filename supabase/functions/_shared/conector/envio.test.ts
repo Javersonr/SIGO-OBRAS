@@ -45,6 +45,7 @@ function ambiente(
     consumir?: boolean;
     atestadoExiste?: boolean;
     devolucaoFalha?: boolean; // o UPDATE que devolve o link a pendente (usado_em = null) dá erro
+    obra?: Record<string, unknown>; // a obra que nasceu da oportunidade (o "Ganho")
   } = {}
 ) {
   const objetos = opcoes.objetos ?? {};
@@ -53,6 +54,7 @@ function ambiente(
       if (c.tabela === "oportunidade" && c.op === "select") {
         return { data: eqDe(c, "id") === OP ? { id: OP } : null };
       }
+      if (c.tabela === "projeto") return { data: opcoes.obra ? [opcoes.obra] : [] };
       if (c.tabela === "acervo_atestado" && c.op === "select") {
         return { data: eqDe(c, "id") === AT ? { id: AT } : null };
       }
@@ -248,6 +250,47 @@ test("registrarEnvio: falta um arquivo → faltam_arquivos e o link NÃO é cons
   );
   assert.equal(amb.chamadas.filter((c) => c.op === "update").length, 0);
   assert.equal(amb.chamadas.filter((c) => c.op === "insert").length, 0);
+});
+
+test("registrarEnvio: oportunidade que virou obra depois do link → ja_virou_obra, sem tocar Storage nem link", async () => {
+  const a1 = arq(1, "Edital.pdf");
+  const obra = {
+    id: "00000000-0000-4000-8000-0000000000c1",
+    nome: "Obra Teste",
+    status_nome: "Em andamento",
+    created_at: "2026-10-08T11:30:00Z",
+  };
+  const antes = ambiente({
+    link: linkDaOportunidade([a1], { criado_em: "2026-10-08T11:00:00Z" }),
+    objetos: { [a1.caminho]: PDF },
+    obra,
+  });
+  await assert.rejects(
+    () => registrar(antes),
+    (e: unknown) =>
+      e instanceof ErroEnvio &&
+      e.codigo === "ja_virou_obra" &&
+      /virou a obra "Obra Teste"/.test(e.message) &&
+      JSON.stringify(e.detalhes).includes("/Projetos")
+  );
+  assert.equal(antes.chamadasStorage.length, 0);
+  assert.equal(antes.chamadas.filter((c) => c.op !== "select").length, 0);
+  // sem data do link, também recusa (não dá para saber se passou pela trava)
+  const semData = ambiente({
+    link: linkDaOportunidade([a1]),
+    objetos: { [a1.caminho]: PDF },
+    obra,
+  });
+  await assert.rejects(() => registrar(semData), erroCom("ja_virou_obra"));
+
+  // link gerado depois do Ganho: o gerar_link_envio já pediu a confirmação ao usuário
+  const depois = ambiente({
+    link: linkDaOportunidade([a1], { criado_em: "2026-10-08T11:45:00Z" }),
+    objetos: { [a1.caminho]: PDF },
+    obra,
+  });
+  const r = await registrar(depois);
+  assert.equal(r.registrados.length, 1);
 });
 
 test("registrarEnvio: parcial aceito registra os válidos e lista os recusados", async () => {

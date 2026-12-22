@@ -18,6 +18,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format } from "date-fns";
+import { noPeriodo } from "@/lib/data-calendario";
 
 export default function RelatorioOportunidades() {
   const { empresaAtiva } = useEmpresa();
@@ -58,14 +59,7 @@ export default function RelatorioOportunidades() {
   }, [empresaAtiva?.id]);
 
   const filteredData = useMemo(() => {
-    const start = new Date(dateStart);
-    const end = new Date(dateEnd);
-    end.setHours(23, 59, 59, 999);
-
-    return oportunidades.filter((opp) => {
-      const oppDate = opp.created_date ? new Date(opp.created_date) : null;
-      return oppDate && oppDate >= start && oppDate <= end;
-    });
+    return oportunidades.filter((opp) => noPeriodo(opp.created_date, dateStart, dateEnd));
   }, [oportunidades, dateStart, dateEnd]);
 
   // Agrupar por mês

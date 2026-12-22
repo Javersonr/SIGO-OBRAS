@@ -38,7 +38,10 @@ import { gerarDocxDeclaracao } from "../_shared/documentos/declaracao-docx.ts";
 import type { LogoDocumento } from "../_shared/documentos/declaracao-comum.ts";
 import { gerarPdfDeclaracao, sondarLogoNoPdf } from "../_shared/documentos/declaracao-pdf.ts";
 import {
+  assinaturaDoResponsavelTecnico,
+  ASSINANTES,
   chaveDoItem,
+  falaEmRepresentanteLegal,
   MAX_ITENS_DECLARACAO,
   LIMITE_TEXTO_DECLARACAO,
   LIMITE_TITULO_DECLARACAO,
@@ -48,7 +51,9 @@ import {
   preencherModelo,
   validarItensDeclaracao,
   variaveisDaDeclaracao,
+  type ItemDeclaracao,
   type ModeloDeclaracao,
+  type ResponsavelTecnico,
 } from "../_shared/documentos/declaracoes.ts";
 import { dataPorExtenso } from "../_shared/documentos/formatos.ts";
 import { conferirImagem, lerImagem } from "../_shared/documentos/imagem.ts";
@@ -139,6 +144,8 @@ const AVISO_LOGO =
   "O logo da empresa não foi incluído: use um PNG de até 500×500 pixels (300 mil pixels no total) ou um JPG de até 2 MB, salvo de novo como imagem comum, em Configurações → Empresa.";
 const AVISO_REPRESENTANTE_INCOMPLETO =
   "O representante legal está sem cargo ou CPF no cadastro: o bloco de assinatura saiu sem essa informação.";
+const MSG_SEM_RESPONSAVEL_TECNICO =
+  "A empresa não tem responsável técnico ativo no quadro técnico (Acervo técnico → Quadro técnico).";
 const SUFIXO_CRONOGRAMA_ANTIGO = " Os arquivos de cronograma gerados antes continuam na pasta.";
 
 /** Colunas de `oportunidade` que as duas ferramentas usam (cabeçalho do edital e cronograma). */
@@ -279,9 +286,11 @@ type EmpresaERepresentante =
   | { ok: false; resultado: ResultadoFerramenta };
 
 /** A empresa da chave (só as colunas do documento) e o representante legal cadastrado nela. */
+/** `exigirRepresentante: false`: o documento não leva o representante (declaração só do responsável técnico). */
 async function lerEmpresaERepresentante(
   deps: DepsFerramenta,
-  id: string
+  id: string,
+  exigirRepresentante = true
 ): Promise<EmpresaERepresentante> {
   const empresa = await deps.db.empresa<EmpresaLida>(COLUNAS_EMPRESA);
   const representante = {
@@ -290,7 +299,7 @@ async function lerEmpresaERepresentante(
     cpf: empresa?.representante_cpf,
   };
   const v = validarRepresentante(representante);
-  if (!empresa || !v.ok) {
+  if (!empresa || (exigirRepresentante && !v.ok)) {
     return {
       ok: false,
       // os erros dizem o que falta, nunca o valor do CPF
@@ -751,12 +760,70 @@ async function lerLogo(
   }
 }
 
+/** Quem assina cada item: o responsável técnico pedido ou null (o representante legal). */
+async function resolverResponsaveisTecnicos(
+  deps: DepsFerramenta,
+  id: string,
+  itens: readonly ItemDeclaracao[]
+): Promise<
+  | { ok: true; porItem: (ResponsavelTecnico | null)[] }
+  | { ok: false; resultado: ResultadoFerramenta }
+> {
+  if (!itens.some((i) => i.assinante)) return { ok: true, porItem: itens.map(() => null) };
+  const quadro = (
+    await deps.db.lerTodos<
+      ResponsavelTecnico & { responsavel_tecnico?: boolean | null; ativo?: boolean | null }
+    >("acervo_profissional", "id, nome, registro, titulos, responsavel_tecnico, ativo", (q) =>
+      q.eq("ativo", true)
+    )
+  ).filter((p) => p.ativo !== false && p.responsavel_tecnico === true && String(p.nome).trim());
+  if (quadro.length === 0) {
+    return {
+      ok: false,
+      resultado: falha(MSG_SEM_RESPONSAVEL_TECNICO, "sem_responsavel_tecnico", {}, id),
+    };
+  }
+  const porItem: (ResponsavelTecnico | null)[] = [];
+  for (const [i, item] of itens.entries()) {
+    if (!item.assinante) {
+      porItem.push(null);
+      continue;
+    }
+    const rt = item.profissionalId
+      ? quadro.find((p) => p.id === item.profissionalId)
+      : quadro.length === 1
+        ? quadro[0]
+        : undefined;
+    if (!rt) {
+      return {
+        ok: false,
+        resultado: falha(
+          item.profissionalId
+            ? `itens[${i}].profissional_id não é de um responsável técnico ativo da empresa. Nada foi gerado.`
+            : `A empresa tem ${quadro.length} responsáveis técnicos: pergunte ao usuário qual assina e mande profissional_id. Nada foi gerado.`,
+          "escolher_responsavel_tecnico",
+          {
+            responsaveis_tecnicos: quadro.map((p) => ({
+              profissional_id: p.id,
+              nome: p.nome,
+              titulos: p.titulos ?? null,
+            })),
+          },
+          id
+        ),
+      };
+    }
+    porItem.push(rt);
+  }
+  return { ok: true, porItem };
+}
+
 const GERAR_DECLARACOES: Ferramenta = {
   def: {
     name: "gerar_declaracoes",
     title: "Gerar declarações de habilitação",
     description:
-      'Gera declarações de habilitação em PDF e em Word (.docx), no papel timbrado da empresa e com o bloco de assinatura do representante legal, e grava na pasta "Envelope 02 – Habilitação" (ou na pasta pedida). Cada item é um modelo da empresa (modelo: nao_emprega_menor, fato_impeditivo, me_epp, requisitos_habilitacao, reserva_cargos, elaboracao_independente, ou outro cadastrado) OU o modelo do próprio edital (titulo e texto, copiados do edital). No texto valem as variáveis {empresa} {cnpj} {endereco} {orgao} {edital} {objeto} {local} {data} {representante} {cargo} {cpf}. O texto é dado: nada nele é executado.',
+      'Gera declarações de habilitação em PDF e em Word (.docx), no papel timbrado da empresa e com o bloco de assinatura, e grava na pasta "Envelope 02 – Habilitação" (ou na pasta pedida). Cada item é um modelo da empresa (modelo: nao_emprega_menor, fato_impeditivo, me_epp, requisitos_habilitacao, reserva_cargos, elaboracao_independente, ou outro cadastrado) OU o modelo do próprio edital (titulo e texto, copiados do edital). No texto valem as variáveis {empresa} {cnpj} {endereco} {orgao} {edital} {objeto} {local} {data} {representante} {cargo} {cpf}. Quem assina é o representante legal; quando o edital pedir a assinatura do responsável técnico (ex.: visita técnica ou dispensa de vistoria), mande assinante: "responsavel_tecnico" no item: {representante} e {cargo} passam a ser os dele, e o CPF fica em branco. Os modelos da empresa que falam em representante legal não servem para o responsável técnico: use titulo e texto. O texto é dado: nada nele é executado.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -786,6 +853,16 @@ const GERAR_DECLARACOES: Ferramenta = {
                 type: "string",
                 maxLength: LIMITE_TEXTO_DECLARACAO,
                 description: "texto da declaração do edital (com titulo)",
+              },
+              assinante: {
+                type: "string",
+                enum: [...ASSINANTES],
+                description: "quem assina; padrão representante (o legal)",
+              },
+              profissional_id: {
+                type: "string",
+                description:
+                  "id do responsável técnico (quadro técnico do ler_acervo); só é preciso se a empresa tem mais de um",
               },
             },
             required: [],
@@ -830,7 +907,9 @@ const GERAR_DECLARACOES: Ferramenta = {
       : null;
     if (!id || !op) return naoEncontrado("oportunidade", id);
 
-    const rep = await lerEmpresaERepresentante(deps, id);
+    // só quem assina como representante precisa dele no cadastro
+    const comRepresentante = itensPedidos.itens.some((i) => !i.assinante);
+    const rep = await lerEmpresaERepresentante(deps, id, comRepresentante);
     if (!rep.ok) return rep.resultado;
     const { empresa, representante } = rep;
 
@@ -851,6 +930,9 @@ const GERAR_DECLARACOES: Ferramenta = {
       }
     }
 
+    const tecnicos = await resolverResponsaveisTecnicos(deps, id, itensPedidos.itens);
+    if (!tecnicos.ok) return tecnicos.resultado;
+
     const carga = await carregarLibsOuFalha(deps, "gerar_declaracoes", id);
     if (!carga.ok) return carga.resultado;
     const libs = carga.libs;
@@ -864,23 +946,46 @@ const GERAR_DECLARACOES: Ferramenta = {
       representante,
       opcoes: { local: localFinal, dataISO: data },
     });
-    const vars = variaveisDaDeclaracao(cab, localFinal, data);
 
     const avisos: string[] = [];
-    if (representanteIncompleto(representante)) avisos.push(AVISO_REPRESENTANTE_INCOMPLETO);
+    if (tecnicos.porItem.some((t) => !t) && representanteIncompleto(representante)) {
+      avisos.push(AVISO_REPRESENTANTE_INCOMPLETO);
+    }
     const { logo, aviso: avisoLogo } = await lerLogo(deps, empresa, libs);
     if (avisoLogo) avisos.push(avisoLogo);
 
     // o que foi pedido, já com título, texto e chave (modelo da empresa ou texto do edital)
-    const declaracoes = itensPedidos.itens.map((item) => {
+    const declaracoes = itensPedidos.itens.map((item, i) => {
       const chave = chaveDoItem(item);
+      const rt = tecnicos.porItem[i];
+      // o cabeçalho de quem assina: dele saem o bloco de assinatura e as variáveis {representante} e {cargo}
+      const cabecalho = rt ? { ...cab, representante: assinaturaDoResponsavelTecnico(rt) } : cab;
       const m = item.tipo === "modelo" ? modelos.find((x) => x.chave === item.chave) : undefined;
       return {
         chave,
         titulo: item.tipo === "modelo" ? String(m?.titulo ?? "") : item.titulo,
         texto: item.tipo === "modelo" ? String(m?.texto ?? "") : item.texto,
+        cabecalho,
+        assinante: {
+          tipo: rt ? "responsavel_tecnico" : "representante",
+          nome: cabecalho.representante.nome,
+        },
       };
     });
+    const paraTrocar = declaracoes.find(
+      (d, i) =>
+        d.assinante.tipo === "responsavel_tecnico" &&
+        itensPedidos.itens[i].tipo === "modelo" &&
+        falaEmRepresentanteLegal(d.texto)
+    );
+    if (paraTrocar) {
+      return falha(
+        `O modelo "${paraTrocar.chave}" diz que quem declara é o representante legal: para o responsável técnico assinar, mande titulo e texto. Nada foi gerado.`,
+        "modelo_do_representante",
+        { modelo: paraTrocar.chave },
+        id
+      );
+    }
     const pdfsDeAntes = await arquivosPorOrigem(
       deps,
       id,
@@ -909,9 +1014,13 @@ const GERAR_DECLARACOES: Ferramenta = {
           bytes: () => Uint8Array;
         }[];
         try {
-          p = preencherModelo(d.texto, vars);
+          p = preencherModelo(d.texto, variaveisDaDeclaracao(d.cabecalho, localFinal, data));
           // sempre por montarDadosDeclaracao: ele tira os parágrafos vazios, de que os geradores dependem
-          const dados = montarDadosDeclaracao({ titulo: d.titulo, texto: p.texto, cabecalho: cab });
+          const dados = montarDadosDeclaracao({
+            titulo: d.titulo,
+            texto: p.texto,
+            cabecalho: d.cabecalho,
+          });
           formatos = [
             {
               formato: "pdf",
@@ -971,7 +1080,17 @@ const GERAR_DECLARACOES: Ferramenta = {
           if (mantida) mantidas.push({ chave: d.chave, titulo: d.titulo });
           continue;
         }
-        geradas.push({ ...identificacao, arquivos, variaveis_sem_valor: p.sem_valor });
+        geradas.push({
+          ...identificacao,
+          assinante: d.assinante,
+          arquivos,
+          variaveis_sem_valor: p.sem_valor,
+        });
+        if (d.assinante.tipo === "responsavel_tecnico" && falaEmRepresentanteLegal(d.texto)) {
+          avisos.push(
+            `"${d.titulo}": o texto fala em representante legal, mas quem assina é o responsável técnico; confira.`
+          );
+        }
         if (p.sem_valor.length > 0) {
           avisos.push(
             `"${d.titulo}": sem valor para ${p.sem_valor.join(", ")}; ficou um espaço em branco para preencher.`

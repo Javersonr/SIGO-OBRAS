@@ -13,6 +13,8 @@ import {
   resolverFotosDiario,
   fotoIndisponivelHTML,
 } from "./RelatorioPDFDiario";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { dataPorExtenso, diaDaSemana } from "@/lib/data-calendario";
 
 export default function VisualizarDiarioModal({ diario, open, onOpenChange, empresaAtiva }) {
   const [anexoViewer, setAnexoViewer] = useState({ open: false, anexo: null });
@@ -32,8 +34,8 @@ export default function VisualizarDiarioModal({ diario, open, onOpenChange, empr
         ? `<img src="${escaparHtml(urlSegura(foto.url))}" alt="Foto ${idx + 1}" style="${estilo}" />`
         : fotoIndisponivelHTML(foto.legado, "height:80px;");
 
-    const dataFormatada = new Date(diario.data).toLocaleDateString("pt-BR");
-    const diaS = new Date(diario.data).toLocaleDateString("pt-BR", { weekday: "long" });
+    const dataFormatada = formatarDataBR(diario.data);
+    const diaS = diaDaSemana(diario.data);
 
     let maoDeObraHTML = "";
     if (maoDeObraData.length > 0) {
@@ -237,7 +239,7 @@ export default function VisualizarDiarioModal({ diario, open, onOpenChange, empr
   const parsedFotos = safeParseJSON(diario.fotos, []);
   const fotosData = Array.isArray(parsedFotos) ? parsedFotos : [];
 
-  const dataFormatada = new Date(diario.data).toLocaleDateString("pt-BR", {
+  const dataFormatada = dataPorExtenso(diario.data, {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -313,7 +315,7 @@ export default function VisualizarDiarioModal({ diario, open, onOpenChange, empr
                         Dia da semana
                       </td>
                       <td className="border border-slate-300 px-3 py-2">
-                        {new Date(diario.data).toLocaleDateString("pt-BR", { weekday: "long" })}
+                        {diaDaSemana(diario.data)}
                       </td>
                     </tr>
                     <tr>

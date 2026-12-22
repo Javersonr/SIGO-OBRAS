@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { catalogoDaPorta } from "./catalogo.ts";
 import { FERRAMENTAS } from "./ferramentas.ts";
 import { exigenciaDaFerramenta, NEGAR } from "../_shared/conector/permissoes-ferramentas.ts";
+import { montarDeps, OP, sc } from "./testes/deps-habilitacao.ts";
+import { gravaEmOportunidade } from "./trava-obra.ts";
 
 const nomes = (porta: "direta" | "diretorio", envio: boolean) =>
   catalogoDaPorta(porta, envio).ferramentas.map((f) => f.def.name);
@@ -26,6 +28,39 @@ test("porta do diretório: sem o base64; enviar_arquivo só para quem está libe
   assert.equal(com.includes("enviar_arquivo"), true);
   assert.equal(com.includes("anexar_arquivo_do_chat"), false);
   assert.notDeepEqual(exigenciaDaFerramenta("enviar_arquivo", {}), NEGAR);
+});
+
+test("porta do diretório: tudo que grava em oportunidade recusa a que já virou obra, inclusive o envio direto", async () => {
+  const { ferramentas } = catalogoDaPorta("diretorio", true);
+  for (const f of ferramentas.filter(gravaEmOportunidade)) {
+    const props = f.def.inputSchema.properties as Record<string, unknown>;
+    assert.ok("confirmar_ganha" in props, f.def.name);
+  }
+  const enviar = ferramentas.find((f) => f.def.name === "enviar_arquivo")!;
+  const arquivo = {
+    id: "file-1",
+    name: "Edital.pdf",
+    mimeType: "application/pdf",
+    size: 10,
+    digest: { algorithm: "sha-256", value: "A".repeat(43) },
+  };
+  const m = montarDeps((c) =>
+    c.tabela === "projeto"
+      ? { data: [{ id: OP, nome: "Obra Teste", status_nome: "Em andamento" }] }
+      : undefined
+  );
+  // nas duas chamadas do envio: antes de pedir o arquivo e antes de registrar
+  for (const requestState of [null, OP]) {
+    const deps = { ...m.deps, chamada: { enviaArquivo: true, requestState } };
+    const r = await enviar.executar({ oportunidade_id: OP, arquivo }, deps);
+    assert.equal(sc(r).motivo, "ja_virou_obra");
+    assert.equal(r.resultado.pedidoDeEnvio, undefined);
+  }
+  assert.equal(
+    m.fake.chamadas.some((c) => c.tabela !== "projeto"),
+    false,
+    "nem o link de envio é criado"
+  );
 });
 
 test("regras do diretório: título, anotações, nome curto e texto que não manda contornar nada", () => {

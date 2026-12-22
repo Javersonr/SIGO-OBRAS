@@ -23,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function GerenciadorCaminhoesModal({
   open,
@@ -190,11 +191,7 @@ export default function GerenciadorCaminhoesModal({
         }}
         className="cursor-pointer hover:bg-blue-50 px-1 py-0.5 rounded text-xs hover:text-blue-600 min-w-[40px]"
       >
-        {field === "data_vencimento_laudo"
-          ? val
-            ? new Date(val).toLocaleDateString("pt-BR")
-            : "-"
-          : val || "-"}
+        {field === "data_vencimento_laudo" ? (val ? formatarDataBR(val) : "-") : val || "-"}
       </div>
     );
   };

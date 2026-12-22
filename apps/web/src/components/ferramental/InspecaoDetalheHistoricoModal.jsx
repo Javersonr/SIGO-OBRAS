@@ -27,6 +27,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { toast } from "sonner";
 import ImgStorage from "@/components/ImgStorage";
+import { diaCalendario, lerData } from "@/lib/data-calendario";
 
 export default function InspecaoDetalheHistoricoModal({ open, onOpenChange, inspecao }) {
   const [ferramentas, setFerramentas] = useState([]);
@@ -87,7 +88,7 @@ export default function InspecaoDetalheHistoricoModal({ open, onOpenChange, insp
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `inspecao_${inspecao.caminhao_placa}_${new Date(inspecao.data_inspecao).toISOString().split("T")[0]}.pdf`;
+      a.download = `inspecao_${inspecao.caminhao_placa}_${diaCalendario(inspecao.data_inspecao)}.pdf`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -161,7 +162,7 @@ export default function InspecaoDetalheHistoricoModal({ open, onOpenChange, insp
                   Data da Inspeção
                 </div>
                 <p className="font-semibold text-slate-800">
-                  {format(new Date(inspecao.data_inspecao), "dd 'de' MMMM 'de' yyyy", {
+                  {format(lerData(inspecao.data_inspecao), "dd 'de' MMMM 'de' yyyy", {
                     locale: ptBR,
                   })}
                 </p>

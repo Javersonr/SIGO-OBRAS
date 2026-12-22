@@ -97,6 +97,7 @@ import { FILTRO_SEM_RESPOSTA, rotuloDaAbaTreinamentos, textoPendentes } from "@/
 import { permissoesEad } from "@/lib/ead-permissoes";
 import { permissoesDocumentosPortal } from "@/lib/portal-documentos";
 import JSZip from "jszip";
+import { idadeEmAnos } from "@/lib/data-calendario";
 
 export default function SegurancaTrabalho() {
   const { empresaAtiva, temPermissao, perfil, user } = useEmpresa();
@@ -732,12 +733,7 @@ export default function SegurancaTrabalho() {
 
       const temFilhoMenor7 = dependentes.some((dep) => {
         if (!dep.data_nascimento) return false;
-        const hoje = new Date();
-        const nasc = new Date(dep.data_nascimento);
-        let idade = hoje.getFullYear() - nasc.getFullYear();
-        const m = hoje.getMonth() - nasc.getMonth();
-        if (m < 0 || (m === 0 && hoje.getDate() < nasc.getDate())) idade--;
-        return idade < 7;
+        return idadeEmAnos(dep.data_nascimento) < 7;
       });
 
       if (temFilhoMenor7) {
@@ -752,12 +748,7 @@ export default function SegurancaTrabalho() {
 
       const temFilhoMenor14 = dependentes.some((dep) => {
         if (!dep.data_nascimento) return false;
-        const hoje = new Date();
-        const nasc = new Date(dep.data_nascimento);
-        let idade = hoje.getFullYear() - nasc.getFullYear();
-        const m = hoje.getMonth() - nasc.getMonth();
-        if (m < 0 || (m === 0 && hoje.getDate() < nasc.getDate())) idade--;
-        return idade < 14;
+        return idadeEmAnos(dep.data_nascimento) < 14;
       });
 
       if (temFilhoMenor14) {
@@ -775,11 +766,7 @@ export default function SegurancaTrabalho() {
       for (let i = 0; i < dependentes.length; i++) {
         const dep = dependentes[i];
         if (!dep.data_nascimento) continue;
-        const hoje = new Date();
-        const nasc = new Date(dep.data_nascimento);
-        let idade = hoje.getFullYear() - nasc.getFullYear();
-        const m = hoje.getMonth() - nasc.getMonth();
-        if (m < 0 || (m === 0 && hoje.getDate() < nasc.getDate())) idade--;
+        const idade = idadeEmAnos(dep.data_nascimento);
         if (idade >= 7 && idade <= 14 && !dep.comprovante_escolar_url) return false;
       }
     }
@@ -2437,10 +2424,7 @@ export default function SegurancaTrabalho() {
         onOpenChange={setShowImportarFuncionarios}
         empresaAtiva={empresaAtiva}
         funcoes={funcoes}
-        onSuccess={() => {
-          loadData();
-          setShowImportarFuncionarios(false);
-        }}
+        onSuccess={loadData}
       />
 
       {/* Modal Importar Certificados */}

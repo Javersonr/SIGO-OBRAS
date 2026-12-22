@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Shield, Upload, AlertTriangle, CheckCircle2, X, Trash2 } from "lucide-react";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { diasAte } from "@/lib/data-calendario";
 
 /**
  * Upload e gestão do certificado digital A1 (.pfx) da empresa.
@@ -61,9 +63,7 @@ export default function CertificadoTab({ empresaAtiva }) {
   }, [carregar]);
 
   const certAtivo = certs.find((c) => c.ativo);
-  const diasParaVencer = certAtivo?.data_validade
-    ? Math.floor((new Date(certAtivo.data_validade) - new Date()) / (1000 * 60 * 60 * 24))
-    : null;
+  const diasParaVencer = diasAte(certAtivo?.data_validade);
 
   const handleArquivo = (e) => {
     const f = e.target.files?.[0];
@@ -166,17 +166,16 @@ export default function CertificadoTab({ empresaAtiva }) {
         <Alert className="border-amber-400 bg-amber-50">
           <AlertTriangle className="w-4 h-4 text-amber-600" />
           <AlertDescription className="text-amber-800">
-            {diasParaVencer <= 0 ? (
+            {diasParaVencer < 0 ? (
               <>
-                <strong>Certificado VENCIDO</strong> em{" "}
-                {new Date(certAtivo.data_validade).toLocaleDateString("pt-BR")}. Compre um novo e
-                suba aqui.
+                <strong>Certificado VENCIDO</strong> em {formatarDataBR(certAtivo.data_validade)}.
+                Compre um novo e suba aqui.
               </>
             ) : (
               <>
-                Certificado vence em <strong>{diasParaVencer} dias</strong> (
-                {new Date(certAtivo.data_validade).toLocaleDateString("pt-BR")}). Programe a
-                renovação.
+                Certificado vence{" "}
+                <strong>{diasParaVencer === 0 ? "hoje" : `em ${diasParaVencer} dias`}</strong> (
+                {formatarDataBR(certAtivo.data_validade)}). Programe a renovação.
               </>
             )}
           </AlertDescription>
@@ -278,9 +277,7 @@ export default function CertificadoTab({ empresaAtiva }) {
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
                       {c.emissora || "Emissora não informada"} • Validade:{" "}
-                      {c.data_validade
-                        ? new Date(c.data_validade).toLocaleDateString("pt-BR")
-                        : "—"}
+                      {c.data_validade ? formatarDataBR(c.data_validade) : "—"}
                       {c.cnpj_certificado && ` • CNPJ: ${c.cnpj_certificado}`}
                     </p>
                     {c.ultimo_uso && (

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Calendar, Clock, DollarSign, Building2, FileText, Wrench, Edit } from "lucide-react";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function ManutencaoDetalheModal({ open, onOpenChange, manutencao, onEdit }) {
   const getStatusColor = (status) => {
@@ -74,9 +75,7 @@ export default function ManutencaoDetalheModal({ open, onOpenChange, manutencao,
                   <span>Data Prevista:</span>
                 </div>
                 <p className="text-sm font-medium pl-6">
-                  {manutencao.data_prevista
-                    ? new Date(manutencao.data_prevista).toLocaleDateString("pt-BR")
-                    : "-"}
+                  {manutencao.data_prevista ? formatarDataBR(manutencao.data_prevista) : "-"}
                 </p>
               </div>
 
@@ -86,9 +85,7 @@ export default function ManutencaoDetalheModal({ open, onOpenChange, manutencao,
                   <span>Data Realizada:</span>
                 </div>
                 <p className="text-sm font-medium pl-6">
-                  {manutencao.data_manutencao
-                    ? new Date(manutencao.data_manutencao).toLocaleDateString("pt-BR")
-                    : "-"}
+                  {manutencao.data_manutencao ? formatarDataBR(manutencao.data_manutencao) : "-"}
                 </p>
               </div>
 
@@ -159,7 +156,7 @@ export default function ManutencaoDetalheModal({ open, onOpenChange, manutencao,
                   <Calendar className="w-4 h-4" />
                   <span className="text-sm font-medium">Próxima Manutenção Prevista:</span>
                   <span className="text-sm font-bold">
-                    {new Date(manutencao.proxima_manutencao_prevista).toLocaleDateString("pt-BR")}
+                    {formatarDataBR(manutencao.proxima_manutencao_prevista)}
                   </span>
                 </div>
               </div>

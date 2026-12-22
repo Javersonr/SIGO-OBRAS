@@ -16,6 +16,7 @@ import {
   semAnexo,
   comAnexoTrocado,
 } from "@/lib/contratacao-anexos";
+import { ajustarCamposDeLista, opcaoDaLista } from "@/lib/opcao-da-lista";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -311,6 +312,10 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
       for (const [k] of CAMPOS_FORM) {
         if (campos[k] && !c[k]) patch[k] = campos[k];
       }
+      // campos de lista: grava a opção como está na lista; o que não existe nela fica em branco
+      const lidos = ajustarCamposDeLista(patch, CAMPOS_FORM);
+      Object.assign(patch, lidos.valores);
+      for (const f of lidos.foraDaLista) delete patch[f.campo];
       if (Array.isArray(r.dependentes) && r.dependentes.length) {
         const atuais = c.dependentes || [];
         if (!atuais.length) {
@@ -366,6 +371,11 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
       await salvar(c.id, patch);
       toast.success("✅ Documentos lidos — confira os dados preenchidos");
       if (r.observacoes) toast.info("IA: " + r.observacoes);
+      if (lidos.foraDaLista.length)
+        toast.warning(
+          "Escolha na lista o que a IA leu diferente das opções: " +
+            lidos.foraDaLista.map((f) => `${f.rotulo} ("${f.valor}")`).join("; ")
+        );
     } catch (e) {
       console.error(e);
       toast.error("IA: " + (e?.message || e));
@@ -556,6 +566,15 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
       toast.error("Documentos obrigatórios faltando: " + st.obrigatoriosFaltando.join(", "));
       return;
     }
+    // o banco só aceita o texto exato da opção (CHECK em funcionario)
+    const lista = ajustarCamposDeLista(sel, CAMPOS_FORM);
+    if (lista.foraDaLista.length) {
+      toast.error(
+        "Escolha uma opção da lista em: " +
+          lista.foraDaLista.map((f) => `${f.rotulo} (está "${f.valor}")`).join("; ")
+      );
+      return;
+    }
     if (!confirm(`Confirmar registro de ${sel.nome_completo}? Isso cria o funcionário no sistema.`))
       return;
     setOcupado("registro");
@@ -583,11 +602,11 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
         titulo_eleitor_zona: sel.titulo_eleitor_zona || null,
         titulo_eleitor_secao: sel.titulo_eleitor_secao || null,
         reservista: sel.reservista || null,
-        estado_civil: sel.estado_civil || null,
-        raca_cor: sel.raca_cor || null,
-        grau_instrucao: sel.grau_instrucao || null,
+        estado_civil: lista.valores.estado_civil || null,
+        raca_cor: lista.valores.raca_cor || null,
+        grau_instrucao: lista.valores.grau_instrucao || null,
         banco_codigo: sel.banco_codigo || null,
-        banco_tipo_conta: sel.banco_tipo_conta || null,
+        banco_tipo_conta: lista.valores.banco_tipo_conta || null,
         banco_agencia: sel.banco_agencia || null,
         banco_conta: sel.banco_conta || null,
         dependentes: sel.dependentes || [],
@@ -869,7 +888,7 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
                         <Label className="text-xs">{rotulo}</Label>
                         {tipo === "select" ? (
                           <Select
-                            value={sel[campo] || ""}
+                            value={opcaoDaLista(sel[campo], opcoes) || ""}
                             onValueChange={(v) => salvar(sel.id, { [campo]: v || null })}
                           >
                             <SelectTrigger className="mt-0.5 h-9">

@@ -7,6 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Calendar, Clock, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { diaCalendario, lerData } from "@/lib/data-calendario";
 
 export default function ConfiguracaoManutencaoModal({ open, onOpenChange, ferramenta, onSave }) {
   const [dados, setDados] = useState({
@@ -39,10 +41,9 @@ export default function ConfiguracaoManutencaoModal({ open, onOpenChange, ferram
       return "";
     }
 
-    const ultima = new Date(dados.ultima_manutencao);
-    const proxima = new Date(ultima);
+    const proxima = lerData(dados.ultima_manutencao);
     proxima.setDate(proxima.getDate() + dados.intervalo_manutencao_dias);
-    return proxima.toISOString().split("T")[0];
+    return diaCalendario(proxima);
   };
 
   const handleSalvar = async () => {
@@ -134,7 +135,7 @@ export default function ConfiguracaoManutencaoModal({ open, onOpenChange, ferram
                       <AlertTriangle className="w-4 h-4" />
                       <span className="text-sm font-medium">Próxima Manutenção:</span>
                       <span className="text-sm font-bold">
-                        {new Date(calcularProximaManutencao()).toLocaleDateString("pt-BR")}
+                        {formatarDataBR(calcularProximaManutencao())}
                       </span>
                     </div>
                   </div>

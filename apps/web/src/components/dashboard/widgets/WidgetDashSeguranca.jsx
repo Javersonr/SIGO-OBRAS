@@ -4,6 +4,7 @@ import { useEmpresa } from "../../../Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Shield, AlertTriangle, Clock, UserCheck, FileWarning, Calendar } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { diasAte, lerData } from "@/lib/data-calendario";
 
 export default function WidgetDashSeguranca({ onDadosCarregados }) {
   const { empresaAtiva } = useEmpresa();
@@ -23,10 +24,6 @@ export default function WidgetDashSeguranca({ onDadosCarregados }) {
       });
 
       const hoje = new Date();
-      const em30Dias = new Date();
-      em30Dias.setDate(em30Dias.getDate() + 30);
-      const em90Dias = new Date();
-      em90Dias.setDate(em90Dias.getDate() + 90);
 
       // Treinamentos/cursos próximos de vencer (data_vencimento nos próximos 30 dias)
       let cursosVencendo = 0,
@@ -39,18 +36,20 @@ export default function WidgetDashSeguranca({ onDadosCarregados }) {
         // ASO (data_aso ou data_exame_admissional)
         const dataAso = f.data_aso || f.data_exame_medico;
         if (dataAso) {
-          const venc = new Date(dataAso);
+          const venc = lerData(dataAso);
           venc.setFullYear(venc.getFullYear() + 1); // ASO anual
-          if (venc < hoje) asoVencido++;
-          else if (venc <= em30Dias) asoVencendo++;
+          const dias = diasAte(venc);
+          if (dias < 0) asoVencido++;
+          else if (dias <= 30) asoVencendo++;
         }
 
         // Contrato de experiência (90 dias após admissão)
         const dataAdmissao = f.data_admissao;
         if (dataAdmissao) {
-          const fim90 = new Date(dataAdmissao);
+          const fim90 = lerData(dataAdmissao);
           fim90.setDate(fim90.getDate() + 90);
-          if (fim90 >= hoje && fim90 <= em90Dias) contratoVencendo90++;
+          const dias = diasAte(fim90);
+          if (dias >= 0 && dias <= 90) contratoVencendo90++;
         }
       });
 
@@ -60,9 +59,9 @@ export default function WidgetDashSeguranca({ onDadosCarregados }) {
         treinamentos = await sigo.entities.Treinamento.filter({ empresa_id: empresaAtiva.id });
         treinamentos.forEach((t) => {
           if (!t.data_vencimento) return;
-          const d = new Date(t.data_vencimento);
-          if (d < hoje) cursosVencidos++;
-          else if (d <= em30Dias) cursosVencendo++;
+          const dias = diasAte(t.data_vencimento);
+          if (dias < 0) cursosVencidos++;
+          else if (dias <= 30) cursosVencendo++;
         });
       } catch {}
 

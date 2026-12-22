@@ -3,6 +3,8 @@ import { safeParseJSON } from "@/lib/json-utils";
 import { resolveStorageUrl } from "@/api/sigoClient";
 import { ehBase44 } from "@/lib/anexo-ref";
 import { escaparHtml, urlSegura } from "@/lib/html-seguro";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { diaDaSemana } from "@/lib/data-calendario";
 
 /**
  * Fotos do diário guardam a referência "bucket/caminho" (ou URL legada):
@@ -62,8 +64,8 @@ export async function gerarRelatorioDiarioPDF(diario, empresaAtiva) {
 
     const info = [
       ["Relatório nº", "1"],
-      ["Data do relatório", new Date(diario.data).toLocaleDateString("pt-BR")],
-      ["Dia da semana", new Date(diario.data).toLocaleDateString("pt-BR", { weekday: "long" })],
+      ["Data do relatório", formatarDataBR(diario.data)],
+      ["Dia da semana", diaDaSemana(diario.data)],
       ["Contrato", diario.numero_contrato || "-"],
       ["Prazo contratual", "-"],
       ["Prazo decorrido", diario.prazo_decorrido || "-"],
@@ -216,7 +218,7 @@ export async function gerarRelatorioDiarioPDF(diario, empresaAtiva) {
     }
 
     doc.save(
-      `RDO_${diario.obra_nome?.replace(/\s/g, "_")}_${new Date(diario.data).toLocaleDateString("pt-BR").replace(/\//g, "-")}.pdf`
+      `RDO_${diario.obra_nome?.replace(/\s/g, "_")}_${formatarDataBR(diario.data).replace(/\//g, "-")}.pdf`
     );
   } catch (error) {
     console.error("Erro ao gerar PDF:", error);
@@ -254,8 +256,8 @@ export async function imprimirDiario(diario, empresaAtiva) {
                     `;
     }
 
-    const dataFormatada = new Date(diario.data).toLocaleDateString("pt-BR");
-    const diaS = new Date(diario.data).toLocaleDateString("pt-BR", { weekday: "long" });
+    const dataFormatada = formatarDataBR(diario.data);
+    const diaS = diaDaSemana(diario.data);
 
     let maoDeObraHTML = "";
     if (diario.mao_de_obra) {

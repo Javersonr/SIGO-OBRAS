@@ -29,6 +29,8 @@ import { ptBR } from "date-fns/locale";
 import ChecklistManagerModal from "./ChecklistManagerModal";
 import InspecaoCampoFormModal from "./InspecaoCampoFormModal";
 import InspecaoCampoDetalheModal from "./InspecaoCampoDetalheModal";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 export default function InspecaoCampoTab({ empresaAtiva }) {
   const [inspecoes, setInspecoes] = useState([]);
@@ -73,7 +75,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
   const handleExportExcel = async () => {
     const XLSX = await import("xlsx");
     const rows = inspecoes.map((i) => ({
-      Data: i.data_inspecao ? format(new Date(i.data_inspecao), "dd/MM/yyyy") : "-",
+      Data: i.data_inspecao ? formatarDataBR(i.data_inspecao) : "-",
       Checklist: i.checklist_nome || "-",
       Local: i.local || "-",
       Responsável: i.responsavel_nome || "-",
@@ -120,7 +122,11 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
         doc.addPage();
         y = 20;
       }
-      doc.text(insp.data_inspecao ? format(new Date(insp.data_inspecao), "dd/MM/yy") : "-", 14, y);
+      doc.text(
+        dataPorExtenso(insp.data_inspecao, { day: "2-digit", month: "2-digit", year: "2-digit" }),
+        14,
+        y
+      );
       doc.text((insp.checklist_nome || "-").substring(0, 20), 50, y);
       doc.text((insp.local || "-").substring(0, 20), 90, y);
       doc.text((insp.responsavel_nome || "-").substring(0, 20), 130, y);

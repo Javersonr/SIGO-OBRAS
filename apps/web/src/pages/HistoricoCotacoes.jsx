@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function HistoricoCotacoes() {
   const navigate = useNavigate();
@@ -329,7 +330,7 @@ export default function HistoricoCotacoes() {
                         {cot.data_limite && (
                           <span className="text-xs text-slate-400 flex items-center gap-1">
                             <Clock className="w-3 h-3" />
-                            Prazo: {format(new Date(cot.data_limite), "dd/MM/yyyy")}
+                            Prazo: {formatarDataBR(cot.data_limite)}
                           </span>
                         )}
                       </div>
@@ -429,7 +430,7 @@ export default function HistoricoCotacoes() {
                       <div className="flex justify-between">
                         <span className="text-slate-500">Prazo:</span>
                         <span className="font-medium">
-                          {format(new Date(selectedCotacao.data_limite), "dd/MM/yyyy")}
+                          {formatarDataBR(selectedCotacao.data_limite)}
                         </span>
                       </div>
                     )}

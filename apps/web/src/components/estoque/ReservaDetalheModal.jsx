@@ -9,6 +9,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function ReservaDetalheModal({ open, onOpenChange, reservas, grupo, onUpdate }) {
   if (!grupo) return null;
@@ -39,13 +40,11 @@ export default function ReservaDetalheModal({ open, onOpenChange, reservas, grup
               <strong>Solicitante:</strong> {grupo.solicitante_nome || "-"}
             </span>
             <span>
-              <strong>Data:</strong>{" "}
-              {grupo.data_reserva ? new Date(grupo.data_reserva).toLocaleDateString("pt-BR") : "-"}
+              <strong>Data:</strong> {grupo.data_reserva ? formatarDataBR(grupo.data_reserva) : "-"}
             </span>
             {grupo.data_necessidade && (
               <span>
-                <strong>Necessidade:</strong>{" "}
-                {new Date(grupo.data_necessidade).toLocaleDateString("pt-BR")}
+                <strong>Necessidade:</strong> {formatarDataBR(grupo.data_necessidade)}
               </span>
             )}
           </div>

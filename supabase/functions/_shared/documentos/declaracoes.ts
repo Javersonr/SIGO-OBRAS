@@ -7,6 +7,7 @@
  * regras é conferida no Vitest (declaracoes-modelos-paridade.test.js): mudou aqui, mude lá.
  * Puro: sem Deno e sem import de URL.
  */
+import { uuidOuNull } from "../conector/entrada.ts";
 import type { CabecalhoLicitacao, EmpresaDocumento, Representante } from "./dados-proposta.ts";
 import { dataPorExtenso } from "./formatos.ts";
 
@@ -190,9 +191,49 @@ export function preencherModelo(
   return { texto: preenchido, sem_valor: semValor, desconhecidas };
 }
 
-export type ItemDeclaracao =
+/** Quem assina: o representante legal (padrão: o campo nem aparece) ou o responsável técnico do quadro técnico. */
+export const ASSINANTES = ["representante", "responsavel_tecnico"] as const;
+
+export interface AssinanteTecnico {
+  assinante?: "responsavel_tecnico";
+  /** Id do profissional (acervo_profissional); sem ele, vale o único RT ativo. */
+  profissionalId?: string;
+}
+
+export type ItemDeclaracao = (
   | { tipo: "modelo"; chave: string }
-  | { tipo: "texto"; titulo: string; texto: string };
+  | { tipo: "texto"; titulo: string; texto: string }
+) &
+  AssinanteTecnico;
+
+/** Um profissional do quadro técnico que pode assinar como responsável técnico. */
+export interface ResponsavelTecnico {
+  id: string;
+  nome: string;
+  registro?: string | null;
+  titulos?: string | null;
+}
+
+/** O bloco de assinatura do RT. O quadro técnico não tem CPF: a variável {cpf} sai em branco para preencher. */
+export function assinaturaDoResponsavelTecnico(p: ResponsavelTecnico): Representante {
+  const limpa = (v: unknown) =>
+    String(v ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const titulos = limpa(p.titulos);
+  const registro = limpa(p.registro);
+  return {
+    nome: limpa(p.nome),
+    cargo: titulos ? `Responsável técnico – ${titulos}` : "Responsável técnico",
+    cpf: "",
+    // "CREA-MG 123" já diz o que é; só o número, não
+    registro: registro && !/\p{L}{3}/u.test(registro) ? `Registro: ${registro}` : registro,
+  };
+}
+
+/** O texto diz que quem declara é o representante legal (os seis modelos padrão dizem)? */
+export const falaEmRepresentanteLegal = (texto: string): boolean =>
+  /representantes?\s+lega(?:l|is)/i.test(texto);
 
 const CHAVE_MODELO = /^[a-z][a-z0-9_]{1,59}$/;
 
@@ -249,15 +290,31 @@ export function validarItensDeclaracao(
   itens.forEach((bruto: unknown, i: number) => {
     const onde = `itens[${i}]`;
     const o = bruto && typeof bruto === "object" && !Array.isArray(bruto) ? bruto : {};
-    const { modelo, titulo, texto } = o as Record<string, unknown>;
+    const { modelo, titulo, texto, assinante, profissional_id } = o as Record<string, unknown>;
     let item: ItemDeclaracao | null = null;
+    const tecnico: AssinanteTecnico = {};
+    if (presente(assinante) && !(ASSINANTES as readonly unknown[]).includes(assinante)) {
+      erros.push(`${onde}.assinante: use ${ASSINANTES.join(" ou ")}`);
+    } else if (assinante === "responsavel_tecnico") {
+      tecnico.assinante = "responsavel_tecnico";
+    }
+    if (presente(profissional_id)) {
+      const profissional = uuidOuNull(profissional_id);
+      if (assinante !== "responsavel_tecnico") {
+        erros.push(`${onde}.profissional_id: só com assinante responsavel_tecnico`);
+      } else if (!profissional) {
+        erros.push(`${onde}.profissional_id: não é um UUID válido`);
+      } else {
+        tecnico.profissionalId = profissional;
+      }
+    }
     if (presente(modelo)) {
       if (presente(titulo) || presente(texto)) {
         erros.push(`${onde}: informe "modelo" OU "titulo" e "texto", não os dois`);
       } else if (typeof modelo !== "string" || !CHAVE_MODELO.test(modelo)) {
         erros.push(`${onde}.modelo: chave inválida`);
       } else {
-        item = { tipo: "modelo", chave: modelo };
+        item = { tipo: "modelo", chave: modelo, ...tecnico };
       }
     } else if (!presente(titulo) && !presente(texto)) {
       erros.push(`${onde}: informe "modelo" ou "titulo" e "texto"`);
@@ -268,7 +325,7 @@ export function validarItensDeclaracao(
       const textoOk = x.length >= 1 && x.length <= LIMITE_TEXTO_DECLARACAO;
       if (!tituloOk) erros.push(`${onde}.titulo: de 1 a ${LIMITE_TITULO_DECLARACAO} caracteres`);
       if (!textoOk) erros.push(`${onde}.texto: de 1 a ${LIMITE_TEXTO_DECLARACAO} caracteres`);
-      if (tituloOk && textoOk) item = { tipo: "texto", titulo: t, texto: x };
+      if (tituloOk && textoOk) item = { tipo: "texto", titulo: t, texto: x, ...tecnico };
     }
     if (!item) return;
     const chave = chaveDoItem(item);

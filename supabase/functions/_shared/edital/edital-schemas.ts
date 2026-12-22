@@ -6,6 +6,7 @@
  * Estrito = todo objeto com additionalProperties:false e TODOS os campos em
  * required; "opcional" é expresso por tipo ["x","null"].
  */
+import { TIPOS_DA_MARCACAO, type MarcacaoExigencia } from "../habilitacao/marcacao-exigencia.ts";
 
 // ─── Tipos do contrato ──────────────────────────────────────────────────────
 
@@ -129,7 +130,7 @@ export interface EditalConsolidado {
     tecnica_profissional: ExigenciaProfissional[];
     economica: ExigenciaEconomica[];
     registros: ExigenciaRegistro[];
-    outros_documentos: { descricao: string; pagina: number | null }[];
+    outros_documentos: ({ descricao: string; pagina: number | null } & MarcacaoExigencia)[];
   };
   itens: {
     lote: string | null;
@@ -215,6 +216,23 @@ function objeto(properties: Record<string, Schema>, d?: string): Schema {
   );
 }
 
+/** Os campos de MarcacaoExigencia, no schema de entrada do conector. */
+const CAMPOS_DA_MARCACAO: Record<string, Schema> = {
+  tipos_documento: lista(
+    { type: "string", enum: [...TIPOS_DA_MARCACAO] },
+    "documentos da biblioteca que comprovam a exigência; vazio se nenhum destes tipos serve"
+  ),
+  declaracao_modelo: texto(
+    "chave do modelo da empresa que cobre a declaração (nao_emprega_menor, fato_impeditivo, me_epp, requisitos_habilitacao, reserva_cargos, elaboracao_independente ou outro cadastrado)"
+  ),
+  declaracao_titulo: texto(
+    "título da declaração quando o edital traz o próprio modelo; use o MESMO título em gerar_declaracoes"
+  ),
+  no_portal: booleano(
+    "true só para declaração marcada no portal da licitação (ex.: Compras.gov.br), sem arquivo"
+  ),
+};
+
 const PAGINA = inteiro("nº n do marcador '=== PÁGINA n ===' onde a informação aparece");
 const DATA = texto("AAAA-MM-DD");
 const HORA = texto("HH:MM (24 h)");
@@ -224,8 +242,10 @@ const dataHora = (d: string) => objeto({ data: DATA, hora: HORA, pagina: PAGINA 
 /**
  * EditalConsolidado / ParcialEdital. semItens=true tira itens e paginas_lidas
  * (a consolidação junta os itens em código para não reescrevê-los no modelo).
+ * conector=true acrescenta a marcação de cada exigência de outros_documentos
+ * (marcacao-exigencia.ts); o schema da ia-processar não muda.
  */
-export function schemaEdital(opts: { semItens?: boolean } = {}): Schema {
+export function schemaEdital(opts: { semItens?: boolean; conector?: boolean } = {}): Schema {
   const props: Record<string, Schema> = {
     orgao: texto("órgão/entidade licitante"),
     cnpj_orgao: texto(),
@@ -324,7 +344,11 @@ export function schemaEdital(opts: { semItens?: boolean } = {}): Schema {
         "registro no CREA/CAU, visto no CREA local, cadastro em concessionária"
       ),
       outros_documentos: lista(
-        objeto({ descricao: textoObrig(), pagina: PAGINA }),
+        objeto({
+          descricao: textoObrig(),
+          pagina: PAGINA,
+          ...(opts.conector ? CAMPOS_DA_MARCACAO : {}),
+        }),
         "demais documentos de habilitação relevantes (balanço, certidões específicas, declarações atípicas)"
       ),
     }),

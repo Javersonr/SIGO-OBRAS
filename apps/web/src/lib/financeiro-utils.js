@@ -6,7 +6,13 @@
  * funções (relatórios, dashboards, importadores) deve importar daqui em
  * vez de acoplar com a pasta /financeiro.
  */
-export { parseData, parseValor, formatCurrency } from "@/components/financeiro/utils";
+export {
+  parseData,
+  parseValor,
+  formatCurrency,
+  formatarDataBR,
+  estaVencido,
+} from "@/components/financeiro/utils";
 
 /**
  * Status financeiro normalizado.

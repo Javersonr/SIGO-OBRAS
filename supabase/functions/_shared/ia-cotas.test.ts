@@ -27,7 +27,7 @@ test("ehAcaoEdital só para as 3 ações de edital", () => {
   assert.equal(ehAcaoEdital("llm"), false);
 });
 
-test("ehAcaoGeral só para as 6 ações da cota geral", () => {
+test("ehAcaoGeral só para as 7 ações da cota geral", () => {
   for (const acao of ["llm", "extrair_documentos", "validar_exames_pcmso"]) {
     assert.equal(ehAcaoGeral(acao), true);
   }
@@ -41,6 +41,7 @@ test("ehAcaoGeral só para as 6 ações da cota geral", () => {
       "financeiro_ler_documento",
       "ler_documento_atestado",
       "ler_documento_certidao",
+      "contabil_sugerir_vinculo",
     ]
   );
   // edital tem cota própria: nunca entra na geral

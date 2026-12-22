@@ -1,4 +1,5 @@
 // Utilitários compartilhados para o módulo financeiro
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 /**
  * Hoje (YYYY-MM-DD) no fuso do navegador. `toISOString()` é UTC: depois das
@@ -11,14 +12,9 @@ export const hojeLocalISO = () => {
 
 /**
  * Data para a tela (DD/MM/AAAA). "2026-09-22" é DATA, sem hora: `new Date()` leria como meia-noite
- * UTC e, no fuso do Brasil, mostraria o dia anterior (21/09).
+ * UTC e, no fuso do Brasil, mostraria o dia anterior (21/09). A leitura certa é a de `lerData`.
  */
-export const formatarDataBR = (valor) => {
-  if (!valor) return "-";
-  const soData = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(valor));
-  if (soData) return `${soData[3]}/${soData[2]}/${soData[1]}`;
-  return new Date(valor).toLocaleDateString("pt-BR");
-};
+export const formatarDataBR = (valor) => dataPorExtenso(valor);
 
 /** Já venceu? Quem vence HOJE ainda não está atrasado; sem vencimento também não. */
 export const estaVencido = (dataVencimento, hoje = hojeLocalISO()) =>

@@ -14,6 +14,7 @@ import {
 import { Truck, Wrench, AlertCircle } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
+import { formatarDataBR, estaVencido } from "@/lib/financeiro-utils";
 
 export default function RelatorioFerramentaisPorCaminhao({ empresaAtiva }) {
   const [dados, setDados] = useState([]);
@@ -222,13 +223,12 @@ export default function RelatorioFerramentaisPorCaminhao({ empresaAtiva }) {
                               {ferr.data_vencimento_laudo ? (
                                 <span
                                   className={
-                                    ferr.data_vencimento_laudo <
-                                    new Date().toISOString().split("T")[0]
+                                    estaVencido(ferr.data_vencimento_laudo)
                                       ? "text-red-600 font-semibold"
                                       : ""
                                   }
                                 >
-                                  {new Date(ferr.data_vencimento_laudo).toLocaleDateString("pt-BR")}
+                                  {formatarDataBR(ferr.data_vencimento_laudo)}
                                 </span>
                               ) : (
                                 <span className="text-slate-400">-</span>

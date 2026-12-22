@@ -18,6 +18,7 @@ import {
   Plus,
 } from "lucide-react";
 import { format } from "date-fns";
+import { estaVencido } from "@/lib/financeiro-utils";
 
 export default function SolicitarEntregaCaminhaoModal({
   open,
@@ -344,9 +345,7 @@ export default function SolicitarEntregaCaminhaoModal({
                                   todasFerramentas.find((f) => f.id === item.ferramenta_id);
                                 if (!fonte) return null;
                                 const temLaudo = fonte.laudo_url || fonte.numero_laudo;
-                                const laudoVencido =
-                                  fonte.data_vencimento_laudo &&
-                                  new Date(fonte.data_vencimento_laudo) < new Date();
+                                const laudoVencido = estaVencido(fonte.data_vencimento_laudo);
                                 return (
                                   <span
                                     className={`text-xs font-medium px-1.5 py-0.5 rounded ${

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   calcularDRE,
   calcularBalanco,
@@ -17,6 +17,8 @@ import {
   abertoNaData,
   saldoContasNaData,
   contaDisponivel,
+  despesasPagas,
+  despesasPorMes,
 } from "./relatorios-financeiros";
 
 // Medição de R$ 1.000 com ISS 5% e INSS 11%: a RPC lança a Receita LÍQUIDA
@@ -415,5 +417,45 @@ describe("parcelas e posição na data-base", () => {
     expect(b.contasPagar).toBe(2000); // parcelas 2 e 3 (a 3 vence em novembro)
     expect(b.saldoContas).toBe(3000); // a parcela 1 saiu em 12/09, antes da data-base
     expect(b.passivoTotal).toBeCloseTo(b.ativoTotal, 2);
+  });
+});
+
+describe("Evolução de Despesas: despesas pagas por mês", () => {
+  const fusoOriginal = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "America/Sao_Paulo"; // o CI roda em UTC, onde a data não recua
+  });
+  afterAll(() => {
+    if (fusoOriginal === undefined) delete process.env.TZ;
+    else process.env.TZ = fusoOriginal;
+  });
+
+  const lancamentos = [
+    { tipo: "despesa", status: "pago", data: "2026-12-01", valor: 100, categoria_id: "c1" },
+    { tipo: "Despesa", status: "Pago", data: "2026-11-30", valor: 50, categoria_id: "c1" },
+    { tipo: "Despesa", status: "Realizado", data: "2027-01-01", valor: 25, numero_documento: "9" },
+    { tipo: "Despesa", status: "pendente", data: "2026-12-10", valor: 999 },
+    { tipo: "Receita", status: "Pago", data: "2026-12-10", valor: 999 },
+  ];
+
+  it("conta a despesa paga com qualquer grafia de tipo e status", () => {
+    expect(despesasPagas(lancamentos).map((t) => t.valor)).toEqual([100, 50, 25]);
+  });
+
+  it("filtra por regime contábil, categoria e período, com o primeiro e o último dia inclusos", () => {
+    expect(despesasPagas(lancamentos, { versao: "contabil" }).map((t) => t.valor)).toEqual([25]);
+    expect(despesasPagas(lancamentos, { categoriaId: "c1" }).map((t) => t.valor)).toEqual([
+      100, 50,
+    ]);
+    const periodo = { dataInicio: "2026-11-30", dataFim: "2026-12-01" };
+    expect(despesasPagas(lancamentos, periodo).map((t) => t.valor)).toEqual([100, 50]);
+  });
+
+  it("despesa do dia 1º fica no próprio mês, e os meses saem em ordem de calendário", () => {
+    expect(despesasPorMes(despesasPagas(lancamentos))).toEqual([
+      ["nov. de 2026", 50],
+      ["dez. de 2026", 100],
+      ["jan. de 2027", 25],
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FileDown, FileSpreadsheet } from "lucide-react";
 import { calcularDRE } from "@/lib/relatorios-financeiros";
+import { formatarDataBR } from "./utils";
 
 export default function DRERelatorio({ transacoes, versao = "real", dataInicio, dataFim }) {
   // antes: custos = despesas com tipo_despesa "material" (coluna inexistente →
@@ -109,7 +110,7 @@ export default function DRERelatorio({ transacoes, versao = "real", dataInicio, 
             <CardTitle>Demonstração do Resultado do Exercício (DRE)</CardTitle>
             <p className="text-sm text-slate-500 mt-1">
               {dataInicio && dataFim
-                ? `Período: ${new Date(dataInicio).toLocaleDateString("pt-BR")} a ${new Date(dataFim).toLocaleDateString("pt-BR")}`
+                ? `Período: ${formatarDataBR(dataInicio)} a ${formatarDataBR(dataFim)}`
                 : "Todos os períodos"}
             </p>
           </div>

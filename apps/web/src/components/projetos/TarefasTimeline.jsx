@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ChevronLeft, ChevronRight, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import EditarTarefas from "./EditarTarefas";
+import { lerData } from "@/lib/data-calendario";
 
 export default function TarefasTimeline({ projetoId, empresaAtiva, usuariosEmpresa }) {
   const [tarefas, setTarefas] = useState([]);
@@ -39,7 +40,7 @@ export default function TarefasTimeline({ projetoId, empresaAtiva, usuariosEmpre
 
     // Ajustar data inicial ao projeto
     if (ordenadas.length > 0 && ordenadas[0].data_inicio) {
-      setDataInicio(new Date(ordenadas[0].data_inicio));
+      setDataInicio(lerData(ordenadas[0].data_inicio));
     }
   };
 
@@ -88,8 +89,8 @@ export default function TarefasTimeline({ projetoId, empresaAtiva, usuariosEmpre
     if (!dataInicio) return { left: 0, width: 0 };
 
     const periodos = getPeriodos();
-    const inicio = new Date(dataInicio);
-    const fim = dataFim ? new Date(dataFim) : new Date(inicio);
+    const inicio = lerData(dataInicio);
+    const fim = dataFim ? lerData(dataFim) : new Date(inicio);
 
     const primeiraData = periodos[0].data;
     const diasDesdeInicio = Math.floor((inicio - primeiraData) / (1000 * 60 * 60 * 24));

@@ -65,6 +65,7 @@ const STATUS_DO_ERRO: Record<CodigoErroEnvio, number> = {
   link_usado: 409,
   faltam_arquivos: 409,
   arquivos_invalidos: 409,
+  ja_virou_obra: 409,
 };
 
 /** Uma frase só para todos os motivos: a página é aberta sem login e não conta o que mudou. */

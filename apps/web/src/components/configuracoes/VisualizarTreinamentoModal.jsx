@@ -6,9 +6,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import { sigo } from "@/api/sigoClient";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const parseInstrutor = (valor) => {
   if (!valor) return null;
@@ -194,17 +193,13 @@ export default function VisualizarTreinamentoModal({ open, onClose, treinamento 
               {dados.data_inicio && (
                 <div>
                   <Label className="text-slate-500 text-xs">Data de Início</Label>
-                  <p className="text-slate-800 mt-1">
-                    {format(new Date(dados.data_inicio), "dd/MM/yyyy", { locale: ptBR })}
-                  </p>
+                  <p className="text-slate-800 mt-1">{formatarDataBR(dados.data_inicio)}</p>
                 </div>
               )}
               {dados.data_fim && (
                 <div>
                   <Label className="text-slate-500 text-xs">Data de Término</Label>
-                  <p className="text-slate-800 mt-1">
-                    {format(new Date(dados.data_fim), "dd/MM/yyyy", { locale: ptBR })}
-                  </p>
+                  <p className="text-slate-800 mt-1">{formatarDataBR(dados.data_fim)}</p>
                 </div>
               )}
               {dados.local && (

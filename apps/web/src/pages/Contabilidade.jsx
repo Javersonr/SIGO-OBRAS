@@ -36,6 +36,8 @@ import AliquotasTab from "@/components/contabilidade/AliquotasTab";
 import IssMunicipiosTab from "@/components/contabilidade/IssMunicipiosTab";
 import RegrasNcmTab from "@/components/contabilidade/RegrasNcmTab";
 import CertificadoTab from "@/components/contabilidade/CertificadoTab";
+import ContabilidadeBase from "@/components/contabilidade/ContabilidadeBase";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 const TIPOS_NFE = {
   NFe_recebida: { label: "NFe Recebida", cor: "bg-blue-100 text-blue-700" },
@@ -253,6 +255,7 @@ export default function Contabilidade() {
         <TabsList>
           <TabsTrigger value="dashboard">Resumo</TabsTrigger>
           <TabsTrigger value="nfes">NFe ({nfes.length})</TabsTrigger>
+          <TabsTrigger value="livros">Livros contábeis</TabsTrigger>
           <TabsTrigger value="config">Configuração</TabsTrigger>
         </TabsList>
 
@@ -314,9 +317,7 @@ export default function Contabilidade() {
                   <TableBody>
                     {resumoMensal.map((r, i) => (
                       <TableRow key={i}>
-                        <TableCell>
-                          {r.mes ? new Date(r.mes).toLocaleDateString("pt-BR") : "—"}
-                        </TableCell>
+                        <TableCell>{r.mes ? formatarDataBR(r.mes) : "—"}</TableCell>
                         <TableCell>
                           <Badge className={TIPOS_NFE[r.tipo]?.cor}>
                             {TIPOS_NFE[r.tipo]?.label || r.tipo}
@@ -465,6 +466,10 @@ export default function Contabilidade() {
               </Table>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="livros" className="pt-4">
+          {tab === "livros" && <ContabilidadeBase empresaAtiva={empresaAtiva} />}
         </TabsContent>
 
         <TabsContent value="config" className="space-y-4 pt-4">

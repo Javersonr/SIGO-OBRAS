@@ -18,6 +18,7 @@ import SheetModalComponent from "@/components/ui/sheet-modal";
 import { toast } from "sonner";
 import { X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 function CampoObrigatorioRow({
   campo,
@@ -660,7 +661,7 @@ export default function MovimentacaoModal({ open, onClose, empresaAtiva, onSave,
       doc.text("Movimentação de Ferramentas", 20, 20);
       doc.setFontSize(10);
       doc.text(`Tipo: ${form.tipo_movimentacao}`, 20, 35);
-      doc.text(`Data: ${new Date(form.data_movimentacao).toLocaleDateString("pt-BR")}`, 20, 45);
+      doc.text(`Data: ${formatarDataBR(form.data_movimentacao)}`, 20, 45);
       let y = 60;
       doc.setFontSize(9);
       doc.text("Código", 20, y);
@@ -1343,9 +1344,7 @@ export default function MovimentacaoModal({ open, onClose, empresaAtiva, onSave,
                                           </td>
                                           <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
                                             {f.data_vencimento_laudo
-                                              ? new Date(
-                                                  f.data_vencimento_laudo
-                                                ).toLocaleDateString("pt-BR")
+                                              ? formatarDataBR(f.data_vencimento_laudo)
                                               : "-"}
                                           </td>
                                           <td className="px-3 py-2 text-slate-600">

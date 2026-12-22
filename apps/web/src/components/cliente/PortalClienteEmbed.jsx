@@ -20,6 +20,7 @@ import { baixarAnexo } from "@/lib/baixar-anexo";
 import RelatorioObra from "@/components/cliente/RelatorioObra";
 import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
+import { dataPorExtenso } from "@/lib/data-calendario";
 
 export default function PortalClienteEmbed({ projetoId, empresaAtiva }) {
   const [loading, setLoading] = useState(true);
@@ -282,7 +283,7 @@ export default function PortalClienteEmbed({ projetoId, empresaAtiva }) {
                         </div>
                         <div className="flex-1">
                           <h4 className="font-semibold text-slate-800">
-                            {new Date(diario.data).toLocaleDateString("pt-BR", {
+                            {dataPorExtenso(diario.data, {
                               weekday: "long",
                               year: "numeric",
                               month: "long",

@@ -26,13 +26,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { format } from "date-fns";
 import VisualizarAutorizacaoFormalModal from "../seguranca/VisualizarAutorizacaoFormalModal";
 import TreinamentoModal from "./TreinamentoModal";
 import SelecionarTreinamentoModal from "./SelecionarTreinamentoModal";
 import OrdenServicoCEMIGModal from "./OrdenServicoCEMIGModal";
 import SalarioInput from "./SalarioInput";
 import EPIListaModelo from "./EPIListaModelo";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function FuncaoModal({
   open,
@@ -632,8 +632,8 @@ export default function FuncaoModal({
                                     {treinamento.data_inicio && treinamento.data_fim && (
                                       <p>
                                         <span className="font-medium">Período:</span>{" "}
-                                        {format(new Date(treinamento.data_inicio), "dd/MM/yyyy")} a{" "}
-                                        {format(new Date(treinamento.data_fim), "dd/MM/yyyy")}
+                                        {formatarDataBR(treinamento.data_inicio)} a{" "}
+                                        {formatarDataBR(treinamento.data_fim)}
                                       </p>
                                     )}
                                   </div>

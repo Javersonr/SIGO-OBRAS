@@ -79,6 +79,7 @@ import ImportarMovimentacoesModal from "../components/estoque/ImportarMovimentac
 import { createPageUrl } from "../utils";
 import { useNavigate } from "react-router-dom";
 import { safeUrl } from "@/lib/safe-url";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function Estoque() {
   const { empresaAtiva, perfil, user, temPermissao } = useEmpresa();
@@ -901,20 +902,14 @@ export default function Estoque() {
                       <TableCell className="font-mono font-semibold text-blue-700">
                         {g.numero || "-"}
                       </TableCell>
-                      <TableCell>
-                        {g.data_reserva
-                          ? new Date(g.data_reserva).toLocaleDateString("pt-BR")
-                          : "-"}
-                      </TableCell>
+                      <TableCell>{g.data_reserva ? formatarDataBR(g.data_reserva) : "-"}</TableCell>
                       <TableCell className="font-medium">{g.projeto_nome || "-"}</TableCell>
                       <TableCell>{g.solicitante_nome || "-"}</TableCell>
                       <TableCell className="text-right">
                         {g._count} {g._count === 1 ? "item" : "itens"}
                       </TableCell>
                       <TableCell>
-                        {g.data_necessidade
-                          ? new Date(g.data_necessidade).toLocaleDateString("pt-BR")
-                          : "-"}
+                        {g.data_necessidade ? formatarDataBR(g.data_necessidade) : "-"}
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -999,9 +994,7 @@ export default function Estoque() {
               <TableBody>
                 {movimentos.map((mov) => (
                   <TableRow key={mov.id}>
-                    <TableCell>
-                      {new Date(mov.data_movimento || mov.created_date).toLocaleDateString("pt-BR")}
-                    </TableCell>
+                    <TableCell>{formatarDataBR(mov.data_movimento || mov.created_date)}</TableCell>
                     <TableCell className="font-medium">{mov.material_descricao}</TableCell>
                     <TableCell>{mov.almoxarifado_nome}</TableCell>
                     <TableCell>
@@ -1234,9 +1227,7 @@ export default function Estoque() {
                 {notasDevolucao.map((nota) => (
                   <TableRow key={nota.id}>
                     <TableCell>
-                      {nota.data_emissao
-                        ? new Date(nota.data_emissao).toLocaleDateString("pt-BR")
-                        : "-"}
+                      {nota.data_emissao ? formatarDataBR(nota.data_emissao) : "-"}
                     </TableCell>
                     <TableCell className="font-medium">{nota.destinatario_nome || "-"}</TableCell>
                     <TableCell>{nota.almoxarifado_nome || "-"}</TableCell>

@@ -37,6 +37,8 @@ import { Calendar, Download, Filter, AlertTriangle, MapPin } from "lucide-react"
 import { toast } from "sonner";
 import RelatorioFuncao from "./RelatorioFuncao";
 import AlertasConformidadeFerramental from "./AlertasConformidadeFerramental";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { diasAte, noPeriodo } from "@/lib/data-calendario";
 
 const COLORS = [
   "#f59e0b",
@@ -81,19 +83,9 @@ export default function RelatorioFerramental({
       ferrFiltradas = ferrFiltradas.filter((f) => f.localizacao === filterLocalizacao);
     }
 
-    let movFiltradas = movimentacoes;
-    if (dataInicio) {
-      movFiltradas = movFiltradas.filter((m) => {
-        const data = m.data_movimentacao || m.created_date;
-        return new Date(data) >= new Date(dataInicio);
-      });
-    }
-    if (dataFim) {
-      movFiltradas = movFiltradas.filter((m) => {
-        const data = m.data_movimentacao || m.created_date;
-        return new Date(data) <= new Date(dataFim);
-      });
-    }
+    const movFiltradas = movimentacoes.filter((m) =>
+      noPeriodo(m.data_movimentacao || m.created_date, dataInicio, dataFim)
+    );
 
     return { ferrFiltradas, movFiltradas };
   }, [ferramentas, movimentacoes, filterTipo, filterLocalizacao, dataInicio, dataFim]);
@@ -128,14 +120,10 @@ export default function RelatorioFerramental({
 
   // 3. Ferramentas com vencimento próximo (próximos 30 dias)
   const ferramentasVencimento = useMemo(() => {
-    const hoje = new Date();
-    const em30dias = new Date(hoje.getTime() + 30 * 24 * 60 * 60 * 1000);
-
     return dadosFiltrados.ferrFiltradas
       .filter((f) => {
-        if (!f.data_vencimento_laudo) return false;
-        const dataVenc = new Date(f.data_vencimento_laudo);
-        return dataVenc >= hoje && dataVenc <= em30dias;
+        const dias = diasAte(f.data_vencimento_laudo);
+        return dias !== null && dias >= 0 && dias <= 30;
       })
       .sort((a, b) => new Date(a.data_vencimento_laudo) - new Date(b.data_vencimento_laudo));
   }, [dadosFiltrados]);
@@ -527,9 +515,7 @@ export default function RelatorioFerramental({
                     </TableHeader>
                     <TableBody>
                       {ferramentasVencimento.map((f) => {
-                        const diasRestantes = Math.ceil(
-                          (new Date(f.data_vencimento_laudo) - new Date()) / (1000 * 60 * 60 * 24)
-                        );
+                        const diasRestantes = diasAte(f.data_vencimento_laudo);
                         const urgente = diasRestantes <= 7;
 
                         return (
@@ -540,9 +526,7 @@ export default function RelatorioFerramental({
                             <TableCell>
                               <div className="flex items-center gap-2">
                                 <Calendar className="w-4 h-4 text-slate-400" />
-                                <span>
-                                  {new Date(f.data_vencimento_laudo).toLocaleDateString("pt-BR")}
-                                </span>
+                                <span>{formatarDataBR(f.data_vencimento_laudo)}</span>
                                 <Badge
                                   className={
                                     urgente
@@ -626,9 +610,7 @@ export default function RelatorioFerramental({
                               +{mov.quantidade || 1}
                             </Badge>
                             <p className="text-xs text-slate-500 mt-1">
-                              {new Date(
-                                mov.data_movimentacao || mov.created_date
-                              ).toLocaleDateString("pt-BR")}
+                              {formatarDataBR(mov.data_movimentacao || mov.created_date)}
                             </p>
                           </div>
                         </div>

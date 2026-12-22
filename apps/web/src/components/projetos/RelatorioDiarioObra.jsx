@@ -40,6 +40,8 @@ import {
 import jsPDF from "jspdf";
 import * as XLSX from "xlsx";
 import { safeParseJSON } from "@/lib/json-utils";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { dataPorExtenso, diaDaSemana, lerData } from "@/lib/data-calendario";
 
 const CORES = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
 
@@ -85,7 +87,7 @@ export default function RelatorioDiarioObra({
       .slice()
       .reverse()
       .map((d) => ({
-        data: new Date(d.data).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }),
+        data: dataPorExtenso(d.data, { day: "2-digit", month: "2-digit" }),
         trabalhadores: parseJSON(d.mao_de_obra, []).reduce((s, m) => s + (m.quantidade || 0), 0),
         fotos: parseJSON(d.fotos, []).length,
         problemas: d.problemas ? 1 : 0,
@@ -119,7 +121,7 @@ export default function RelatorioDiarioObra({
   const dadosOcorrencias = useMemo(() => {
     const semanas = {};
     diariosFiltrados.forEach((d) => {
-      const dt = new Date(d.data);
+      const dt = lerData(d.data);
       const semana = `S${Math.ceil(dt.getDate() / 7)}/${dt.getMonth() + 1}`;
       if (!semanas[semana]) semanas[semana] = { semana, total: 0, problemas: 0 };
       semanas[semana].total++;
@@ -186,7 +188,7 @@ export default function RelatorioDiarioObra({
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(10);
-      const dataFmt = new Date(d.data).toLocaleDateString("pt-BR", {
+      const dataFmt = dataPorExtenso(d.data, {
         weekday: "short",
         day: "2-digit",
         month: "2-digit",
@@ -234,8 +236,8 @@ export default function RelatorioDiarioObra({
     const rows = diariosFiltrados.map((d) => {
       const mo = parseJSON(d.mao_de_obra, []);
       return {
-        Data: new Date(d.data).toLocaleDateString("pt-BR"),
-        "Dia Semana": new Date(d.data).toLocaleDateString("pt-BR", { weekday: "long" }),
+        Data: formatarDataBR(d.data),
+        "Dia Semana": diaDaSemana(d.data),
         Clima: d.clima || "",
         "Temperatura (°C)": d.temperatura || "",
         "Horário Início": d.horario_inicio || "",
@@ -564,7 +566,7 @@ export default function RelatorioDiarioObra({
                       return (
                         <tr key={d.id} className="border-b hover:bg-slate-50 transition-colors">
                           <td className="p-3 whitespace-nowrap font-medium">
-                            {new Date(d.data).toLocaleDateString("pt-BR", {
+                            {dataPorExtenso(d.data, {
                               day: "2-digit",
                               month: "2-digit",
                               year: "2-digit",
