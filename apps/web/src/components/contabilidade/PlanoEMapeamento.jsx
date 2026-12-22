@@ -12,7 +12,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBRL } from "@/lib/formatters";
-import { planoModeloConstrutora, validarPlano, codigoDoPai } from "@/lib/contabil/plano-modelo";
+import {
+  CONTAS_TRANSITORIAS,
+  codigoDoPai,
+  contasQueFaltam,
+  planoModeloConstrutora,
+  validarPlano,
+} from "@/lib/contabil/plano-modelo";
 import { NATUREZAS, naturezaDevedora } from "@/lib/contabil/relatorios";
 import { centavos, reais } from "@/lib/contabil/dinheiro";
 import {
@@ -20,6 +26,8 @@ import {
   salvarMapaCategoria,
   salvarMapaBanco,
   gravarAbertura,
+  desfazerAbertura,
+  definirContaDaFuncao,
 } from "@/lib/contabil/dados";
 
 const REGRAS = {
@@ -66,7 +74,7 @@ export function lerPlanoColado(texto) {
   return { contas, erros };
 }
 
-function SeletorConta({ contas, valor, onChange, disabled, id }) {
+function SeletorConta({ contas, valor, onChange, disabled, id, vazio }) {
   return (
     <select
       id={id}
@@ -75,7 +83,7 @@ function SeletorConta({ contas, valor, onChange, disabled, id }) {
       disabled={disabled}
       onChange={(e) => onChange(e.target.value || null)}
     >
-      <option value="">— sem conta (vai para "a classificar") —</option>
+      <option value="">{vazio || '— sem conta (vai para "a classificar") —'}</option>
       {contas.map((c) => (
         <option key={c.id} value={c.id}>
           {c.codigo} · {c.nome}
@@ -90,6 +98,7 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
   const [errosImport, setErrosImport] = useState([]);
   const [dataAbertura, setDataAbertura] = useState(`${new Date().getFullYear()}-01-01`);
   const [saldos, setSaldos] = useState({});
+  const [motivoAbertura, setMotivoAbertura] = useState("");
 
   const analiticas = useMemo(
     () => (base?.contas || []).filter((c) => c.tipo === "analitica" && c.ativo),
@@ -98,10 +107,13 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
   const patrimoniais = useMemo(
     () =>
       analiticas.filter(
-        (c) => ["ativo", "passivo", "patrimonio_liquido"].includes(c.natureza) && !c.funcao
+        (c) =>
+          ["ativo", "passivo", "patrimonio_liquido"].includes(c.natureza) &&
+          !CONTAS_TRANSITORIAS.includes(c.funcao)
       ),
     [analiticas]
   );
+  const novas = useMemo(() => (base?.contas?.length ? contasQueFaltam(base.contas) : []), [base]);
   if (!base) return null;
 
   const usarModelo = () =>
@@ -113,15 +125,14 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
   const importarColado = () => {
     const { contas, erros } = lerPlanoColado(colado);
     // quem importa o plano do contador mantém as contas de apoio do sistema
-    const apoio = planoModeloConstrutora().filter((c) => c.funcao);
-    const jaTem = new Set((base.contas || []).filter((c) => c.funcao).map((c) => c.funcao));
-    const faltam = apoio.filter(
-      (c) => !jaTem.has(c.funcao) && !contas.some((x) => x.codigo === c.codigo)
-    );
-    const todos = [...contas, ...faltam.map((c) => ({ ...c, codigo_pai: null }))];
+    const depois = new Map((base.contas || []).map((c) => [c.codigo, c]));
+    for (const c of contas) {
+      depois.set(c.codigo, { ...c, funcao: depois.get(c.codigo)?.funcao ?? null });
+    }
+    const todos = [...contas, ...contasQueFaltam([...depois.values()])];
     const problemas = [
       ...erros,
-      ...validarPlano(todos).filter((e) => !e.includes("conta de apoio") || jaTem.size === 0),
+      ...validarPlano(todos).filter((e) => !e.includes("conta de apoio")),
     ];
     setErrosImport(problemas);
     if (problemas.length === 0 && contas.length > 0) {
@@ -185,15 +196,50 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
               </Button>
             </div>
           )}
-          {!base.planoCompleto && base.contas.length > 0 && (
-            <p className="text-sm text-amber-700">
-              Faltam as contas de apoio do sistema (pendente de documentação e contas a
-              classificar).{" "}
-              <button type="button" className="underline" onClick={usarModelo}>
-                Acrescentar pelo modelo
-              </button>
-            </p>
+          {novas.length > 0 && (
+            <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p>
+                Faltam {novas.length} conta(s) que o sistema usa:{" "}
+                {novas.map((c) => c.nome).join(", ")}. As contas que você já tem não mudam.
+              </p>
+              <Button
+                size="sm"
+                disabled={ocupado}
+                onClick={() =>
+                  executar(() => importarPlano(empresaId, novas), "Contas acrescentadas.")
+                }
+              >
+                Acrescentar as contas que faltam
+              </Button>
+            </div>
           )}
+          {novas.length === 0 &&
+            base.contas.length > 0 &&
+            [
+              ["fornecedores", "passivo", "Qual conta é a de Fornecedores a pagar?"],
+              ["clientes", "ativo", "Qual conta é a de Clientes a receber?"],
+            ]
+              .filter(([funcao]) => base.funcoesQueFaltam.includes(funcao))
+              .map(([funcao, natureza, pergunta]) => (
+                <div key={funcao} className="space-y-1">
+                  <label className="text-sm font-medium" htmlFor={`funcao-${funcao}`}>
+                    {pergunta}
+                  </label>
+                  <SeletorConta
+                    id={`funcao-${funcao}`}
+                    vazio="Escolha a conta"
+                    contas={analiticas.filter((c) => c.natureza === natureza && !c.funcao)}
+                    disabled={ocupado}
+                    onChange={(contaId) =>
+                      contaId &&
+                      executar(
+                        () => definirContaDaFuncao(empresaId, funcao, contaId),
+                        "Conta definida."
+                      )
+                    }
+                  />
+                </div>
+              ))}
 
           <details>
             <summary className="cursor-pointer text-sm font-medium">
@@ -275,8 +321,9 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
             <CardContent>
               <p className="mb-3 text-sm text-slate-600">
                 Diga em qual conta cada categoria é lançada e que documento ela exige. Folha,
-                impostos e tarifas bancárias normalmente aceitam outro documento; transferências e
-                empréstimos não exigem.
+                impostos e tarifas bancárias normalmente aceitam outro documento; empréstimos,
+                aportes e rendimentos de aplicação não exigem. Receita de obra ou de venda exige
+                nota: é a nota que lança a receita.
               </p>
               <Table>
                 <TableHeader>
@@ -290,9 +337,7 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
                   {base.categorias.map((cat) => {
                     const mapa = base.mapaCategorias.find((m) => m.categoria_id === cat.id);
                     const natureza = cat.tipo === "Receita" ? "receita" : "despesa";
-                    const regra =
-                      mapa?.regra_documento ||
-                      (cat.tipo === "Receita" ? "nao_exige" : "exige_nota");
+                    const regra = mapa?.regra_documento || "exige_nota";
                     const opcoes = analiticas.filter(
                       (c) =>
                         c.natureza === natureza ||
@@ -395,56 +440,101 @@ export default function PlanoEMapeamento({ empresaId, base, executar, ocupado })
               <CardTitle className="text-base">Saldos de abertura</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <p className="text-sm text-slate-600">
-                Digite os saldos do último balanço (ex.: 31/12 do ano anterior). O total do ativo
-                tem de ser igual ao do passivo mais o patrimônio líquido. Grave uma vez só: para
-                corrigir depois, lance a diferença.
-              </p>
-              <div className="flex items-center gap-2">
-                <label className="text-sm" htmlFor="data-abertura">
-                  Data da abertura
-                </label>
-                <Input
-                  id="data-abertura"
-                  type="date"
-                  className="w-44"
-                  value={dataAbertura}
-                  onChange={(e) => setDataAbertura(e.target.value)}
-                />
-              </div>
-              <div className="max-h-80 overflow-auto rounded-md border">
-                <Table>
-                  <TableBody>
-                    {patrimoniais.map((c) => (
-                      <TableRow key={c.id}>
-                        <TableCell className="font-mono text-xs">{c.codigo}</TableCell>
-                        <TableCell>
-                          {c.nome}{" "}
-                          <span className="text-xs text-slate-500">({NATUREZAS[c.natureza]})</span>
-                        </TableCell>
-                        <TableCell className="w-44">
-                          <Input
-                            inputMode="decimal"
-                            placeholder="0,00"
-                            aria-label={`Saldo de ${c.nome}`}
-                            value={saldos[c.id] || ""}
-                            onChange={(e) => setSaldos((s) => ({ ...s, [c.id]: e.target.value }))}
-                          />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <p className={`text-sm ${aberturaFecha ? "text-emerald-700" : "text-slate-600"}`}>
-                Ativo: {formatBRL(reais(totais.debito))} · Passivo + PL:{" "}
-                {formatBRL(reais(totais.credito))}
-                {totais.debito !== totais.credito &&
-                  ` · Diferença: ${formatBRL(reais(Math.abs(totais.debito - totais.credito)))}`}
-              </p>
-              <Button disabled={ocupado || !aberturaFecha || !dataAbertura} onClick={gravarSaldos}>
-                Gravar saldos de abertura
-              </Button>
+              {base.abertura ? (
+                <>
+                  <p className="text-sm text-slate-600">
+                    Saldos gravados com data de{" "}
+                    {String(base.abertura.data).slice(0, 10).split("-").reverse().join("/")}. Se
+                    houver erro, desfaça e digite de novo: o sistema estorna os saldos e guarda o
+                    motivo. Só dá para desfazer com todos os meses abertos.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Input
+                      className="max-w-md"
+                      placeholder="Motivo para desfazer"
+                      aria-label="Motivo para desfazer os saldos de abertura"
+                      value={motivoAbertura}
+                      onChange={(e) => setMotivoAbertura(e.target.value)}
+                    />
+                    <Button
+                      variant="outline"
+                      disabled={ocupado || motivoAbertura.trim().length < 10}
+                      onClick={() =>
+                        executar(
+                          () =>
+                            desfazerAbertura(empresaId, motivoAbertura.trim()).then(() =>
+                              setMotivoAbertura("")
+                            ),
+                          "Saldos de abertura desfeitos."
+                        )
+                      }
+                    >
+                      Desfazer saldos de abertura
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm text-slate-600">
+                    Digite os saldos do último balanço (ex.: 31/12 do ano anterior). O total do
+                    ativo tem de ser igual ao do passivo mais o patrimônio líquido. A data é o
+                    primeiro dia da contabilidade: nota emitida antes dela não vira custo nem
+                    receita, porque já está no balanço.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm" htmlFor="data-abertura">
+                      Data da abertura
+                    </label>
+                    <Input
+                      id="data-abertura"
+                      type="date"
+                      className="w-44"
+                      value={dataAbertura}
+                      onChange={(e) => setDataAbertura(e.target.value)}
+                    />
+                  </div>
+                  <div className="max-h-80 overflow-auto rounded-md border">
+                    <Table>
+                      <TableBody>
+                        {patrimoniais.map((c) => (
+                          <TableRow key={c.id}>
+                            <TableCell className="font-mono text-xs">{c.codigo}</TableCell>
+                            <TableCell>
+                              {c.nome}{" "}
+                              <span className="text-xs text-slate-500">
+                                ({NATUREZAS[c.natureza]})
+                              </span>
+                            </TableCell>
+                            <TableCell className="w-44">
+                              <Input
+                                inputMode="decimal"
+                                placeholder="0,00"
+                                aria-label={`Saldo de ${c.nome}`}
+                                value={saldos[c.id] || ""}
+                                onChange={(e) =>
+                                  setSaldos((s) => ({ ...s, [c.id]: e.target.value }))
+                                }
+                              />
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <p className={`text-sm ${aberturaFecha ? "text-emerald-700" : "text-slate-600"}`}>
+                    Ativo: {formatBRL(reais(totais.debito))} · Passivo + PL:{" "}
+                    {formatBRL(reais(totais.credito))}
+                    {totais.debito !== totais.credito &&
+                      ` · Diferença: ${formatBRL(reais(Math.abs(totais.debito - totais.credito)))}`}
+                  </p>
+                  <Button
+                    disabled={ocupado || !aberturaFecha || !dataAbertura}
+                    onClick={gravarSaldos}
+                  >
+                    Gravar saldos de abertura
+                  </Button>
+                </>
+              )}
             </CardContent>
           </Card>
         </>

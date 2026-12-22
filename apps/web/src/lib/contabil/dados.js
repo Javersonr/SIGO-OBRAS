@@ -2,15 +2,29 @@
 // backend; todo cálculo fica nas funções puras ao lado.
 
 import { sigo, supabase } from "@/api/sigoClient";
-import { montarDesejados, resumoDoMes } from "./montagem";
+import { montarDesejados, resumoDoMes, exigirLigacaoDosAnexos, soTemAnexo } from "./montagem";
 import { planejarSincronizacao } from "./sincronizacao";
 import { chaveDoEvento, ORIGEM_TRANSACAO } from "./eventos";
+import {
+  ORIGEM_NOTA,
+  TIPOS_DE_NOTA,
+  casarRecebimentos,
+  classificacaoDaNota,
+  consumoDasNotas,
+  direcaoDaNota,
+  notaLancavel,
+  notaValida,
+  saldoDasNotas,
+} from "./competencia";
+import { FUNCOES_OBRIGATORIAS } from "./plano-modelo";
 import { casarDocumentos } from "./documentos";
 import { soDigitos } from "./dinheiro";
 
 const PAGINA = 1000;
 const LOTE_IDS = 100;
 const LOTE_GRAVAR = 150;
+const COLUNAS_NOTA =
+  "id,transacao_id,tipo,numero,chave_nfe,emit_cnpj,emit_nome,dest_cnpj,dest_nome,valor_total,data_emissao,natureza_operacao,status,origem_captura,deleted_at";
 
 // O PostgREST devolve no máximo 1000 linhas por pedido: busca até acabar.
 async function tudo(montar) {
@@ -56,7 +70,26 @@ function somarDias(data, dias) {
   return new Date(Date.UTC(a, m - 1, d + dias)).toISOString().slice(0, 10);
 }
 
-// A migração 0193 já foi aplicada neste banco?
+// Saldos de abertura que estão valendo (abertura estornada não conta).
+async function aberturaVigente(empresaId) {
+  const { data, error } = await supabase
+    .from("contabil_lancamento")
+    .select("id,data")
+    .eq("empresa_id", empresaId)
+    .eq("tipo", "abertura");
+  if (error) throw error;
+  if (!data?.length) return null;
+  const estornos = await porIds(
+    "contabil_lancamento",
+    "estorna_id",
+    data.map((l) => l.id),
+    "id,estorna_id"
+  );
+  const estornadas = new Set(estornos.map((e) => e.estorna_id));
+  return data.find((l) => !estornadas.has(l.id)) || null;
+}
+
+// As migrações 0193 e 0194 já foram aplicadas neste banco?
 export function moduloNaoInstalado(erro) {
   const texto = `${erro?.code || ""} ${erro?.message || ""}`;
   return /PGRST205|42P01|42703|PGRST204|does not exist|Could not find/i.test(texto);
@@ -67,7 +100,7 @@ export async function carregarBase(empresaId) {
     const q = supabase.from(tabela).select("*").eq("empresa_id", empresaId);
     return ordem ? q.order(ordem) : q.order("id");
   };
-  const [contas, mapaCategorias, mapaBancos, periodos, categorias, bancos, config] =
+  const [contas, mapaCategorias, mapaBancos, periodos, categorias, bancos, config, abertura] =
     await Promise.all([
       tudo(daEmpresa("contabil_plano_conta", "codigo")),
       tudo(daEmpresa("contabil_mapa_categoria")),
@@ -94,6 +127,7 @@ export async function carregarBase(empresaId) {
         .select("id,contabilidade_ativa")
         .eq("empresa_id", empresaId)
         .maybeSingle(),
+      aberturaVigente(empresaId),
     ]);
   if (config.error) throw config.error;
 
@@ -120,12 +154,9 @@ export async function carregarBase(empresaId) {
     categorias,
     bancos,
     ativa: config.data?.contabilidade_ativa === true,
-    planoCompleto: [
-      "pendente_documentacao",
-      "despesa_a_classificar",
-      "receita_a_classificar",
-      "disponivel_a_classificar",
-    ].every((f) => funcoes[f]),
+    abertura,
+    funcoesQueFaltam: FUNCOES_OBRIGATORIAS.filter((f) => !funcoes[f]),
+    planoCompleto: FUNCOES_OBRIGATORIAS.every((f) => funcoes[f]),
   };
 }
 
@@ -164,17 +195,12 @@ export async function carregarMes(empresaId, mes, base) {
   const idsFornecedor = [...new Set(transacoes.map((t) => t.fornecedor_id).filter(Boolean))];
   const idsCliente = [...new Set(transacoes.map((t) => t.cliente_id).filter(Boolean))];
 
-  const [fornecedores, clientes, anexos, notasDasTx, eventosDoMes, eventosDasTx, notasJanela] =
-    await Promise.all([
+  const [fornecedores, clientes, anexos, notasDasTx, eventosDoMes, notasJanela] = await Promise.all(
+    [
       porIds("fornecedor", "id", idsFornecedor, "id,cnpj"),
-      porIds("cliente", "id", idsCliente, "id,cnpj").catch(() => []),
+      porIds("cliente", "id", idsCliente, "id,documento"),
       porIds("transacao_anexo", "transacao_id", idsTx, "id,transacao_id,tipo,nome,deleted_at"),
-      porIds(
-        "nota_fiscal_eletronica",
-        "transacao_id",
-        idsTx,
-        "id,transacao_id,tipo,numero,emit_cnpj,emit_nome,valor_total,data_emissao,status,deleted_at"
-      ),
+      porIds("nota_fiscal_eletronica", "transacao_id", idsTx, COLUNAS_NOTA),
       tudo(() =>
         supabase
           .from("contabil_evento")
@@ -184,39 +210,112 @@ export async function carregarMes(empresaId, mes, base) {
           .lte("data", fim)
           .order("id")
       ),
-      porIds("contabil_evento", "origem_id", [...idsTx, ...transferencias.map((t) => t.id)]),
       tudo(() =>
         supabase
           .from("nota_fiscal_eletronica")
-          .select(
-            "id,transacao_id,tipo,numero,chave_nfe,emit_cnpj,emit_nome,valor_total,data_emissao,status,origem_captura"
-          )
+          .select(COLUNAS_NOTA)
           .eq("empresa_id", empresaId)
-          .in("tipo", ["NFe_recebida", "NFSe_recebida"])
+          .in("tipo", TIPOS_DE_NOTA)
           .is("deleted_at", null)
           .gte("data_emissao", somarDias(inicio, -120))
           .lte("data_emissao", somarDias(fim, 10))
           .order("id")
       ),
-    ]);
+    ]
+  );
 
-  const eventos = [...new Map([...eventosDoMes, ...eventosDasTx].map((e) => [e.id, e])).values()];
+  const noMes = (n) => {
+    const d = String(n.data_emissao || "").slice(0, 10);
+    return d >= inicio && d <= fim;
+  };
+  const notasDoMes = notasJanela.filter(noMes);
+  // eventos que mudaram de mês também precisam ser vistos aqui
+  const eventosPorOrigem = await porIds("contabil_evento", "origem_id", [
+    ...idsTx,
+    ...transferencias.map((t) => t.id),
+    ...notasDoMes.map((n) => n.id),
+  ]);
+  const eventos = [
+    ...new Map([...eventosDoMes, ...eventosPorOrigem].map((e) => [e.id, e])).values(),
+  ];
   const idsEvento = eventos.map((e) => e.id);
-  const [partidas, vinculos, justificativas] = await Promise.all([
+
+  // Vínculos do mês e os de qualquer mês que usem as notas da janela (parcelas)
+  const [partidas, vinculos, justificativas, vinculosDasNotas] = await Promise.all([
     porIds("contabil_partida_v", "evento_id", idsEvento),
     porIds("contabil_vinculo_documento", "evento_id", idsEvento),
     porIds("contabil_pendencia_justificativa", "evento_id", idsEvento),
+    porIds(
+      "contabil_vinculo_documento",
+      "nota_id",
+      notasJanela.map((n) => n.id),
+      "id,evento_id,nota_id,valor"
+    ),
   ]);
 
+  const notaPorId = new Map([...notasJanela, ...notasDasTx].map((n) => [n.id, n]));
   const eventoPorId = new Map(eventos.map((e) => [e.id, e]));
-  const notaPorId = new Map(notasJanela.map((n) => [n.id, n]));
+  const [notasAntigas, eventosDeFora] = await Promise.all([
+    porIds(
+      "nota_fiscal_eletronica",
+      "id",
+      [...new Set(vinculos.map((v) => v.nota_id).filter((id) => id && !notaPorId.has(id)))],
+      COLUNAS_NOTA
+    ),
+    porIds(
+      "contabil_evento",
+      "id",
+      [...new Set(vinculosDasNotas.map((v) => v.evento_id))].filter((id) => !eventoPorId.has(id)),
+      "id,origem,origem_id,removido"
+    ),
+  ]);
+  for (const n of notasAntigas) notaPorId.set(n.id, n);
+  const eventoDoVinculo = new Map([...eventosDeFora, ...eventos].map((e) => [e.id, e]));
+  const vinculosAtivos = vinculosDasNotas
+    .map((v) => ({ ...v, evento: eventoDoVinculo.get(v.evento_id) }))
+    .filter((v) => v.evento && !v.evento.removido)
+    .map((v) => ({ nota_id: v.nota_id, valor: v.valor, origem_id: v.evento.origem_id }));
+
+  // Movimentos ligados às notas: dão a categoria, o centro de custo e a obra delas
+  const [movimentos, tratamentos] = await Promise.all([
+    porIds(
+      "transacao_financeira",
+      "id",
+      [
+        ...new Set([
+          ...notasJanela.map((n) => n.transacao_id).filter(Boolean),
+          ...vinculosAtivos.map((v) => v.origem_id),
+        ]),
+      ],
+      "id,tipo,status,valor,categoria_id,centro_custo_id,projeto_id,deleted_at"
+    ),
+    porIds("contabil_nota_tratamento", "nota_id", [...notaPorId.keys()]),
+  ]);
+  const movimentoPorId = new Map(
+    movimentos.filter((m) => !m.deleted_at && m.status !== "Cancelado").map((m) => [m.id, m])
+  );
+  const tratamentoPorNota = new Map(tratamentos.map((t) => [t.nota_id, t]));
+  const consumo = consumoDasNotas(notasJanela, vinculosAtivos, movimentoPorId);
+  const consumoPorNota = agrupar(consumo, "nota_id");
+  const notasALancar = notasDoMes.map((nota) => {
+    const tipo = direcaoDaNota(nota) === "despesa" ? "Despesa" : "Receita";
+    const ligados = (consumoPorNota.get(nota.id) || [])
+      .map((c) => movimentoPorId.get(c.origem_id))
+      .filter((m) => m && m.tipo === tipo);
+    return { nota, classificacao: classificacaoDaNota(ligados, tratamentoPorNota.get(nota.id)) };
+  });
+
   const vinculosPorChave = new Map();
   for (const v of vinculos) {
     const e = eventoPorId.get(v.evento_id);
-    if (!e) continue;
+    const nota = notaPorId.get(v.nota_id);
+    if (!e || (nota && !notaValida(nota))) continue; // nota cancelada não comprova nada
     const k = chaveDoEvento(e);
     if (!vinculosPorChave.has(k)) vinculosPorChave.set(k, []);
-    vinculosPorChave.get(k).push({ ...v, emit_cnpj: notaPorId.get(v.nota_id)?.emit_cnpj ?? null });
+    vinculosPorChave.get(k).push({
+      ...v,
+      emit_cnpj: (e.tipo === "receita" ? nota?.dest_cnpj : nota?.emit_cnpj) ?? null,
+    });
   }
   const justificados = new Set(
     justificativas
@@ -224,14 +323,13 @@ export async function carregarMes(empresaId, mes, base) {
       .filter(Boolean)
       .map(chaveDoEvento)
   );
-  const notasValidas = (n) =>
-    !n.deleted_at && n.status !== "Cancelada" && n.status !== "Inutilizada";
 
-  const desejados = montarDesejados({
+  const calculados = montarDesejados({
     transacoes,
     transferencias,
+    notas: notasALancar,
     cnpjPorFornecedor: new Map(fornecedores.map((f) => [f.id, f.cnpj])),
-    cnpjPorCliente: new Map(clientes.map((c) => [c.id, c.cnpj])),
+    cnpjPorCliente: new Map(clientes.map((c) => [c.id, c.documento])),
     mapas: base.mapas,
     regraDaCategoria: base.regraDaCategoria,
     vinculosPorChave,
@@ -239,8 +337,16 @@ export async function carregarMes(empresaId, mes, base) {
       anexos.filter((a) => !a.deleted_at),
       "transacao_id"
     ),
-    notasPorTransacao: agrupar(notasDasTx.filter(notasValidas), "transacao_id"),
+    notasPorTransacao: agrupar(notasDasTx.filter(notaValida), "transacao_id"),
+    notaPorId,
+    tratamentoPorNota,
+    destinoPorChave: new Map(
+      eventos
+        .filter((e) => e.recebimento_destino)
+        .map((e) => [chaveDoEvento(e), e.recebimento_destino])
+    ),
     justificados,
+    dataAbertura: base.abertura?.data ?? null,
   });
 
   const partidasPorEvento = agrupar(partidas, "evento_id");
@@ -248,11 +354,21 @@ export async function carregarMes(empresaId, mes, base) {
 
   // Sugestões de nota para o que ainda está sem documento
   const eventoPorChave = new Map(eventos.map((e) => [chaveDoEvento(e), e]));
-  const pendentes = desejados
-    .filter((d) => d.situacao === "sem_documento" && d.evento.tipo === "despesa")
-    .map((d) => ({ ...d.evento, id: chaveDoEvento(d.evento) }));
-  const notasLivres = notasJanela.filter((n) => notasValidas(n) && !n.transacao_id);
-  const { sugestoes, notasSemPagamento } = casarDocumentos(pendentes, notasLivres, vinculos);
+  const semNota = (tipo) =>
+    calculados
+      .filter((d) => d.evento.tipo === tipo)
+      .filter((d) => d.situacao === "sem_documento" || soTemAnexo(d))
+      .map((d) => ({ ...d.evento, id: chaveDoEvento(d.evento) }));
+  const lancaveis = (direcao) =>
+    notasJanela.filter(
+      (n) => direcaoDaNota(n) === direcao && notaLancavel(n, tratamentoPorNota.get(n.id))
+    );
+  const compras = casarDocumentos(semNota("despesa"), lancaveis("despesa"), consumo);
+  const vendas = casarRecebimentos(semNota("receita"), lancaveis("receita"), consumo);
+  const sugestoes = new Map(
+    [...compras.sugestoes, ...vendas.sugestoes].map((s) => [s.evento_id, s])
+  );
+  const desejados = exigirLigacaoDosAnexos(calculados, sugestoes, base.mapas, justificados);
 
   return {
     mes,
@@ -261,12 +377,14 @@ export async function carregarMes(empresaId, mes, base) {
     desejados,
     gravados,
     eventoPorChave,
-    notas: notasJanela,
+    notas: notasJanela.filter(notaValida),
+    notasDoMes: notasALancar.filter(({ nota }) => notaValida(nota)),
     notaPorId,
-    sugestoes: new Map(sugestoes.map((s) => [s.evento_id, s])),
-    notasSemPagamento: notasSemPagamento.filter(
-      (n) => n.data_emissao >= inicio && n.data_emissao <= fim
-    ),
+    tratamentoPorNota,
+    saldoDaNota: saldoDasNotas(notasJanela, consumo),
+    sugestoes,
+    notasSemPagamento: compras.notasSemPagamento.filter(noMes),
+    notasSemRecebimento: vendas.notasSemRecebimento.filter(noMes),
     justificativas: new Map(justificativas.map((j) => [j.evento_id, j])),
     resumo: resumoDoMes(desejados),
     transacaoPorId: new Map(transacoes.map((t) => [t.id, t])),
@@ -277,6 +395,11 @@ export async function carregarMes(empresaId, mes, base) {
 export async function sincronizarMes(empresaId, mes, base, dadosDoMes) {
   if (!base.planoCompleto) {
     throw new Error("Cadastre o plano de contas (com as contas de apoio) antes de sincronizar.");
+  }
+  if (base.abertura && limitesDoMes(mes).fim < String(base.abertura.data).slice(0, 10)) {
+    throw new Error(
+      "Este mês é anterior aos saldos de abertura: o resultado dele já está no balanço."
+    );
   }
   const dados = dadosDoMes || (await carregarMes(empresaId, mes, base));
   const hoje = new Date().toISOString().slice(0, 10);
@@ -299,6 +422,25 @@ export async function sincronizarMes(empresaId, mes, base, dadosDoMes) {
     if (error) throw error;
   }
   return resumo;
+}
+
+// Depois de ligar notas: relança o mês e também os meses em que essas notas já
+// estavam lançadas, porque elas herdam a categoria e a obra do pagamento.
+export async function sincronizarComNotas(empresaId, mes, base, notaIds = []) {
+  const eventos = await porIds(
+    "contabil_evento",
+    "origem_id",
+    [...new Set(notaIds.filter(Boolean))],
+    "id,origem,data,removido"
+  );
+  const meses = new Set(
+    eventos
+      .filter((e) => e.origem === ORIGEM_NOTA && !e.removido)
+      .map((e) => String(e.data).slice(0, 7))
+  );
+  meses.delete(mes);
+  await sincronizarMes(empresaId, mes, base);
+  for (const m of [...meses].sort()) await sincronizarMes(empresaId, m, base);
 }
 
 // Garante que o evento existe no banco (a conferência vincula por evento_id).
@@ -334,6 +476,39 @@ export async function vincularNotas(empresaId, eventoId, vinculos, origem = "pes
   const { error } = await supabase
     .from("contabil_vinculo_documento")
     .upsert(linhas, { onConflict: "evento_id,nota_id" });
+  if (error) throw error;
+}
+
+// Desfaz o que a pessoa ligou por engano (o que veio do Financeiro continua lá).
+export async function removerVinculos(empresaId, eventoId) {
+  const { error } = await supabase
+    .from("contabil_vinculo_documento")
+    .delete()
+    .eq("empresa_id", empresaId)
+    .eq("evento_id", eventoId);
+  if (error) throw error;
+}
+
+// destino: 'saldo_anterior' (nota de antes da abertura), 'receita' ou null (desfaz)
+export async function definirRecebimento(empresaId, eventoId, destino) {
+  const { error } = await supabase.rpc("contabil_definir_recebimento", {
+    p_empresa_id: empresaId,
+    p_evento_id: eventoId,
+    p_destino: destino,
+  });
+  if (error) throw error;
+}
+
+export async function salvarTratamentoNota(empresaId, notaId, { lancar, categoria_id }) {
+  const { error } = await supabase.from("contabil_nota_tratamento").upsert(
+    {
+      empresa_id: empresaId,
+      nota_id: notaId,
+      lancar: lancar ?? null,
+      categoria_id: categoria_id || null,
+    },
+    { onConflict: "empresa_id,nota_id" }
+  );
   if (error) throw error;
 }
 
@@ -387,6 +562,17 @@ export async function importarPlano(empresaId, contas) {
   return data;
 }
 
+// O plano do contador já tem Fornecedores e Clientes: a pessoa aponta quais são.
+export async function definirContaDaFuncao(empresaId, funcao, contaId) {
+  const { error } = await supabase
+    .from("contabil_plano_conta")
+    .update({ funcao })
+    .eq("empresa_id", empresaId)
+    .eq("id", contaId)
+    .is("funcao", null);
+  if (error) throw error;
+}
+
 export async function salvarMapaCategoria(empresaId, categoriaId, { conta_id, regra_documento }) {
   const { error } = await supabase.from("contabil_mapa_categoria").upsert(
     {
@@ -436,14 +622,7 @@ export async function carregarPartidasAte(empresaId, ate) {
 
 export async function gravarAbertura(empresaId, data, partidas) {
   // Lançamento não se apaga: gravar a abertura duas vezes dobraria os saldos.
-  const { data: existentes, error: erroBusca } = await supabase
-    .from("contabil_lancamento")
-    .select("id, data")
-    .eq("empresa_id", empresaId)
-    .eq("tipo", "abertura")
-    .limit(1);
-  if (erroBusca) throw erroBusca;
-  if (existentes?.length) {
+  if (await aberturaVigente(empresaId)) {
     throw new Error("Os saldos de abertura desta empresa já foram gravados.");
   }
   const { error } = await supabase.rpc("contabil_gravar_lancamentos", {
@@ -451,6 +630,14 @@ export async function gravarAbertura(empresaId, data, partidas) {
     p_itens: [
       { lancamento: { data, historico: "Saldos de abertura", tipo: "abertura", partidas } },
     ],
+  });
+  if (error) throw error;
+}
+
+export async function desfazerAbertura(empresaId, motivo) {
+  const { error } = await supabase.rpc("contabil_desfazer_abertura", {
+    p_empresa_id: empresaId,
+    p_motivo: motivo,
   });
   if (error) throw error;
 }

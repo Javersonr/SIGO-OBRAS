@@ -15,16 +15,20 @@ import {
 import { formatBRL } from "@/lib/formatters";
 import { chaveDoEvento } from "@/lib/contabil/eventos";
 import { SITUACOES } from "@/lib/contabil/documentos";
+import { soTemAnexo } from "@/lib/contabil/montagem";
 import { soDigitos } from "@/lib/contabil/dinheiro";
+import { direcaoDaNota } from "@/lib/contabil/competencia";
 import {
   garantirEvento,
   vincularNotas,
   vincularOutroDocumento,
   justificar,
-  sincronizarMes,
+  removerVinculos,
+  sincronizarComNotas,
   buscarNotasNaReceita,
   sugerirNotaPorIA,
 } from "@/lib/contabil/dados";
+import RecebimentosENotas from "./RecebimentosENotas";
 
 const dataBR = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
 const COR = {
@@ -95,20 +99,37 @@ export default function ConferenciaDocumentos({
     setBusca("");
   };
 
-  const comEvento = (d, fn, mensagem) =>
+  const comEvento = (d, fn, mensagem, notaIds = []) =>
     executar(async () => {
       const eventoId = await garantirEvento(empresaId, d);
       await fn(eventoId);
       // o documento muda a conta do lançamento: já atualiza a contabilidade
-      await sincronizarMes(empresaId, dados.mes, base);
+      await sincronizarComNotas(empresaId, dados.mes, base, notaIds);
       fechar();
     }, mensagem);
+
+  const ligarNotas = (d, vinculos, origem, extra) =>
+    comEvento(
+      d,
+      (id) => vincularNotas(empresaId, id, vinculos, origem, extra),
+      "Nota vinculada.",
+      vinculos.map((v) => v.nota_id)
+    );
+  const ligarUma = (d, nota, origem, extra) => {
+    const saldo = dados.saldoDaNota.get(nota.id) ?? Number(nota.valor_total ?? nota.valor);
+    return ligarNotas(
+      d,
+      [{ nota_id: nota.id, valor: Math.min(saldo, Number(d.evento.valor)) }],
+      origem,
+      extra
+    );
+  };
 
   const candidatas = (d) => {
     const cnpj = soDigitos(d.evento.contraparte_cnpj);
     const termo = busca.trim().toLowerCase();
     return dados.notas
-      .filter((n) => !n.transacao_id)
+      .filter((n) => direcaoDaNota(n) === "despesa" && dados.saldoDaNota.get(n.id) > 0)
       .filter((n) =>
         termo
           ? `${n.emit_nome || ""} ${n.numero || ""} ${n.emit_cnpj || ""}`
@@ -116,7 +137,7 @@ export default function ConferenciaDocumentos({
               .includes(termo)
           : cnpj
             ? soDigitos(n.emit_cnpj) === cnpj
-            : Number(n.valor_total) === Number(d.evento.valor)
+            : dados.saldoDaNota.get(n.id) === Number(d.evento.valor)
       )
       .slice(0, 12);
   };
@@ -125,6 +146,7 @@ export default function ConferenciaDocumentos({
     executar(
       async () => {
         let n = 0;
+        const notaIds = [];
         for (const d of linhas) {
           const s = dados.sugestoes.get(chaveDoEvento(d.evento));
           if (!s || s.confianca !== "alta") continue;
@@ -133,9 +155,10 @@ export default function ConferenciaDocumentos({
             confianca: s.confianca,
             motivo: s.motivo,
           });
+          notaIds.push(...s.vinculos.map((v) => v.nota_id));
           n++;
         }
-        if (n > 0) await sincronizarMes(empresaId, dados.mes, base);
+        if (n > 0) await sincronizarComNotas(empresaId, dados.mes, base, notaIds);
         return n;
       },
       (n) => `${n} nota(s) vinculada(s) e contabilidade atualizada.`
@@ -276,18 +299,7 @@ export default function ConferenciaDocumentos({
                                   disabled={ocupado}
                                   title={`${sugestao.motivo}. ${CONFIANCA[sugestao.confianca]}.`}
                                   onClick={() =>
-                                    comEvento(
-                                      d,
-                                      (id) =>
-                                        vincularNotas(
-                                          empresaId,
-                                          id,
-                                          sugestao.vinculos,
-                                          "regra",
-                                          sugestao
-                                        ),
-                                      "Nota vinculada."
-                                    )
+                                    ligarNotas(d, sugestao.vinculos, "regra", sugestao)
                                   }
                                 >
                                   Aceitar nota sugerida
@@ -328,6 +340,29 @@ export default function ConferenciaDocumentos({
                               </Button>
                             </div>
                           )}
+                          {d.vinculos.some((v) => v.id) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={ocupado}
+                              onClick={() =>
+                                comEvento(
+                                  d,
+                                  (id) => removerVinculos(empresaId, id),
+                                  "Documento desligado do pagamento.",
+                                  d.vinculos.map((v) => v.nota_id)
+                                )
+                              }
+                            >
+                              Desligar documento
+                            </Button>
+                          )}
+                          {pendente && soTemAnexo(d) && (
+                            <p className="mt-1 text-xs text-amber-800">
+                              A nota anexada parece já estar cadastrada. Aceite a sugestão para não
+                              contar o custo duas vezes; se forem notas diferentes, justifique.
+                            </p>
+                          )}
                           {pendente && sugestoesIA[chave] && (
                             <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-2 text-xs text-slate-700">
                               {sugestoesIA[chave].nota ? (
@@ -347,26 +382,7 @@ export default function ConferenciaDocumentos({
                                     className="mt-1"
                                     disabled={ocupado}
                                     onClick={() =>
-                                      comEvento(
-                                        d,
-                                        (id) =>
-                                          vincularNotas(
-                                            empresaId,
-                                            id,
-                                            [
-                                              {
-                                                nota_id: sugestoesIA[chave].nota.id,
-                                                valor: Math.min(
-                                                  Number(sugestoesIA[chave].nota.valor),
-                                                  Number(d.evento.valor)
-                                                ),
-                                              },
-                                            ],
-                                            "ia",
-                                            sugestoesIA[chave]
-                                          ),
-                                        "Nota vinculada."
-                                      )
+                                      ligarUma(d, sugestoesIA[chave].nota, "ia", sugestoesIA[chave])
                                     }
                                   >
                                     Aceitar sugestão da IA
@@ -413,27 +429,17 @@ export default function ConferenciaDocumentos({
                                         {n.emit_nome || "—"} · nº {n.numero || "—"}
                                       </span>
                                       <span className="w-28 text-right">
-                                        {formatBRL(n.valor_total)}
+                                        {formatBRL(dados.saldoDaNota.get(n.id))}
+                                        {dados.saldoDaNota.get(n.id) < Number(n.valor_total) && (
+                                          <span className="block text-xs text-slate-500">
+                                            de {formatBRL(n.valor_total)}
+                                          </span>
+                                        )}
                                       </span>
                                       <Button
                                         size="sm"
                                         disabled={ocupado}
-                                        onClick={() =>
-                                          comEvento(
-                                            d,
-                                            (id) =>
-                                              vincularNotas(empresaId, id, [
-                                                {
-                                                  nota_id: n.id,
-                                                  valor: Math.min(
-                                                    Number(n.valor_total),
-                                                    Number(d.evento.valor)
-                                                  ),
-                                                },
-                                              ]),
-                                            "Nota vinculada."
-                                          )
-                                        }
+                                        onClick={() => ligarUma(d, n)}
                                       >
                                         Vincular
                                       </Button>
@@ -515,6 +521,14 @@ export default function ConferenciaDocumentos({
           )}
         </CardContent>
       </Card>
+
+      <RecebimentosENotas
+        empresaId={empresaId}
+        dados={dados}
+        base={base}
+        executar={executar}
+        ocupado={ocupado}
+      />
 
       <Card>
         <CardHeader>

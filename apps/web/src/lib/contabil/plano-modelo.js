@@ -16,7 +16,7 @@ const LINHAS = [
   ["1.1.1.04", "Fundo fixo", "ativo", A],
   ["1.1.1.99", "Disponibilidades a classificar", "ativo", A, "disponivel_a_classificar"],
   ["1.1.2", "Créditos", "ativo", S],
-  ["1.1.2.01", "Clientes a receber", "ativo", A],
+  ["1.1.2.01", "Clientes a receber", "ativo", A, "clientes"],
   ["1.1.2.02", "Medições a faturar", "ativo", A],
   ["1.1.2.03", "Adiantamentos a fornecedores", "ativo", A],
   ["1.1.2.04", "Adiantamentos a empregados", "ativo", A],
@@ -42,7 +42,7 @@ const LINHAS = [
   ["2", "PASSIVO", "passivo", S],
   ["2.1", "Passivo Circulante", "passivo", S],
   ["2.1.1", "Fornecedores", "passivo", S],
-  ["2.1.1.01", "Fornecedores a pagar", "passivo", A],
+  ["2.1.1.01", "Fornecedores a pagar", "passivo", A, "fornecedores"],
   ["2.1.2", "Obrigações trabalhistas", "passivo", S],
   ["2.1.2.01", "Salários a pagar", "passivo", A],
   ["2.1.2.02", "INSS a recolher", "passivo", A],
@@ -60,6 +60,7 @@ const LINHAS = [
   ["2.1.5", "Outras obrigações", "passivo", S],
   ["2.1.5.01", "Adiantamentos de clientes", "passivo", A],
   ["2.1.5.02", "Lucros a distribuir", "passivo", A],
+  ["2.1.5.90", "Recebimentos a identificar", "passivo", A, "recebimento_a_identificar"],
   ["2.2", "Passivo Não Circulante", "passivo", S],
   ["2.2.1", "Obrigações de longo prazo", "passivo", S],
   ["2.2.1.01", "Parcelamentos de tributos", "passivo", A],
@@ -114,6 +115,17 @@ const LINHAS = [
   ["5.9.9.99", "Despesas a classificar", "despesa", A, "despesa_a_classificar"],
 ];
 
+// Contas que só o sistema usa: ficam zeradas quando está tudo conferido.
+// (Fornecedores e Clientes também têm função, mas são contas normais do balanço.)
+export const CONTAS_TRANSITORIAS = [
+  "pendente_documentacao",
+  "despesa_a_classificar",
+  "receita_a_classificar",
+  "disponivel_a_classificar",
+  "recebimento_a_identificar",
+];
+export const FUNCOES_OBRIGATORIAS = [...CONTAS_TRANSITORIAS, "fornecedores", "clientes"];
+
 // A conta-pai é a de maior prefixo de código que exista na lista.
 export function codigoDoPai(codigo, codigos) {
   const partes = String(codigo).split(".");
@@ -153,12 +165,7 @@ export function validarPlano(contas) {
     if (pai && pai.natureza !== c.natureza)
       erros.push(`Conta ${c.codigo}: natureza diferente da conta-pai ${pai.codigo}`);
   }
-  for (const funcao of [
-    "pendente_documentacao",
-    "despesa_a_classificar",
-    "receita_a_classificar",
-    "disponivel_a_classificar",
-  ]) {
+  for (const funcao of CONTAS_TRANSITORIAS) {
     const achadas = contas.filter((c) => c.funcao === funcao);
     if (achadas.length !== 1)
       erros.push(`O plano precisa de exatamente uma conta de apoio "${funcao}"`);
@@ -166,4 +173,44 @@ export function validarPlano(contas) {
       erros.push(`Conta de apoio "${funcao}" precisa ser analítica`);
   }
   return erros;
+}
+
+// O que falta num plano já cadastrado. Plano que nasceu do modelo recebe todas as
+// contas novas do modelo; plano do contador recebe só as contas transitórias, e
+// Fornecedores/Clientes a pessoa aponta na tela (o contador já tem as dele).
+export function contasQueFaltam(contas) {
+  const modelo = planoModeloConstrutora();
+  const porCodigo = new Map((contas || []).map((c) => [c.codigo, c]));
+  const funcoes = new Set((contas || []).map((c) => c.funcao).filter(Boolean));
+  const iguais = modelo.filter((m) => porCodigo.get(m.codigo)?.nome === m.nome).length;
+  const veioDoModelo = iguais >= modelo.length * 0.6;
+
+  const faltam = modelo.filter((m) => {
+    const atual = porCodigo.get(m.codigo);
+    const faltaFuncao = m.funcao && !funcoes.has(m.funcao);
+    if (veioDoModelo) return !atual || (faltaFuncao && atual.nome === m.nome);
+    return !atual && faltaFuncao && CONTAS_TRANSITORIAS.includes(m.funcao);
+  });
+  const disponiveis = new Set(faltam.map((c) => c.codigo));
+  const lista = faltam.map((c) => {
+    const pai = porCodigo.get(c.codigo_pai);
+    const paiServe =
+      disponiveis.has(c.codigo_pai) || (pai?.tipo === "sintetica" && pai.natureza === c.natureza);
+    return {
+      ...c,
+      funcao: funcoes.has(c.funcao) ? null : c.funcao,
+      codigo_pai: paiServe ? c.codigo_pai : null,
+    };
+  });
+
+  // transitória cujo código o contador já usa em outra conta: ganha código próprio
+  const incluidas = new Set(lista.map((c) => c.funcao));
+  let n = 1;
+  for (const m of modelo) {
+    if (!CONTAS_TRANSITORIAS.includes(m.funcao)) continue;
+    if (funcoes.has(m.funcao) || incluidas.has(m.funcao)) continue;
+    while (porCodigo.has(`9.99.${String(n).padStart(2, "0")}`)) n++;
+    lista.push({ ...m, codigo: `9.99.${String(n++).padStart(2, "0")}`, codigo_pai: null });
+  }
+  return lista;
 }
