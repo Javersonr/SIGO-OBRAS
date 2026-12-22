@@ -255,8 +255,9 @@ export default function ConferenciaDocumentos({
                           {justificativa && (
                             <p className="mt-1 text-xs text-slate-600">
                               Justificativa
-                              {justificativa.autor_nome ? ` de ${justificativa.autor_nome}` : ""}:{" "}
-                              {justificativa.texto}
+                              {justificativa.autor_nome
+                                ? ` de ${justificativa.autor_nome}`
+                                : ""}: {justificativa.texto}
                             </p>
                           )}
                         </TableCell>

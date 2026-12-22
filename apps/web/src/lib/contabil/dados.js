@@ -388,17 +388,15 @@ export async function importarPlano(empresaId, contas) {
 }
 
 export async function salvarMapaCategoria(empresaId, categoriaId, { conta_id, regra_documento }) {
-  const { error } = await supabase
-    .from("contabil_mapa_categoria")
-    .upsert(
-      {
-        empresa_id: empresaId,
-        categoria_id: categoriaId,
-        conta_id: conta_id || null,
-        regra_documento,
-      },
-      { onConflict: "empresa_id,categoria_id" }
-    );
+  const { error } = await supabase.from("contabil_mapa_categoria").upsert(
+    {
+      empresa_id: empresaId,
+      categoria_id: categoriaId,
+      conta_id: conta_id || null,
+      regra_documento,
+    },
+    { onConflict: "empresa_id,categoria_id" }
+  );
   if (error) throw error;
 }
 
