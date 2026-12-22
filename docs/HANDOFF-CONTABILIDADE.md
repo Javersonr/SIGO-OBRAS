@@ -61,9 +61,11 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 ## Para publicar (só o Javerson executa)
 
 ```
-supabase db query --linked -f supabase/migrations/0193_contabilidade_base.sql
-supabase functions deploy dfe-consultar --no-verify-jwt
-supabase functions deploy contabil-sugerir-vinculo --no-verify-jwt
+cd C:\Users\javer\sigoobras-base   # pasta ligada ao projeto (a do worktree não é)
+supabase db query --linked -f D:\Dev\sigoobras-wt-contabil\supabase\migrations\0193_contabilidade_base.sql
+cd D:\Dev\sigoobras-wt-contabil      # aqui estão as funções novas
+supabase functions deploy dfe-consultar --no-verify-jwt --project-ref fpyvdwpvxrubrkdwrqbs
+supabase functions deploy contabil-sugerir-vinculo --no-verify-jwt --project-ref fpyvdwpvxrubrkdwrqbs
 ```
 
 Depois do merge em `master` (que publica o site), a aba "Livros contábeis" aparece e fica desligada por
