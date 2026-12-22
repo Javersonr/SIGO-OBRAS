@@ -1,7 +1,7 @@
 # Handoff — Contabilidade base (etapa 1)
 
 Branch `feat/contabilidade-base` (worktree `D:\Dev\sigoobras-wt-contabil`), a partir da master `cdbe9b9`; master `7d3ed95` incorporada em 22/12/2026.
-**Nada foi publicado: sem push, sem migração aplicada, sem função implantada.**
+**Migração 0193 aplicada em 22/12/2026. Sem push e sem confirmação das funções implantadas.**
 
 Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 
@@ -54,7 +54,7 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 - **`contabil-sugerir-vinculo` nunca chamou a IA de verdade.**
 - Testes de `_shared/assinatura/*` falham neste PC por falta do pacote `node-forge` na `node_modules`
   compartilhada; falham igual sem esta branch.
-- Número da migração: **0193, confirmado pelo Javerson em 22/12/2026** (livre em todas as branches nessa data). Falta aplicar.
+- Número da migração: **0193, confirmado pelo Javerson em 22/12/2026** (livre em todas as branches nessa data). **Aplicada em produção pelo Javerson em 22/12/2026** (ele informou "ok").
 - A manifestação do destinatário ("Ciência da Operação"), que libera o XML completo, **não existe**: é envio
   ao governo e o dono decidiu não enviar nada.
 
