@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  assinaturaDoResponsavelTecnico,
   chaveDoItem,
   CHAVES_MODELO_PADRAO,
   LIMITE_TEXTO_DECLARACAO,
@@ -359,4 +360,49 @@ test("montarDadosDeclaracao: parágrafos por linha em branco, destinatário e re
   });
   assert.equal(semLicitacao.destinatario, null);
   assert.equal(semLicitacao.referencia, null);
+});
+
+test("validarItensDeclaracao: assinante e profissional_id só entram quando é o responsável técnico", () => {
+  const rt = "00000000-0000-4000-8000-0000000000F1";
+  assert.deepEqual(
+    validarItensDeclaracao([
+      { modelo: "me_epp", assinante: "representante" },
+      { titulo: "V", texto: "x", assinante: "responsavel_tecnico", profissional_id: rt },
+    ]),
+    {
+      ok: true,
+      itens: [
+        { tipo: "modelo", chave: "me_epp" },
+        {
+          tipo: "texto",
+          titulo: "V",
+          texto: "x",
+          assinante: "responsavel_tecnico",
+          profissionalId: rt.toLowerCase(),
+        },
+      ],
+    }
+  );
+  const erros = (extra: Record<string, unknown>) => {
+    const r = validarItensDeclaracao([{ titulo: "V", texto: "x", ...extra }]);
+    return r.ok ? [] : r.erros;
+  };
+  assert.match(erros({ assinante: "contador" })[0], /assinante: use representante ou/);
+  assert.match(erros({ profissional_id: rt })[0], /só com assinante responsavel_tecnico/);
+  assert.match(
+    erros({ assinante: "responsavel_tecnico", profissional_id: "x" })[0],
+    /não é um UUID válido/
+  );
+});
+
+test("assinaturaDoResponsavelTecnico: cargo com os títulos, registro legível e nunca CPF", () => {
+  const p = { id: "1", nome: " Beltrano  Exemplo ", registro: "123456", titulos: null };
+  assert.deepEqual(assinaturaDoResponsavelTecnico(p), {
+    nome: "Beltrano Exemplo",
+    cargo: "Responsável técnico",
+    cpf: "",
+    registro: "Registro: 123456",
+  });
+  assert.equal(assinaturaDoResponsavelTecnico({ ...p, registro: null }).registro, "");
+  assert.equal(assinaturaDoResponsavelTecnico({ ...p, registro: "RNP 14" }).registro, "RNP 14");
 });

@@ -654,7 +654,9 @@ test("RPC imitada: a primeira gravação cria a linha da empresa da chave", asyn
     assinatura: "pendente",
     usuario_nome: "Usuário Teste (via Claude)",
     deleted_at: null,
+    created_at: banco.arquivos[0].created_at,
   });
+  assert.ok(!Number.isNaN(Date.parse(String(banco.arquivos[0].created_at))));
   assert.equal(r!.substituiu, false);
   assert.equal(r!.mantido_assinado, false);
 });

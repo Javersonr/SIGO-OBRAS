@@ -100,6 +100,7 @@ interface Cenario {
   itens?: unknown[];
   existentes?: unknown[];
   modelos?: unknown[];
+  profissionais?: unknown[];
 }
 
 /** As leituras comuns às duas ferramentas (oportunidade, empresa, orçamento, modelos). */
@@ -115,6 +116,7 @@ function leituras(p: Cenario) {
       return { data: faixa ? todos.slice(faixa[0], faixa[1] + 1) : todos };
     }
     if (c.tabela === "modelo_declaracao") return { data: p.modelos ?? [] };
+    if (c.tabela === "acervo_profissional") return { data: p.profissionais ?? [] };
     return undefined;
   };
 }
@@ -1024,6 +1026,144 @@ test("gerar_declaracoes: modelo padrão e texto do edital, em PDF e .docx, com a
   assert.ok(xml.includes("Cidade Exemplo/MG, 13 de outubro de 2026."));
   assert.ok(xml.includes("CPF: 529.982.247-25"));
   assertSaidaLimpa(s);
+});
+
+const RT1 = {
+  id: "00000000-0000-4000-8000-0000000000f1",
+  nome: "Beltrano Exemplo",
+  registro: "CREA-MG 000000/D",
+  titulos: "Engenheiro Eletricista",
+  responsavel_tecnico: true,
+  ativo: true,
+};
+const RT2 = { ...RT1, id: "00000000-0000-4000-8000-0000000000f2", nome: "Sicrana Exemplo" };
+const DISPENSA = {
+  titulo: "Declaração de dispensa de vistoria",
+  texto: "Eu, {representante}, {cargo}, CPF {cpf}, declaro que conheço o local da obra.",
+};
+
+test("gerar_declaracoes: o responsável técnico assina a declaração dele; as outras seguem com o representante", async () => {
+  // quem não é RT ou não está ativo não conta: sobra um, e não é preciso dizer qual
+  const profissionais = [{ ...RT2, ativo: false }, { ...RT2, responsavel_tecnico: false }, RT1];
+  const { deps, fake } = cenario({ profissionais });
+  const s = sc(
+    await executar(
+      "gerar_declaracoes",
+      {
+        itens: [{ ...DISPENSA, assinante: "responsavel_tecnico" }, { modelo: "nao_emprega_menor" }],
+        data: "2026-10-13",
+      },
+      deps
+    )
+  );
+  const geradas = s.geradas as Record<string, unknown>[];
+  assert.deepEqual(
+    geradas.map((g) => g.assinante),
+    [
+      { tipo: "responsavel_tecnico", nome: "Beltrano Exemplo" },
+      { tipo: "representante", nome: EMPRESA.representante_nome },
+    ]
+  );
+  // o quadro técnico não tem CPF: o espaço fica em branco e a ferramenta avisa
+  assert.deepEqual(geradas[0].variaveis_sem_valor, ["cpf"]);
+  assert.deepEqual(geradas[1].variaveis_sem_valor, []);
+  const xmlDe = async (trecho: string) => {
+    const docx = [...fake.objetos.entries()].find(
+      ([k]) => k.includes(trecho) && k.endsWith(".docx")
+    )![1];
+    return (await JSZip.loadAsync(docx)).file("word/document.xml")!.async("string");
+  };
+  const doRt = await xmlDe("dispensa_de_vistoria");
+  assert.ok(
+    doRt.includes(
+      "Eu, Beltrano Exemplo, Responsável técnico – Engenheiro Eletricista, CPF ________, declaro"
+    )
+  );
+  assert.ok(doRt.includes("CREA-MG 000000/D"));
+  assert.ok(!doRt.includes(EMPRESA.representante_nome) && !doRt.includes(CPF_FORMATADO));
+  const doRepresentante = await xmlDe("emprega_menor");
+  assert.ok(doRepresentante.includes(CPF_FORMATADO) && !doRepresentante.includes("Beltrano"));
+});
+
+test("gerar_declaracoes: vários responsáveis técnicos → pede qual; profissional_id escolhe; sem nenhum → recusa", async () => {
+  const item = { ...DISPENSA, assinante: "responsavel_tecnico" };
+  const chamar = async (profissionais: unknown[], extra: Record<string, unknown> = {}) => {
+    const m = cenario({ profissionais });
+    const s = sc(await executar("gerar_declaracoes", { itens: [{ ...item, ...extra }] }, m.deps));
+    return { s, gravados: m.gravados };
+  };
+  const duvida = await chamar([RT1, RT2]);
+  assert.equal(duvida.s.motivo, "escolher_responsavel_tecnico");
+  assert.deepEqual(
+    (duvida.s.responsaveis_tecnicos as { profissional_id: string }[]).map((p) => p.profissional_id),
+    [RT1.id, RT2.id]
+  );
+  assert.equal(duvida.gravados.length, 0);
+
+  const escolhido = await chamar([RT1, RT2], { profissional_id: RT2.id });
+  assert.deepEqual((escolhido.s.geradas as { assinante: unknown }[])[0].assinante, {
+    tipo: "responsavel_tecnico",
+    nome: "Sicrana Exemplo",
+  });
+  const estranho = await chamar([RT1], { profissional_id: RT2.id });
+  assert.equal(estranho.s.motivo, "escolher_responsavel_tecnico");
+  assert.equal(estranho.gravados.length, 0);
+  assert.equal((await chamar([])).s.motivo, "sem_responsavel_tecnico");
+});
+
+test("gerar_declaracoes: só declarações do RT saem sem o representante no cadastro; com uma dele, não", async () => {
+  const semRepresentante = {
+    representante_nome: null,
+    representante_cargo: null,
+    representante_cpf: null,
+  };
+  const pedir = async (itens: unknown[]) => {
+    const m = cenario({ profissionais: [RT1], empresa: semRepresentante });
+    return sc(await executar("gerar_declaracoes", { itens }, m.deps));
+  };
+  const soDoRt = await pedir([{ ...DISPENSA, assinante: "responsavel_tecnico" }]);
+  assert.equal((soDoRt.geradas as unknown[]).length, 1);
+  assert.equal(
+    (soDoRt.avisos as string[]).some((a) => /representante legal está sem/.test(a)),
+    false
+  );
+  const comOutra = await pedir([
+    { ...DISPENSA, assinante: "responsavel_tecnico" },
+    { modelo: "nao_emprega_menor" },
+  ]);
+  assert.equal(comOutra.motivo, "sem_representante");
+});
+
+test("gerar_declaracoes: modelo que fala em representante legal não sai com o RT; texto do edital sai com aviso", async () => {
+  const pedir = async (itens: unknown[], modelos: unknown[] = []) => {
+    const m = cenario({ profissionais: [RT1], modelos });
+    return { s: sc(await executar("gerar_declaracoes", { itens }, m.deps)), gravados: m.gravados };
+  };
+  const assinante = "responsavel_tecnico";
+  const padrao = await pedir([
+    { modelo: "me_epp", assinante },
+    { ...DISPENSA, assinante },
+  ]);
+  assert.equal(padrao.s.motivo, "modelo_do_representante");
+  assert.equal(padrao.gravados.length, 0, "nem a outra declaração do pedido");
+  // modelo próprio da empresa, escrito para o RT: serve
+  const proprio = await pedir(
+    [{ modelo: "vinculo_rt", assinante }],
+    [
+      {
+        chave: "vinculo_rt",
+        titulo: "Declaração do RT",
+        texto: "{representante} declara.",
+        ativo: true,
+      },
+    ]
+  );
+  assert.equal((proprio.s.geradas as unknown[]).length, 1);
+  const texto = "Por seus representantes legais, a empresa declara.";
+  const doEdital = await pedir([{ titulo: "Declaração do Anexo V", texto, assinante }]);
+  assert.ok(
+    (doEdital.s.avisos as string[]).some((a) => /quem assina é o responsável técnico/.test(a))
+  );
 });
 
 test("gerar_declaracoes: bytes gravados são PDF e .docx de verdade, e o histórico lista os títulos", async () => {

@@ -31,6 +31,7 @@ type Linha = Record<string, unknown>;
 interface Banco {
   oportunidades: Record<string, Linha>;
   itens: Linha[];
+  propostas?: Linha[];
   rpc?: (c: ChamadaFake) => RespostaFake | undefined;
 }
 
@@ -65,6 +66,14 @@ function montar(banco: Banco) {
       const op = eq(c, "oportunidade_id");
       return {
         data: banco.itens.filter((i) => i.empresa_id === empresa && i.oportunidade_id === op),
+      };
+    }
+    if (c.tabela === "proposta_oportunidade" && c.op === "select") {
+      const op = eq(c, "oportunidade_id");
+      return {
+        data: (banco.propostas ?? []).filter(
+          (p) => p.empresa_id === empresa && p.oportunidade_id === op
+        ),
       };
     }
     if (c.op === "insert") {
@@ -366,6 +375,73 @@ test("aplicar_desconto: grava as alterações calculadas e devolve o resumo reli
     desconto_real: 12.35,
     link: `https://www.sigoobras.com.br/Oportunidades?openId=${OP_A}`,
   });
+});
+
+test("aplicar_desconto: valor_alvo acha o menor desconto que não passa do lance e mostra a diferença", async () => {
+  const banco: Banco = { oportunidades: oportunidades(), itens: itensImportados() };
+  banco.rpc = (c) => {
+    const alteracoes = (c.payload as { p_alteracoes: Linha[] }).p_alteracoes;
+    for (const a of alteracoes) Object.assign(banco.itens.find((i) => i.id === a.id)!, a);
+    return { data: { ok: true, itens: alteracoes.length } };
+  };
+  const { fake, deps } = montar(banco);
+  const r = await ferramenta("aplicar_desconto").executar(
+    { oportunidade_id: OP_A, valor_alvo: "R$ 19.588,00" },
+    deps
+  );
+  const s = estrutura(r);
+  assert.equal(s.desconto_pct, 12.35);
+  assert.equal((rpcs(fake.chamadas)[0].payload as Linha).p_pct, 12.35);
+  assert.deepEqual(
+    [s.total_proposta, s.valor_alvo, s.diferenca_para_o_alvo],
+    [19587.45, 19588, 0.55]
+  );
+});
+
+test("aplicar_desconto: valor_alvo impossível, os dois campos ou nenhum → nada gravado", async () => {
+  const comAMao = [
+    ...itensImportados(),
+    {
+      empresa_id: E,
+      oportunidade_id: OP_A,
+      id: "00000000-0000-4000-8000-000000000024",
+      numero: "1.3",
+      etapa: false,
+      quantidade: 1,
+      valor_unitario_ref: null,
+      valor_unitario: 5000,
+      valor_total: 5000,
+      ordem: 3,
+    },
+  ];
+  for (const [args, motivo, texto] of [
+    [
+      { valor_alvo: 30000 },
+      "acima_da_referencia",
+      /passa do total sem desconto \(R\$ 27\.348,18\)/,
+    ],
+    [{ valor_alvo: 4000 }, "inalcancavel", /nem com 99,99% de desconto/],
+    [{ valor_alvo: "19.588" }, "validacao", /com os centavos/],
+    [{ valor_alvo: 19588, desconto_pct: 10 }, "validacao", /um dos dois/],
+    [{}, "validacao", /um dos dois/],
+  ] as const) {
+    const { fake, deps } = montar({ oportunidades: oportunidades(), itens: comAMao });
+    const r = await ferramenta("aplicar_desconto").executar(
+      { oportunidade_id: OP_A, ...args },
+      deps
+    );
+    assert.equal(r.resultado.isError, true);
+    assert.equal(estrutura(r).motivo, motivo, JSON.stringify(args));
+    assert.match(String(estrutura(r).erro).replace(/\u00a0/g, " "), texto);
+    assert.equal(rpcs(fake.chamadas).length, 0);
+  }
+  // sem orçamento importado, o motivo é esse, e não o valor do lance
+  const { deps } = montar({ oportunidades: oportunidades(), itens: [] });
+  const r = await ferramenta("aplicar_desconto").executar(
+    { oportunidade_id: OP_A, valor_alvo: 100 },
+    deps
+  );
+  assert.equal(estrutura(r).motivo, "sem_orcamento");
 });
 
 test("aplicar_desconto: orcamento_mudou vira erro com a orientação de chamar de novo", async () => {
@@ -696,10 +772,96 @@ test("registrar_proposta: grava a versão com valor = total da proposta e a desc
   assert.equal(s.versao, 3);
   assert.equal(s.valor, 19587.45);
   assert.equal(s.status, "Rascunho");
+  assert.equal(s.ja_registrada, false);
   assert.equal(
     s.lembrete,
     "A versão v3 foi registrada como Rascunho. Gere os arquivos oficiais com gerar_documentos_proposta (ou na tela: Orçamento → Exportar proposta e Planejamento → Exportar cronograma, desmarcando 'Registrar como nova versão')."
   );
+});
+
+/** Uma versão gravada da OP_A, igual à que o orçamento dos testes registraria. */
+const versao = (n: number, extra: Linha = {}): Linha => ({
+  id: `00000000-0000-4000-8000-0000000007${String(n).padStart(2, "0")}`,
+  empresa_id: E,
+  oportunidade_id: OP_A,
+  versao: n,
+  // o PostgREST pode devolver numeric como texto
+  valor: "19587.45",
+  descricao: "Orçamento com desconto de 12,35% (real 12,35%) — 2 itens",
+  status: "Rascunho",
+  data_envio: "2026-10-08",
+  criado_por_nome: "Usuária Teste (via Claude)",
+  created_at: "2026-10-08T12:00:00+00:00",
+  ...extra,
+});
+const itensComDesconto = () => {
+  const itens = itensImportados();
+  Object.assign(itens[1], { valor_unitario: 3072.56, valor_total: 18435.36 });
+  Object.assign(itens[2], { valor_unitario: 9.18, valor_total: 1152.09 });
+  return itens;
+};
+
+test("registrar_proposta: a última versão já é um Rascunho igual → devolve a mesma, sem gravar", async () => {
+  const propostas = [versao(1, { valor: 22000 }), versao(2)];
+  const { fake, deps } = montar({
+    oportunidades: oportunidades(),
+    itens: itensComDesconto(),
+    propostas,
+  });
+  const s = estrutura(
+    await ferramenta("registrar_proposta").executar({ oportunidade_id: OP_A }, deps)
+  );
+  assert.deepEqual([s.versao, s.proposta_id, s.ja_registrada], [2, propostas[1].id, true]);
+  assert.match(String(s.lembrete), /nenhuma versão nova foi criada/);
+  assert.deepEqual(escritas(fake.chamadas), []);
+});
+
+test("registrar_proposta: última versão enviada, com outro valor, outro desconto ou anterior à última → cria", async () => {
+  for (const propostas of [
+    [versao(1, { status: "Enviada" })],
+    [versao(1, { valor: 19587.44 })],
+    [versao(1, { descricao: "Orçamento com desconto de 12,00% (real 12,35%) — 2 itens" })],
+    // a v1 é igual, mas a v2 veio depois: voltar ao valor antigo é uma versão nova
+    [versao(2, { valor: 20000 }), versao(1)],
+  ]) {
+    const { fake, deps } = montar({
+      oportunidades: oportunidades(),
+      itens: itensComDesconto(),
+      propostas,
+    });
+    const s = estrutura(
+      await ferramenta("registrar_proposta").executar({ oportunidade_id: OP_A }, deps)
+    );
+    assert.equal(s.ja_registrada, false, JSON.stringify(propostas[0]));
+    assert.equal(escritas(fake.chamadas).length, 1);
+  }
+});
+
+test("ler_orcamento: lista as versões da proposta, da mais nova para a mais antiga (até 20)", async () => {
+  const propostas = Array.from({ length: 23 }, (_, i) =>
+    versao(i + 1, i === 21 ? { status: "Enviada" } : {})
+  );
+  const { deps } = montar({ oportunidades: oportunidades(), itens: itensComDesconto(), propostas });
+  const s = estrutura(await ferramenta("ler_orcamento").executar({ oportunidade_id: OP_A }, deps));
+  assert.equal(s.total_de_propostas, 23);
+  const lista = s.propostas as Linha[];
+  assert.deepEqual([lista.length, lista[0].versao, lista[19].versao], [20, 23, 4]);
+  assert.deepEqual(lista[0], {
+    versao: 23,
+    valor: 19587.45,
+    descricao: "Orçamento com desconto de 12,35% (real 12,35%) — 2 itens",
+    status: "Rascunho",
+    // a coluna tem data padrão: no rascunho ela não quer dizer que foi enviada
+    data_envio: null,
+    registrada_em: "2026-10-08T12:00:00+00:00",
+    registrada_por: "Usuária Teste (via Claude)",
+  });
+  assert.deepEqual([lista[1].status, lista[1].data_envio], ["Enviada", "2026-10-08"]);
+  const vazia = montar({ oportunidades: oportunidades(), itens: [] });
+  const v = estrutura(
+    await ferramenta("ler_orcamento").executar({ oportunidade_id: OP_A }, vazia.deps)
+  );
+  assert.deepEqual([v.total_de_propostas, v.propostas], [0, []]);
 });
 
 test("registrar_proposta: sem itens com referência → sem_orcamento, nada gravado", async () => {

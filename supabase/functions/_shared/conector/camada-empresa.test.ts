@@ -220,6 +220,7 @@ test("sem exclusão: a camada não tem método de apagar e o código não chama 
     "inserir",
     "ler",
     "lerTodos",
+    "obraDaOportunidade",
     "porId",
     "rpc",
   ]);
@@ -251,6 +252,47 @@ test("empresa(): lê só a linha da própria empresa da chave", async () => {
       ["is", "deleted_at", null],
     ]
   );
+});
+
+test("obraDaOportunidade(): presa à empresa da chave, só obra viva; a tabela projeto segue fora da lista", async () => {
+  const obra = {
+    id: OUTRA,
+    nome: "Obra Teste",
+    status_nome: "Em andamento",
+    created_at: "2026-12-01T10:00:00Z",
+    segredo: "x",
+  };
+  const fake = criarFakeAdmin((c) => (c.tabela === "projeto" ? { data: [obra] } : undefined));
+  const db = camadaDaEmpresa(fake.admin, E);
+  const id = "00000000-0000-4000-8000-0000000000A1";
+  assert.deepEqual(await db.obraDaOportunidade(id), {
+    id: OUTRA,
+    nome: "Obra Teste",
+    status_nome: "Em andamento",
+    created_at: "2026-12-01T10:00:00Z",
+  });
+  const c = fake.chamadas[0];
+  assert.equal(c.op, "select");
+  assert.deepEqual(
+    c.filtros.map((f) => [f.metodo, ...f.args]),
+    [
+      ["eq", "empresa_id", E],
+      ["eq", "oportunidade_origem_id", id.toLowerCase()],
+      ["is", "deleted_at", null],
+      ["order", "created_at", { ascending: true }],
+      ["limit", 1],
+    ]
+  );
+  assert.equal(await db.obraDaOportunidade("não é uuid"), null);
+  assert.equal(fake.chamadas.length, 1, "id inválido não vai ao banco");
+  assert.equal(await camadaDaEmpresa(criarFakeAdmin().admin, E).obraDaOportunidade(id), null);
+  const falha = criarFakeAdmin(() => ({ error: { message: "timeout" } }));
+  await assert.rejects(
+    () => camadaDaEmpresa(falha.admin, E).obraDaOportunidade(id),
+    erroCom("banco")
+  );
+  // deno-lint-ignore no-explicit-any
+  assert.equal(TABELAS_DA_EMPRESA.includes("projeto" as any), false);
 });
 
 test("empresa(): a empresa sumiu → null; erro do banco → ErroCamada('banco'); só leitura", async () => {

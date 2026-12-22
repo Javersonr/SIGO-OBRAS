@@ -25,7 +25,7 @@ import {
   type MotivoRecusa,
   type TipoArquivoEnvio,
 } from "./envio-regras.ts";
-import { linkPaginaEnvio } from "./recurso.ts";
+import { LINK_PROJETOS, linkPaginaEnvio } from "./recurso.ts";
 
 export type CodigoErroEnvio =
   | "alvo_nao_encontrado"
@@ -35,7 +35,8 @@ export type CodigoErroEnvio =
   | "outro_usuario"
   | "faltam_arquivos"
   | "arquivos_invalidos"
-  | "sem_permissao";
+  | "sem_permissao"
+  | "ja_virou_obra";
 
 export class ErroEnvio extends Error {
   codigo: CodigoErroEnvio;
@@ -69,7 +70,7 @@ export interface LinkCriado {
 }
 
 const COLUNAS_LINK =
-  "id, autorizacao_id, usuario_custom_id, alvo, oportunidade_id, atestado_id, bucket, arquivos, registrados, expira_em, usado_em, usado_por";
+  "id, autorizacao_id, usuario_custom_id, alvo, oportunidade_id, atestado_id, bucket, arquivos, registrados, criado_em, expira_em, usado_em, usado_por";
 
 /** Lista do link (jsonb) → arquivos esperados, na ordem do índice. */
 export function arquivosDoLink(v: unknown): ArquivoDoLink[] {
@@ -230,6 +231,7 @@ interface LinhaLink {
   atestado_id: string | null;
   bucket: string;
   arquivos: unknown;
+  criado_em?: string | null;
   expira_em: string;
   usado_em: string | null;
 }
@@ -271,6 +273,24 @@ export async function registrarEnvio(
     throw new ErroEnvio("link_expirado", "Este link expirou (vale 2 horas). Gere outro.");
   }
   const alvoId = (link.alvo === "oportunidade" ? link.oportunidade_id : link.atestado_id) ?? "";
+
+  // 1b. a oportunidade virou obra depois que o link foi gerado: o que for anexado a ela não aparece na obra (a trava
+  // das ferramentas não pega este caminho, porque o link não tem confirmar_ganha). Link gerado DEPOIS do Ganho já
+  // passou pela trava do gerar_link_envio, com a confirmação do usuário.
+  if (link.alvo === "oportunidade" && link.oportunidade_id) {
+    const obra = await db.obraDaOportunidade(link.oportunidade_id);
+    const criadoDepois =
+      !!obra?.created_at &&
+      !!link.criado_em &&
+      Date.parse(link.criado_em) > Date.parse(obra.created_at);
+    if (obra && !criadoDepois) {
+      throw new ErroEnvio(
+        "ja_virou_obra",
+        `Nada foi registrado: esta oportunidade virou a obra "${obra.nome}" depois que o link foi gerado, e o que for anexado a ela não aparece na obra. Anexe os arquivos na obra, pelo SIGO.`,
+        { obra: { nome: obra.nome, status: obra.status_nome, link: LINK_PROJETOS } }
+      );
+    }
+  }
 
   // 2. confere cada objeto ANTES de consumir o link
   const validos: { a: ArquivoDoLink; tamanho: number }[] = [];

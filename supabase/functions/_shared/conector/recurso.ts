@@ -14,6 +14,9 @@ export function recursoDoConector(supabaseUrl: string | null | undefined): strin
   return r;
 }
 
+/** A lista de obras: o site não abre uma obra pelo endereço (Projetos.jsx não lê parâmetro). */
+export const LINK_PROJETOS = `${URL_SITE}/Projetos`;
+
 export function linkOportunidade(id: string): string {
   return `${URL_SITE}/Oportunidades?openId=${encodeURIComponent(id)}`;
 }
