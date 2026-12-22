@@ -2,6 +2,7 @@
 // backend; todo cálculo fica nas funções puras ao lado.
 
 import { sigo, supabase } from "@/api/sigoClient";
+import { hojeLocalISO } from "@/lib/data-calendario";
 import { montarDesejados, resumoDoMes } from "./montagem";
 import { planejarSincronizacao } from "./sincronizacao";
 import { chaveDoEvento, ORIGEM_TRANSACAO } from "./eventos";
@@ -279,7 +280,7 @@ export async function sincronizarMes(empresaId, mes, base, dadosDoMes) {
     throw new Error("Cadastre o plano de contas (com as contas de apoio) antes de sincronizar.");
   }
   const dados = dadosDoMes || (await carregarMes(empresaId, mes, base));
-  const hoje = new Date().toISOString().slice(0, 10);
+  const hoje = hojeLocalISO();
   const { itens, resumo } = planejarSincronizacao({
     desejados: dados.desejados,
     gravados: dados.gravados,
