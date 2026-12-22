@@ -535,6 +535,12 @@ describe("resumoFinanceiro (aba Resumo do Financeiro)", () => {
       despesasPagasCount: 1,
     });
   });
+
+  it("ISS/INSS retidos na medição não entram no pago: a receita já vem líquida deles", () => {
+    const r = resumoFinanceiro(MEDICAO, hoje);
+    expect([r.receitasRecebidas, r.despesasPagas]).toEqual([840, 0]);
+    expect(r.contagens.despesasPagasCount).toBe(0);
+  });
 });
 
 describe("resultadoDaOportunidade (aba Resultados da obra/oportunidade)", () => {
@@ -551,5 +557,16 @@ describe("resultadoDaOportunidade (aba Resultados da obra/oportunidade)", () => 
       totalDespesas: 300,
       totalDespesasPrevistas: 500,
     });
+  });
+
+  it("cancelado e pré-lançamento não entram no previsto", () => {
+    const r = resultadoDaOportunidade([
+      { tipo: "Despesa", status: "atrasado", valor: 200 },
+      { tipo: "Despesa", status: "pre_lancamento", valor: 310 },
+      { tipo: "despesa", status: "Cancelado", valor: 999 },
+      { tipo: "Receita", status: "cancelado", valor: 999 },
+    ]);
+    expect(r.totalDespesasPrevistas).toBe(200);
+    expect(r.totalReceitasPrevistas).toBe(0);
   });
 });

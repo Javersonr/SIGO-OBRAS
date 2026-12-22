@@ -597,6 +597,7 @@ export function apurarResultados(
 /**
  * Aba "Resumo" do Financeiro: em aberto, vencido e pago de receitas e despesas. Antes só contava
  * "receita"/"despesa"/"em_aberto"/"pago" minúsculos. Quem vence hoje ainda não venceu.
+ * ISS/INSS retidos na medição ficam fora, como na DRE: a receita da medição já vem líquida deles.
  */
 export function resumoFinanceiro(transacoes, hoje) {
   const r = {
@@ -621,7 +622,7 @@ export function resumoFinanceiro(transacoes, hoje) {
   };
   for (const t of transacoes || []) {
     const lado = isReceita(t) ? "receitas" : isDespesa(t) ? "despesas" : null;
-    if (!lado) continue;
+    if (!lado || ehImpostoMedicao(t)) continue;
     if (isStatusPendente(t.status)) {
       somar(`${lado}EmAberto`, t);
       if (t.data_vencimento && String(t.data_vencimento).slice(0, 10) < hoje)
@@ -633,12 +634,17 @@ export function resumoFinanceiro(transacoes, hoje) {
   return r;
 }
 
+const FORA_DO_PREVISTO = ["cancelado", "pre_lancamento"];
+
 /**
- * Aba "Resultados" da obra/oportunidade: recebido/pago e previsto. A medição faturada grava a receita já líquida
- * do ISS/INSS retido e o imposto como despesa paga: o imposto fica fora das despesas, como na DRE.
+ * Aba "Resultados" da obra: recebido/pago e previsto (sem cancelado nem pré-lançamento). A medição faturada grava
+ * a receita já líquida do ISS/INSS retido e o imposto como despesa paga: o imposto fica fora das despesas, como na
+ * DRE.
  */
 export function resultadoDaOportunidade(transacoes) {
-  const lista = transacoes || [];
+  const lista = (transacoes || []).filter(
+    (t) => !FORA_DO_PREVISTO.includes(normalizeStatus(t.status))
+  );
   const receitas = lista.filter((t) => isReceita(t));
   const despesas = lista.filter((t) => isDespesa(t) && !ehImpostoMedicao(t));
   const pagas = (l) => l.filter((t) => isStatusPago(t.status));

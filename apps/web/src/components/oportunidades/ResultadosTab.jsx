@@ -2,25 +2,10 @@ import React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { TrendingUp, TrendingDown, DollarSign, AlertCircle } from "lucide-react";
-import { sigo } from "@/api/sigoClient";
 import { resultadoDaOportunidade } from "@/lib/relatorios-financeiros";
 
-export default function ResultadosTab({ oportunidadeId, empresaAtiva, orcamentoItens }) {
-  const [transacoes, setTransacoes] = React.useState([]);
-
-  React.useEffect(() => {
-    if (oportunidadeId) loadDados();
-  }, [oportunidadeId]);
-
-  const loadDados = async () => {
-    // filtro do banco é exato: "receita" não trazia o que foi gravado como "Receita" (ex.: medição faturada)
-    const lista = await sigo.entities.TransacaoFinanceira.filter({
-      empresa_id: empresaAtiva.id,
-      oportunidade_id: oportunidadeId,
-    });
-    setTransacoes(lista);
-  };
-
+// `transacoes`: lançamentos da obra, já carregados pela aba Financeiro do projeto (por projeto_id)
+export default function ResultadosTab({ transacoes = [], orcamentoItens = [] }) {
   const formatCurrency = (value) => {
     return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(
       value || 0
@@ -192,14 +177,18 @@ export default function ResultadosTab({ oportunidadeId, empresaAtiva, orcamentoI
                   </>
                 )}
               </div>
-              <Badge
-                className={
-                  diferencaOrcamento > 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"
-                }
-              >
-                {diferencaOrcamento > 0 ? "+" : ""}
-                {((diferencaOrcamento / totalOrcado) * 100).toFixed(1)}%
-              </Badge>
+              {totalOrcado > 0 && (
+                <Badge
+                  className={
+                    diferencaOrcamento > 0
+                      ? "bg-red-100 text-red-700"
+                      : "bg-green-100 text-green-700"
+                  }
+                >
+                  {diferencaOrcamento > 0 ? "+" : ""}
+                  {((diferencaOrcamento / totalOrcado) * 100).toFixed(1)}%
+                </Badge>
+              )}
             </div>
           </div>
         </CardContent>
