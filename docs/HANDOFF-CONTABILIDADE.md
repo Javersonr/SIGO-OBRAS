@@ -76,7 +76,7 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 - **`contabil-sugerir-vinculo` nunca chamou a IA de verdade.**
 - Testes de `_shared/assinatura/*` falham neste PC por falta do pacote `node-forge` na `node_modules`
   compartilhada; falham igual sem esta branch.
-- Número **0194 a confirmar com o Javerson** (livre em todas as branches em 22/12/2026; a 0195 está em uso na `sigoobras-wt-conector-diretorio`).
+- Número **0194, confirmado pelo Javerson em 23/12/2026** (livre em todas as branches em 22/12/2026; a 0195 está em uso na `sigoobras-wt-conector-diretorio`).
 - Número da migração: **0193, confirmado pelo Javerson em 22/12/2026** (livre em todas as branches nessa data). **Aplicada em produção pelo Javerson em 22/12/2026** (ele informou "ok").
 - A manifestação do destinatário ("Ciência da Operação"), que libera o XML completo, **não existe**: é envio
   ao governo e o dono decidiu não enviar nada.
