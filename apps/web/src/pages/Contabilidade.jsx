@@ -36,6 +36,7 @@ import AliquotasTab from "@/components/contabilidade/AliquotasTab";
 import IssMunicipiosTab from "@/components/contabilidade/IssMunicipiosTab";
 import RegrasNcmTab from "@/components/contabilidade/RegrasNcmTab";
 import CertificadoTab from "@/components/contabilidade/CertificadoTab";
+import BuscarNotasReceita from "@/components/contabilidade/BuscarNotasReceita";
 import ContabilidadeBase from "@/components/contabilidade/ContabilidadeBase";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
@@ -299,7 +300,8 @@ export default function Contabilidade() {
             <CardContent className="overflow-x-auto">
               {resumoMensal.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Sem dados ainda. Importe NFes pelo Financeiro (Despesa &gt; Importar XML NFe).
+                  Sem dados ainda. Busque as notas na Receita (aba NFe) ou importe o XML pelo
+                  Financeiro (Despesa &gt; Importar XML NFe).
                 </p>
               ) : (
                 <Table>
@@ -340,6 +342,14 @@ export default function Contabilidade() {
         </TabsContent>
 
         <TabsContent value="nfes" className="space-y-4 pt-4">
+          <BuscarNotasReceita
+            empresaId={empresaAtiva.id}
+            aoBuscar={async () => {
+              await carregar();
+              // a busca traz cerca de 90 dias; no filtro "Mês atual" boa parte ficaria escondida
+              setFiltros((f) => (f.mes === "atual" ? { ...f, mes: "ultimos3" } : f));
+            }}
+          />
           <Card>
             <CardContent className="p-4 flex flex-wrap items-end gap-3">
               <div className="flex-1 min-w-[200px]">

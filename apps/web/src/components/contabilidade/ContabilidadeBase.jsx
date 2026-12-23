@@ -334,6 +334,7 @@ export default function ContabilidadeBase({ empresaAtiva }) {
             fechado={fechado}
             executar={executar}
             ocupado={ocupado}
+            recarregar={recarregar}
           />
         </TabsContent>
 
