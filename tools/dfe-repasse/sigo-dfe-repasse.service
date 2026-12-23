@@ -1,0 +1,30 @@
+[Unit]
+Description=SIGO Obras - repasse da consulta de notas para a Receita
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/sigo-dfe-repasse/servidor.mjs
+EnvironmentFile=/etc/sigo-dfe-repasse.env
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+
+# a chave do certificado só pode existir na memória: sem swap e sem despejo de memória em falha
+MemoryMax=192M
+MemorySwapMax=0
+LimitCORE=0
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

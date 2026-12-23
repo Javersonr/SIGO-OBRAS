@@ -8,6 +8,7 @@ import {
   esperarAte,
   lerDocumento,
   lerResposta,
+  limiteDeLotes,
   montarEnvelope,
   nsu15,
   podeConsultarAgora,
@@ -131,4 +132,8 @@ test("trava de uma hora entre consultas", () => {
   assert.equal(podeConsultarAgora("2026-12-21T12:30:00Z", agora), false);
   assert.equal(podeConsultarAgora("2026-12-21T11:59:00Z", agora), true);
   assert.equal(esperarAte(agora), "2026-12-21T13:00:00.000Z");
+});
+
+test("limite de lotes: pedido da tela sem passar do máximo", () => {
+  assert.deepEqual([undefined, "x", 0, -1, 2, 99].map(limiteDeLotes), [20, 20, 20, 20, 2, 20]);
 });

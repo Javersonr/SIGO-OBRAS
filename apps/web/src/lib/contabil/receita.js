@@ -31,3 +31,42 @@ export function explicarErroDaReceita(erro) {
   }
   return msg;
 }
+
+/** Percentual da fila da Receita já lido, ou null quando ainda não dá para saber. */
+export function percentualDaBusca(inicio, r) {
+  const de = Number(inicio);
+  const ate = Number(r?.max_nsu);
+  const lido = Number(r?.ultimo_nsu);
+  if (inicio == null || ![de, ate, lido].every(Number.isFinite)) return null;
+  if (ate <= de) return 100;
+  return Math.max(0, Math.min(100, Math.floor(((lido - de) / (ate - de)) * 100)));
+}
+
+/**
+ * Chama a consulta até a fila acabar e avisa o andamento a cada parte. Se uma parte falhar, o que
+ * já veio está gravado e a próxima busca continua dali; o erro leva `notasGravadas`.
+ */
+export async function buscarTodasAsNotas(consultar, aoAvancar, maxPartes = 100) {
+  const total = { notas_novas: 0, notas_canceladas: 0, ha_mais: false, situacao: "" };
+  let inicio = null;
+  let ultimo = null;
+  for (let parte = 0; parte < maxPartes; parte++) {
+    let r;
+    try {
+      r = await consultar();
+    } catch (e) {
+      e.notasGravadas = total.notas_novas;
+      throw e;
+    }
+    total.notas_novas += Number(r.notas_novas) || 0;
+    total.notas_canceladas += Number(r.notas_canceladas) || 0;
+    total.ha_mais = !!r.ha_mais;
+    total.situacao = r.situacao;
+    inicio ??= r.primeiro_nsu ?? null;
+    aoAvancar?.({ notas: total.notas_novas, percentual: percentualDaBusca(inicio, r) });
+    // sem avanço na fila, insistir só arriscaria o bloqueio da Receita
+    if (!r.ha_mais || !r.ultimo_nsu || r.ultimo_nsu === ultimo) break;
+    ultimo = r.ultimo_nsu;
+  }
+  return total;
+}

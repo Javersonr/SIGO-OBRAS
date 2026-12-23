@@ -1,5 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { esperarReceitaAte, explicarErroDaReceita, mensagemDaBusca } from "./receita";
+import { describe, it, expect, vi } from "vitest";
+import {
+  buscarTodasAsNotas,
+  esperarReceitaAte,
+  explicarErroDaReceita,
+  mensagemDaBusca,
+  percentualDaBusca,
+} from "./receita";
 
 describe("busca de notas na Receita", () => {
   it("só espera quando o horário liberado ainda não chegou", () => {
@@ -29,5 +35,56 @@ describe("busca de notas na Receita", () => {
     expect(e("Failed to send a request to the Edge Function")).toContain("dfe-consultar");
     expect(e("Requested function was not found")).toContain("dfe-consultar");
     expect(e("Cadastre um certificado")).toBe("Cadastre um certificado");
+  });
+});
+
+describe("andamento da busca", () => {
+  const parte = (ultimo, extra) => ({
+    notas_novas: 10,
+    ha_mais: true,
+    primeiro_nsu: "000000000001000",
+    ultimo_nsu: String(ultimo).padStart(15, "0"),
+    max_nsu: "000000000001400",
+    ...extra,
+  });
+
+  it("soma as partes e mostra o percentual da fila", async () => {
+    const consultar = vi
+      .fn()
+      .mockResolvedValueOnce(parte(1100))
+      .mockResolvedValueOnce(parte(1300, { primeiro_nsu: "000000000001101" }))
+      .mockResolvedValueOnce(parte(1400, { ha_mais: false, notas_novas: 5, situacao: "138 ok" }));
+    const passos = [];
+    const r = await buscarTodasAsNotas(consultar, (a) => passos.push([a.notas, a.percentual]));
+    expect(passos).toEqual([
+      [10, 25],
+      [20, 75],
+      [25, 100],
+    ]);
+    expect(r).toMatchObject({ notas_novas: 25, ha_mais: false, situacao: "138 ok" });
+  });
+
+  it("para se a fila não anda ou se a função é a antiga, sem insistir", async () => {
+    const parada = vi.fn().mockResolvedValue(parte(1100));
+    await buscarTodasAsNotas(parada);
+    expect(parada).toHaveBeenCalledTimes(2);
+    const antiga = vi.fn().mockResolvedValue({ notas_novas: 3, ha_mais: true });
+    const passos = [];
+    expect((await buscarTodasAsNotas(antiga, (a) => passos.push(a.percentual))).ha_mais).toBe(true);
+    expect(antiga).toHaveBeenCalledTimes(1);
+    expect(passos).toEqual([null]);
+  });
+
+  it("falha no meio diz quantas já entraram", async () => {
+    const consultar = vi
+      .fn()
+      .mockResolvedValueOnce(parte(1100))
+      .mockRejectedValueOnce(new Error("caiu"));
+    await expect(buscarTodasAsNotas(consultar)).rejects.toMatchObject({ notasGravadas: 10 });
+  });
+
+  it("sem documento novo a barra fecha em 100%", () => {
+    expect(percentualDaBusca("5", { ultimo_nsu: "5", max_nsu: "5" })).toBe(100);
+    expect(percentualDaBusca(null, { ultimo_nsu: "5", max_nsu: "5" })).toBeNull();
   });
 });

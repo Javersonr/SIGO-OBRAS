@@ -6,13 +6,14 @@
  *
  * Ações (POST, usuário interno da empresa; consultar = Admin/dono):
  *   situacao   → quando foi a última consulta e quando pode consultar de novo
- *   consultar  → busca os documentos novos e grava as notas em nota_fiscal_eletronica
+ *   consultar  → busca os documentos novos e grava as notas em nota_fiscal_eletronica;
+ *                `lotes` (1 a 20) limita a chamada, para a tela mostrar o andamento
  *
  * A Receita bloqueia por 1 hora o CNPJ que consulta sem haver documento novo: a função guarda
  * a hora liberada e recusa antes disso.
  *
- * Segredo opcional ICP_BRASIL_CA_PEM: cadeia da ICP-Brasil em PEM, para o servidor confiar no
- * certificado do site da Receita.
+ * A conexão com a Receita passa pelo repasse do VPS (tools/dfe-repasse; o motivo está em
+ * _shared/dfe/repasse.ts). Segredos: DFE_REPASSE_URL e DFE_REPASSE_TOKEN.
  */
 import { createAdminClient } from "../_shared/supabase-admin.ts";
 import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
@@ -20,9 +21,7 @@ import { usuarioDaRequisicao } from "../_shared/usuario-request.ts";
 import { abrirPfx, ErroCertificado } from "../_shared/assinatura/certificado.ts";
 import { podeGerenciar } from "../assinar-pdf/regras.ts";
 import {
-  ACAO_SOAP,
-  MAX_LOTES_POR_CHAMADA,
-  URL_PRODUCAO,
+  limiteDeLotes,
   codigoDaUf,
   descompactar,
   esperarAte,
@@ -33,6 +32,7 @@ import {
   proximoPasso,
   soDigitos,
 } from "../_shared/dfe/dfe.ts";
+import { consultarPeloRepasse, repasseConfigurado } from "../_shared/dfe/repasse.ts";
 
 const BUCKET_CERTIFICADOS = "certificados-assinatura";
 
@@ -43,10 +43,6 @@ function pemDoDer(der: Uint8Array): string {
     .replace(/(.{64})/g, "$1\n")
     .trim();
   return `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
-}
-
-function certificadosDoPem(pem: string | undefined): string[] {
-  return (pem ?? "").match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
 }
 
 Deno.serve(
@@ -105,6 +101,11 @@ Deno.serve(
       });
     }
 
+    const repasse = repasseConfigurado((nome) => Deno.env.get(nome));
+    if (!repasse) {
+      return fail("A ligação com a Receita ainda não foi configurada no servidor.", 503);
+    }
+
     const { data: empresa } = await admin
       .from("empresa")
       .select("id, cnpj, estado")
@@ -160,18 +161,8 @@ Deno.serve(
       return fail("Nenhum certificado e-CNPJ cadastrado é do CNPJ desta empresa.", 400);
     }
 
-    // deno-lint-ignore no-explicit-any
-    const criarCliente = (Deno as any).createHttpClient;
-    if (typeof criarCliente !== "function") {
-      return fail("Este servidor não permite conexão com certificado de cliente.", 501);
-    }
-    const caCerts = certificadosDoPem(Deno.env.get("ICP_BRASIL_CA_PEM"));
-    const cliente = criarCliente({
-      cert: pemCert,
-      key: pemChave,
-      ...(caCerts.length ? { caCerts } : {}),
-    });
-
+    const maxLotes = limiteDeLotes(body.lotes);
+    let primeiroNSU: string | null = null;
     let ultNSU = controle?.ultimo_nsu ?? "0";
     let maxNSU = controle?.max_nsu ?? null;
     let status = "";
@@ -182,21 +173,18 @@ Deno.serve(
     let esperar: string | null = null;
 
     try {
-      while (lotes < MAX_LOTES_POR_CHAMADA) {
+      while (lotes < maxLotes) {
         lotes++;
-        const resp = await fetch(URL_PRODUCAO, {
-          method: "POST",
-          headers: { "Content-Type": `application/soap+xml; charset=utf-8; action="${ACAO_SOAP}"` },
-          body: montarEnvelope({ cnpj, cUF, ultNSU }),
-          // deno-lint-ignore no-explicit-any
-          client: cliente,
-        } as any);
-        const texto = await resp.text();
-        if (!resp.ok) throw new Error(`A Receita respondeu ${resp.status}`);
+        const texto = await consultarPeloRepasse(repasse, {
+          envelope: montarEnvelope({ cnpj, cUF, ultNSU }),
+          certificado: pemCert,
+          chave: pemChave,
+        });
         const r = lerResposta(texto);
         status = r.cStat;
         motivo = r.xMotivo;
         maxNSU = r.maxNSU;
+        primeiroNSU ??= r.documentos[0]?.nsu ?? null;
 
         for (const doc of r.documentos) {
           const lido = lerDocumento(doc.schema, await descompactar(doc.conteudo));
@@ -281,12 +269,6 @@ Deno.serve(
         { onConflict: "empresa_id" }
       );
       return fail("Não foi possível consultar a Receita: " + mensagem, 502, { notas_novas: novas });
-    } finally {
-      try {
-        cliente.close();
-      } catch {
-        // nada
-      }
     }
 
     await admin.from("contabil_dfe_controle").upsert(
@@ -308,6 +290,9 @@ Deno.serve(
       notas_canceladas: canceladas,
       lotes,
       ha_mais: !esperar,
+      primeiro_nsu: primeiroNSU,
+      ultimo_nsu: ultNSU,
+      max_nsu: maxNSU,
       proxima_consulta_apos: esperar,
       situacao: `${status} ${motivo}`.trim(),
     });

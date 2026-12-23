@@ -8,14 +8,15 @@
  * Este arquivo não fala com a rede nem com o banco: só monta o pedido e lê a resposta.
  */
 
-export const URL_PRODUCAO =
-  "https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx";
-export const ACAO_SOAP =
-  "http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse";
-
 /** A Receita bloqueia por 1 h o CNPJ que consulta sem haver documento novo (rejeição 656). */
 export const ESPERA_MINUTOS = 60;
 export const MAX_LOTES_POR_CHAMADA = 20;
+
+/** Quantos lotes esta chamada pode buscar: o pedido da tela, entre 1 e o máximo. */
+export function limiteDeLotes(pedido: unknown): number {
+  const n = Math.trunc(Number(pedido));
+  return n >= 1 ? Math.min(n, MAX_LOTES_POR_CHAMADA) : MAX_LOTES_POR_CHAMADA;
+}
 
 const CODIGO_UF: Record<string, string> = {
   RO: "11",

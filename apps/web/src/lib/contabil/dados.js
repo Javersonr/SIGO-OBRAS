@@ -721,7 +721,8 @@ async function chamar(nome, payload) {
 
 // Consulta (não declara nada): traz o resumo das notas emitidas contra o CNPJ.
 export const situacaoDaReceita = () => chamar("dfeConsultar", { acao: "situacao" });
-export const buscarNotasNaReceita = () => chamar("dfeConsultar", { acao: "consultar" });
+// Dois lotes (até 100 documentos) por chamada, para a tela mostrar o andamento.
+export const buscarNotasNaReceita = () => chamar("dfeConsultar", { acao: "consultar", lotes: 2 });
 
 // A IA só sugere; quem vincula é a pessoa.
 export const sugerirNotaPorIA = (eventoId) =>

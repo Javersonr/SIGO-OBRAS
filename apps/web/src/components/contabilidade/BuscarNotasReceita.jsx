@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { CloudDownload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { buscarNotasNaReceita, situacaoDaReceita } from "@/lib/contabil/dados";
 import {
+  buscarTodasAsNotas,
   dataHoraBR,
   esperarReceitaAte,
   explicarErroDaReceita,
@@ -17,6 +19,7 @@ import {
 export default function BuscarNotasReceita({ empresaId, aoBuscar }) {
   const [controle, setControle] = useState(null);
   const [buscando, setBuscando] = useState(false);
+  const [andamento, setAndamento] = useState(null); // { notas, percentual }
   const [aviso, setAviso] = useState(null);
   const [erro, setErro] = useState(null);
 
@@ -42,12 +45,18 @@ export default function BuscarNotasReceita({ empresaId, aoBuscar }) {
 
   const buscar = async () => {
     setBuscando(true);
+    setAndamento({ notas: 0, percentual: null });
     setAviso(null);
     setErro(null);
     try {
-      setAviso(mensagemDaBusca(await buscarNotasNaReceita()));
+      setAviso(mensagemDaBusca(await buscarTodasAsNotas(buscarNotasNaReceita, setAndamento)));
     } catch (e) {
-      setErro(explicarErroDaReceita(e));
+      setErro(
+        explicarErroDaReceita(e) +
+          (e?.notasGravadas
+            ? ` Antes disso, ${e.notasGravadas} nota(s) já foram gravadas; a próxima busca continua dali.`
+            : "")
+      );
     }
     // mesmo com erro, parte das notas pode ter sido gravada
     try {
@@ -55,6 +64,7 @@ export default function BuscarNotasReceita({ empresaId, aoBuscar }) {
       await aoBuscar?.();
     } finally {
       setBuscando(false);
+      setAndamento(null);
     }
   };
 
@@ -74,6 +84,20 @@ export default function BuscarNotasReceita({ empresaId, aoBuscar }) {
               Última consulta: {dataHoraBR(controle.ultima_consulta)}.
               {esperar && ` Próxima liberada pela Receita: ${dataHoraBR(esperar)}.`}
             </p>
+          )}
+          {andamento && (
+            <div className="space-y-1 pt-1" role="status">
+              <Progress
+                aria-label="Andamento da busca"
+                value={andamento.percentual ?? 5}
+                className={andamento.percentual == null ? "animate-pulse" : ""}
+              />
+              <p className="text-sm text-slate-600">
+                {andamento.percentual == null
+                  ? "Conectando com a Receita..."
+                  : `${andamento.percentual}% · ${andamento.notas} nota(s) nova(s) até agora. Não feche esta página.`}
+              </p>
+            </div>
           )}
           {aviso && (
             <p className="text-sm text-emerald-700" role="status">
