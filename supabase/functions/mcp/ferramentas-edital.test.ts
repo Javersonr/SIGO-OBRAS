@@ -14,6 +14,7 @@ import {
 } from "../_shared/conector/testes/fake-admin.ts";
 import { brl, fmtNum, renumerarIds, sanearEdital } from "../_shared/edital/edital-regras.ts";
 import { CATEGORIAS_EDITAL } from "../_shared/conector/envio-regras.ts";
+import type { EditalConsolidado } from "../_shared/edital/edital-schemas.ts";
 import { METODO_LEITURA_EDITAL, REGRAS_ATENDE } from "../_shared/edital/metodo.ts";
 
 const E = "00000000-0000-4000-8000-000000000001"; // empresa da chave
@@ -566,6 +567,82 @@ test("atualizar: só o que mudou e a análise pela RPC de mesclagem (atende e ar
     "extraido",
     "versao",
   ]);
+});
+
+async function atualizarCom(edital: Record<string, unknown>, analise: unknown) {
+  const existente = {
+    id: OP_A,
+    empresa_id: E,
+    nome: "Título do usuário",
+    alertar_prazos: true,
+    edital_analisado_em: "2026-09-01T10:00:00Z",
+    cidade: "Cidade corrigida na tela",
+    edital_analise: analise,
+  };
+  const { fake, deps } = montar((c) => {
+    if (c.tabela === "oportunidade" && c.op === "select") return { data: existente };
+    if (c.tabela === "oportunidade" && c.op === "update") return { data: { id: OP_A } };
+    if (c.tabela === "edital_analise_mesclar") return { data: true };
+    return undefined;
+  });
+  const r = await ferramenta("criar_ou_atualizar_oportunidade").executar(
+    { edital, oportunidade_id: OP_A },
+    deps
+  );
+  const mescla = fake.chamadas.find((c) => c.tabela === "edital_analise_mesclar")!;
+  const gravado = (mescla.payload as { p_patch: { extraido: EditalConsolidado } }).p_patch.extraido;
+  const up = fake.chamadas.find((c) => c.tabela === "oportunidade" && c.op === "update");
+  return { saida: estrutura(r), gravado, patch: (up?.payload ?? {}) as Record<string, unknown> };
+}
+
+test("atualizar com poucos campos: o resto da leitura gravada fica (exigências, datas, itens)", async () => {
+  const antes = renumerarIds(sanearEdital(EDITAL));
+  assert.ok(antes.habilitacao.tecnica_operacional.length > 0);
+  // objeto e jsonb-string do legado
+  for (const analise of [{ extraido: antes }, JSON.stringify({ extraido: antes })]) {
+    const { saida, gravado, patch } = await atualizarCom(
+      { vigencia: "18 meses", datas: { sessao: { data: "2027-01-15" } }, habilitacao: null },
+      analise
+    );
+    assert.equal(gravado.vigencia, "18 meses");
+    assert.equal(gravado.datas.sessao.data, "2027-01-15");
+    assert.equal(gravado.datas.sessao.hora, antes.datas.sessao.hora);
+    assert.deepEqual(gravado.habilitacao, antes.habilitacao);
+    assert.deepEqual(gravado.itens, antes.itens);
+    assert.equal(gravado.numero_edital, antes.numero_edital);
+    // as exigências devolvidas são as gravadas, com os mesmos ids que o Atende? já cita
+    const op = (saida.exigencias as { tecnica_operacional: { id: string }[] }).tecnica_operacional;
+    assert.deepEqual(
+      op.map((x) => x.id),
+      antes.habilitacao.tecnica_operacional.map((x) => x.id)
+    );
+    // nas colunas entra só o que foi enviado: o que o usuário corrigiu na tela não volta atrás
+    assert.equal(patch.licitacao_data, "2027-01-15");
+    assert.equal("cidade" in patch, false);
+    assert.equal("licitacao_numero" in patch, false);
+  }
+});
+
+test("atualizar: a lista enviada substitui a do grupo, inclusive vazia; os outros grupos ficam", async () => {
+  const antes = renumerarIds(sanearEdital(EDITAL));
+  const { gravado } = await atualizarCom(
+    { habilitacao: { tecnica_operacional: [{ descricao: "Nova exigência" }], registros: [] } },
+    { extraido: antes }
+  );
+  assert.deepEqual(
+    gravado.habilitacao.tecnica_operacional.map((x) => [x.id, x.descricao]),
+    [["op1", "Nova exigência"]]
+  );
+  assert.deepEqual(gravado.habilitacao.registros, []);
+  assert.deepEqual(gravado.habilitacao.economica, antes.habilitacao.economica);
+});
+
+test("atualizar: grupo não enviado mantém os ids gravados, que o Atende? já cita", async () => {
+  const antes = renumerarIds(sanearEdital(EDITAL));
+  // a op1 foi tirada na tela: a lista gravada começa na op2
+  antes.habilitacao.tecnica_operacional[0].id = "op2";
+  const { gravado } = await atualizarCom({ vigencia: "18 meses" }, { extraido: antes });
+  assert.equal(gravado.habilitacao.tecnica_operacional[0].id, "op2");
 });
 
 test("campo fora do schema dentro de edital é recusado pelo despacho, sem tocar no banco", async () => {

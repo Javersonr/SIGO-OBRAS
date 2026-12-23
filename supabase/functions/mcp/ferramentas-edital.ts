@@ -50,6 +50,7 @@ import {
 import { METODO_LEITURA_EDITAL, REGRAS_ATENDE } from "../_shared/edital/metodo.ts";
 import {
   analiseNova,
+  leituraAtualizada,
   paraApelidos,
   patchDaAnalise,
   planoDeGravacao,
@@ -271,6 +272,7 @@ const COLUNAS_EXISTENTE = [
   "id",
   "alertar_prazos",
   "edital_analisado_em",
+  "edital_analise",
   ...COLUNAS_OPORTUNIDADE_EDITAL,
 ].join(", ");
 
@@ -279,7 +281,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
     name: "criar_ou_atualizar_oportunidade",
     title: "Criar ou atualizar a oportunidade do edital",
     description:
-      "Grava no SIGO a leitura do edital (JSON no formato do campo edital): cria a oportunidade (status inicial, você como responsável e alerta de prazos ligado) ou, com oportunidade_id, atualiza só o que mudou, sem trocar título e descrição já preenchidos. Sem oportunidade_id, procura duplicatas pelo nº/ano e local: se achar, NÃO cria e devolve as candidatas para você perguntar ao usuário. Devolve os ids finais das exigências (op1, pr1, ec1, rg1…) para o registrar_atende.",
+      "Grava no SIGO a leitura do edital (JSON no formato do campo edital): cria a oportunidade (status inicial, você como responsável e alerta de prazos ligado) ou, com oportunidade_id, atualiza só o que mudou, sem trocar título e descrição já preenchidos: campo não enviado ou null fica como está gravado, e lista enviada substitui a lista inteira. Sem oportunidade_id, procura duplicatas pelo nº/ano e local: se achar, NÃO cria e devolve as candidatas para você perguntar ao usuário. Devolve os ids finais das exigências (op1, pr1, ec1, rg1…) para o registrar_atende.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -312,8 +314,9 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
     if (!args.edital || typeof args.edital !== "object" || Array.isArray(args.edital)) {
       return falha("edital é obrigatório (objeto com a leitura do edital).", "validacao");
     }
-    const extraido = renumerarIds(sanearEdital(args.edital));
-    const campos = camposOportunidadeDoEdital(extraido);
+    // as colunas recebem só o que veio agora: o que o usuário corrigiu na tela não volta ao valor da leitura
+    const enviado = renumerarIds(sanearEdital(args.edital));
+    const campos = camposOportunidadeDoEdital(enviado);
     const agoraIso = agora.toISOString();
 
     let existente: Obj | null = null;
@@ -324,7 +327,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
       if (!existente) return naoEncontrado("oportunidade", id);
     } else {
       const chave =
-        chaveNumeroAno(extraido.numero_edital) ?? chaveNumeroAno(extraido.numero_processo);
+        chaveNumeroAno(enviado.numero_edital) ?? chaveNumeroAno(enviado.numero_processo);
       if (chave) {
         const encontradas = await db.rpc<OportunidadeResumo[] | null>(
           "conector_buscar_oportunidades",
@@ -334,7 +337,7 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
             p_limite: 50,
           }
         );
-        const duplicatas = candidatasDuplicata(extraido, encontradas ?? []);
+        const duplicatas = candidatasDuplicata(enviado, encontradas ?? []);
         if (duplicatas.length && args.confirmar_nova !== true) {
           return sucesso(
             {
@@ -363,6 +366,9 @@ const CRIAR_OU_ATUALIZAR: Ferramenta = {
       vinculoId: ctx.vinculoId,
       temAnalise: !!existente?.edital_analisado_em,
     });
+    const gravada = analiseDe(existente?.edital_analise)?.extraido;
+    const extraido = gravada ? leituraAtualizada(gravada, args.edital) : enviado;
+    garantirIds(extraido);
     const analise = { extraido, email: ctx.usuario.email, agoraIso, assistente: assistenteDo(ctx) };
 
     let id: string;
