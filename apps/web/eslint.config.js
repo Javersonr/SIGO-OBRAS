@@ -9,6 +9,7 @@ export default [
     files: [
       "src/components/**/*.{js,mjs,cjs,jsx}",
       "src/pages/**/*.{js,mjs,cjs,jsx}",
+      "src/campo/**/*.{js,jsx}",
       "src/Layout.jsx",
     ],
     ignores: ["src/lib/**/*", "src/components/ui/**/*"],
@@ -62,6 +63,18 @@ export default [
       // desencoraja console.log/info/debug (o build já remove em prod);
       // warn/error continuam liberados pra rastrear bugs.
       "no-console": ["warn", { allow: ["warn", "error"] }],
+    },
+  },
+  {
+    // os nomes que o vite.campo.config.js troca na montagem
+    files: ["src/campo/**/*.{js,jsx}"],
+    languageOptions: {
+      globals: {
+        __VERSAO__: "readonly",
+        __ARQUIVOS__: "readonly",
+        __FUNCAO__: "readonly",
+        __CHAVE__: "readonly",
+      },
     },
   },
 ];

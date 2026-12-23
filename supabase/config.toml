@@ -215,3 +215,8 @@ verify_jwt = false
 # dentro da função (usuarioDaRequisicao). Deploy com --no-verify-jwt.
 [functions.contabil-sugerir-vinculo]
 verify_jwt = false
+
+# Página do campo (/campo): sem JWT; a porta é o código do celular, conferido pelo resumo em cam_aparelho.
+# Celular desconhecido, 401. Deploy com --no-verify-jwt.
+[functions.portal-campo]
+verify_jwt = false

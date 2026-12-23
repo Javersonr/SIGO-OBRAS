@@ -11,6 +11,7 @@ import {
   inicioDoDiaBR,
   novoMedidor,
   registrarUso,
+  verificarCotaCampoLerFoto,
   verificarCotaEdital,
   verificarCotaGeral,
 } from "./ia-uso.ts";
@@ -302,6 +303,36 @@ test("cota geral: super admin isento (nem consulta) e erro ao contar libera", as
   assert.equal(await verificarCotaGeral(f.cliente, usuario), null);
   f = clienteFalso({ lanca: true });
   assert.equal(await verificarCotaGeral(f.cliente, usuario), null);
+});
+
+test("cota da foto do campo: chave e ação próprias, por empresa e por dia, padrão 300", async () => {
+  const agora = new Date("2026-09-24T15:00:00Z");
+  let f = clienteFalso({ usadas: 299 });
+  assert.equal(await verificarCotaCampoLerFoto(f.cliente, "emp-1", agora), null);
+  const cfg = f.chamadas.find((c) => c.tabela === "saas_config")!;
+  assert.deepEqual(
+    cfg.ops.find(([o]) => o === "eq"),
+    ["eq", ["chave", "ia_cota_campo_ler_foto_dia"]]
+  );
+  const cont = f.chamadas.find((c) => c.tabela === "ia_uso")!;
+  assert.deepEqual(cont.ops.slice(1), [
+    ["eq", ["empresa_id", "emp-1"]],
+    ["in", ["acao", ["campo_ler_foto"]]],
+    ["gte", ["criado_em", "2026-09-24T00:00:00-03:00"]],
+  ]);
+  f = clienteFalso({ usadas: 300 });
+  assert.deepEqual(await verificarCotaCampoLerFoto(f.cliente, "emp-1", agora), {
+    cota: 300,
+    usadas: 300,
+  });
+  f = clienteFalso({ usadas: 20, cota: "20" });
+  assert.deepEqual(await verificarCotaCampoLerFoto(f.cliente, "emp-1", agora), {
+    cota: 20,
+    usadas: 20,
+  });
+  // não conseguiu contar: libera (quem segura é o limite por celular, que falha fechado)
+  f = clienteFalso({ erroContagem: "fora do ar" });
+  assert.equal(await verificarCotaCampoLerFoto(f.cliente, "emp-1", agora), null);
 });
 
 test("registrarUso: grava a soma; sem chamada não grava; erro não propaga", async () => {

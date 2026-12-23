@@ -51,7 +51,7 @@ Acesso aos dados no front: `sigo.entities.<Entidade>.filter({ empresa_id })`
 | `funcionarios`         | Funcionários            | tabela inline + modal do funcionário      | "Funcionários"            |
 | `inspecao_campo`       | Inspeção de Campo       | `InspecaoCampoTab`                        | "Inspeção de Campo"       |
 | `inspecao_ferramental` | Inspeção de Ferramental | `InspecaoCampoTab` (variante ferramental) | "Inspeção de Ferramental" |
-| `inspecao_caminhao`    | Inspeção de Caminhão    | `CaminhoesTab`                            | "Inspeção de Caminhão"    |
+| `inspecao_caminhao`    | Caminhões               | `caminhoes/Caminhoes`                     | "Inspeção de Caminhão"    |
 | `documentacao_empresa` | Documentação da Empresa | `DocumentacaoEmpresaTab`                  | "Documentação da Empresa" |
 | `solicitacoes_entrega` | Solicitações de Entrega | `SolicitacoesEntregaTab`                  | (sempre visível)          |
 
@@ -68,7 +68,7 @@ Quando você abre um funcionário na aba **Funcionários**, há sub-abas:
 ### 3.3 Dados carregados ao abrir a página
 
 ```
-Funcionario (ativos) · Funcao (ativas) · InspecaoFerramental · InspecaoCaminhao · Caminhao
+Funcionario (ativos) · Funcao (ativas) · InspecaoFerramental · Caminhao
 ```
 
 ---

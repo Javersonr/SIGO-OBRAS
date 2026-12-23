@@ -63,7 +63,7 @@ export async function aguardarResultado(
  * pintar o fundo de branco: um canvas ainda sem tamanho, sem contexto 2d ou com o 1º pixel
  * transparente (alfa 0) NÃO é o QR. Sem essa conferência saía um QR em branco no PDF. Erro do
  * navegador ao ler o canvas (proteção contra impressão digital) sobe para quem chamou.
- * Quem usa: `lib/certificado-ead.js` (dentro da espera de `aguardarResultado`).
+ * Quem usa: `lib/qr-png.js` (dentro da espera de `aguardarResultado`).
  */
 export function pngDoQrSePronto(canvas) {
   if (!canvas || !canvas.width) return null;

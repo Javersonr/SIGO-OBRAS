@@ -4,9 +4,6 @@
  * certificado — o PDF é só a apresentação; a prova é o código + hash, que
  * qualquer pessoa confere em /ValidarCertificado.
  */
-import React from "react";
-import { createRoot } from "react-dom/client";
-import { QRCodeCanvas } from "qrcode.react";
 import { urlPublica } from "@/lib/url-publica";
 import { dataHoraBrasilia } from "@/lib/data-brasilia";
 import { formatoDaImagem, posicaoDaAssinatura } from "@/lib/ead-assinatura";
@@ -15,9 +12,8 @@ import {
   ErroCertificado,
   MSG_QR_FALHOU,
   MSG_SEM_BIBLIOTECA_PDF,
-  aguardarResultado,
-  pngDoQrSePronto,
 } from "@/lib/certificado-ead-falhas";
+import { qrPng } from "@/lib/qr-png";
 
 export const urlValidacao = (codigo) =>
   urlPublica(`/ValidarCertificado?codigo=${encodeURIComponent(codigo)}`);
@@ -36,26 +32,7 @@ const fmtCnpj = (cnpj) => {
     : cnpj || "";
 };
 
-/**
- * PNG (data URL) do QR, ou null se não ficou pronto em ~3 s. O QRCodeCanvas só desenha num efeito
- * do React, depois de criar o canvas; a conferência de "já foi desenhado" (sem ela saía um QR em
- * branco) é `pngDoQrSePronto`, em certificado-ead-falhas.js, com teste.
- */
-async function qrPng(texto) {
-  const div = document.createElement("div");
-  div.style.cssText = "position:fixed;left:-9999px;top:0";
-  document.body.appendChild(div);
-  const root = createRoot(div);
-  try {
-    root.render(
-      React.createElement(QRCodeCanvas, { value: texto, size: 240, level: "M", marginSize: 1 })
-    );
-    return await aguardarResultado(() => pngDoQrSePronto(div.querySelector("canvas")));
-  } finally {
-    root.unmount();
-    div.remove();
-  }
-}
+const qrDoCertificado = (url) => qrPng(url, { size: 240, level: "M", marginSize: 1 });
 
 /**
  * A linha "Local de realização" da frente. No EAD, o ambiente gravado (a plataforma e o endereço). No semipresencial
@@ -354,7 +331,7 @@ export async function baixarCertificadoPdf(cert, opcoes = {}) {
   const url = urlValidacao(cert.codigo);
   let qr = null;
   try {
-    qr = await (opcoes.gerarQr || qrPng)(url);
+    qr = await (opcoes.gerarQr || qrDoCertificado)(url);
   } catch (e) {
     console.error("[certificado] erro ao gerar o QR:", e);
   }

@@ -17,11 +17,16 @@ select 'contratacao mantém UPDATE e DELETE (renomear anexo do candidato)', coun
   from pol
  where policyname in ('contratacao_tenant_update', 'contratacao_tenant_delete')
 union all
+-- campo-arquivos (0196) não entra nos 22: fica fora do ensure_tenant_bucket, só com a regra de leitura
 select 'os 22 buckets da empresa mantêm leitura, envio e super admin',
        count(*) filter (where policyname like '%\_tenant\_select' and cmd = 'SELECT') = 22
    and count(*) filter (where policyname like '%\_tenant\_insert' and cmd = 'INSERT') = 22
    and count(*) filter (where policyname like '%\_super\_admin' and cmd = 'ALL') = 22
   from pol
+union all
+select 'campo-arquivos: usuário do app só lê; quem grava é a função portal-campo', count(*) = 0
+  from pol
+ where policyname like 'campo\_arquivos%' and cmd <> 'SELECT'
 union all
 select 'nenhuma policy para anon em storage.objects', count(*) = 0
   from pol

@@ -168,7 +168,12 @@ export default function Layout({ children, currentPageName }) {
           if (isMounted) {
             sessionStorage.clear();
             setLoading(false);
-            navigate(createPageUrl("EntrarSistema"), { replace: true });
+            // quem tocou no link de um aviso (?ver=) volta para ele depois da senha
+            const { pathname, search } = window.location;
+            const volta = new URLSearchParams(search).has("ver")
+              ? `?voltar=${encodeURIComponent(pathname + search)}`
+              : "";
+            navigate(createPageUrl("EntrarSistema") + volta, { replace: true });
           }
           return;
         }
