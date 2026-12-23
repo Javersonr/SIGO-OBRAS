@@ -52,6 +52,15 @@ export const COTA_ORCAMENTO_FORNECEDOR_PADRAO = 100;
 export const CHAVE_COTA_ORCAMENTO_FORNECEDOR = "ia_cota_orcamento_fornecedor_dia";
 export const ACAO_ORCAMENTO_FORNECEDOR = "cotacao_ler_orcamento";
 
+/**
+ * Leitura do número na foto (a KM do painel do caminhão ou os litros do comprovante do posto) —
+ * função portal-campo. Quem pede é um celular sem usuário do SIGO: cota PRÓPRIA por empresa, uma só
+ * para os dois números, para o campo não gastar a geral. saas_config 'ia_cota_campo_ler_foto_dia'.
+ */
+export const COTA_CAMPO_LER_FOTO_PADRAO = 300;
+export const CHAVE_COTA_CAMPO_LER_FOTO = "ia_cota_campo_ler_foto_dia";
+export const ACAO_CAMPO_LER_FOTO = "campo_ler_foto";
+
 /** valor de saas_config → cota (inteiro ≥ 1); ausente/inválido → padrão */
 export function lerCota(valor: unknown, padrao = COTA_EDITAL_PADRAO): number {
   const n = typeof valor === "number" ? valor : Number(String(valor ?? "").trim());

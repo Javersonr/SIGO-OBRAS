@@ -23,22 +23,26 @@
  * As constantes e funções puras das cotas (padrões, chaves, listas de ações, ehAcao*, lerCota)
  * ficam em ./ia-cotas.ts — a saas-config importa de lá — e são reexportadas daqui.
  *
- * Mora em _shared porque duas funções publicadas separadamente gravam consumo: a ia-processar
- * (que importa por ia-processar/ia-uso.ts, um reexport deste arquivo) e a
+ * Mora em _shared porque três funções publicadas separadamente gravam consumo: a ia-processar
+ * (que importa por ia-processar/ia-uso.ts, um reexport deste arquivo), a
  * portal-fornecedor-orcamento (leitura do orçamento anexado pelo fornecedor, com cota própria:
- * verificarCotaOrcamentoFornecedor).
+ * verificarCotaOrcamentoFornecedor) e a portal-campo (KM e litros nas fotos do campo:
+ * verificarCotaCampoLerFoto).
  *
  * Só importa ./ia-precos.ts e ./ia-cotas.ts (puros); o cliente (service role) vem de quem
  * chama — testável em Node.
  */
 import { custoUsd } from "./ia-precos.ts";
 import {
+  ACAO_CAMPO_LER_FOTO,
   ACAO_ORCAMENTO_FORNECEDOR,
   ACOES_EDITAL,
   ACOES_GERAIS,
+  CHAVE_COTA_CAMPO_LER_FOTO,
   CHAVE_COTA_EDITAL,
   CHAVE_COTA_GERAL,
   CHAVE_COTA_ORCAMENTO_FORNECEDOR,
+  COTA_CAMPO_LER_FOTO_PADRAO,
   COTA_EDITAL_PADRAO,
   COTA_GERAL_PADRAO,
   COTA_ORCAMENTO_FORNECEDOR_PADRAO,
@@ -248,6 +252,37 @@ export function verificarCotaOrcamentoFornecedor(
       chave: CHAVE_COTA_ORCAMENTO_FORNECEDOR,
       padrao: COTA_ORCAMENTO_FORNECEDOR_PADRAO,
       acoes: [ACAO_ORCAMENTO_FORNECEDOR],
+    },
+    agora
+  );
+}
+
+/** "usuário" gravado em ia_uso quando quem pede é um celular do campo (sem usuário do SIGO) */
+export const USUARIO_PORTAL_CAMPO = "portal-campo";
+
+/** dono do consumo do campo: a empresa do celular (nunca isento) */
+export const usuarioDoPortalCampo = (empresaId: string): UsuarioUso => ({
+  email: USUARIO_PORTAL_CAMPO,
+  is_super_admin: false,
+  empresa_id: empresaId,
+});
+
+/**
+ * cota diária, por empresa, das leituras de foto do campo, KM e litros juntos (saas_config
+ * 'ia_cota_campo_ler_foto_dia', padrão 300). Separada da geral, como a do fornecedor.
+ */
+export function verificarCotaCampoLerFoto(
+  admin: Cliente,
+  empresaId: string,
+  agora = new Date()
+): Promise<EstouroCota> {
+  return verificarCota(
+    admin,
+    usuarioDoPortalCampo(empresaId),
+    {
+      chave: CHAVE_COTA_CAMPO_LER_FOTO,
+      padrao: COTA_CAMPO_LER_FOTO_PADRAO,
+      acoes: [ACAO_CAMPO_LER_FOTO],
     },
     agora
   );

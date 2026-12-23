@@ -3,10 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  ACAO_CAMPO_LER_FOTO,
   ACOES_EDITAL,
   ACOES_GERAIS,
+  CHAVE_COTA_CAMPO_LER_FOTO,
   CHAVE_COTA_EDITAL,
   CHAVE_COTA_GERAL,
+  COTA_CAMPO_LER_FOTO_PADRAO,
   COTA_EDITAL_PADRAO,
   COTA_GERAL_PADRAO,
   ehAcaoEdital,
@@ -58,6 +61,13 @@ test("ehAcaoGeral só para as 7 ações da cota geral", () => {
     ACOES_EDITAL.some((a) => (ACOES_GERAIS as readonly string[]).includes(a)),
     false
   );
+});
+
+test("a leitura de foto do campo tem cota própria: não gasta a geral nem a do edital", () => {
+  assert.equal(COTA_CAMPO_LER_FOTO_PADRAO, 300);
+  assert.equal(CHAVE_COTA_CAMPO_LER_FOTO, "ia_cota_campo_ler_foto_dia");
+  assert.equal(ehAcaoGeral(ACAO_CAMPO_LER_FOTO), false);
+  assert.equal(ehAcaoEdital(ACAO_CAMPO_LER_FOTO), false);
 });
 
 test("lerCota: inteiro ≥ 1, senão o padrão", () => {
