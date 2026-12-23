@@ -32,11 +32,7 @@ import {
   type Consumo,
 } from "../_shared/limite-tentativas.ts";
 import { gerarSegredo, hashSegredo, pkceS256Confere, PREFIXO } from "../_shared/conector/cripto.ts";
-import {
-  destinoDoRedirect,
-  recursoCanonico,
-  redirectConfere,
-} from "../_shared/conector/redirect.ts";
+import { destinoDoRedirect, redirectConfere } from "../_shared/conector/redirect.ts";
 import {
   empresaLiberada,
   modulosDoPlano,
@@ -63,8 +59,10 @@ import {
   validarPedidoAutorizacao,
   validarRegistro,
 } from "../_shared/conector/oauth-regras.ts";
+import { mesmoRecurso } from "../_shared/conector/porta.ts";
 import { acaoAbreSoComLink } from "../_shared/conector/envio-regras.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
+import { limparEnviosVencidos, limparPartesVencidas } from "../_shared/conector/limpeza-envio.ts";
 import { revogarAutorizacao } from "../_shared/conector/revogar.ts";
 import { acaoConcluirEnvio, acaoLinkEnvio, type UsuarioTela } from "./envio-tela.ts";
 import { sessaoAnteriorATrocaDeSenha } from "../_shared/conector/sessao.ts";
@@ -342,7 +340,7 @@ async function trocarCodigo(f: Record<string, string>, admin: Admin): Promise<Re
     return await queimar();
   }
   if (!(await pkceS256Confere(code_verifier, cod.code_challenge))) return await queimar();
-  if (f.resource !== undefined && recursoCanonico(f.resource) !== cod.resource) {
+  if (f.resource !== undefined && !mesmoRecurso(f.resource, cod.resource)) {
     return await queimar("invalid_target");
   }
   const aut = await autorizacaoAtiva(admin, cod.autorizacao_id);
@@ -389,7 +387,7 @@ async function renovar(f: Record<string, string>, admin: Admin): Promise<Respons
     .maybeSingle();
   if (erroCli) throw new Error(erroCli.message);
   if (!cli || cli.client_id !== client_id) return jsonOAuth(erroOAuth("invalid_grant"), 400);
-  if (f.resource !== undefined && recursoCanonico(f.resource) !== aut.resource) {
+  if (f.resource !== undefined && !mesmoRecurso(f.resource, aut.resource)) {
     return jsonOAuth(erroOAuth("invalid_target"), 400);
   }
   const decisao = decidirRenovacao(
@@ -613,6 +611,24 @@ async function acaoDaTela(req: Request, admin: Admin): Promise<Response> {
     return fail("Payload inválido", 400);
   }
   const acao = String(body.acao ?? "");
+  // Chamada pelo pg_cron (0195), sem credencial: não aceita entrada, só apaga arquivo enviado e nunca
+  // registrado de link vencido, e não conta o que fez (a contagem vai para o log).
+  if (acao === "limpar_envios") {
+    const recusa = recusaDoLimite(
+      await consumirTentativa(
+        admin,
+        "mcp-oauth:limpeza",
+        3600,
+        [{ tipo: "ip", valor: ipDaRequisicao(req), max: 20 }],
+        { falharFechado: true }
+      )
+    );
+    if (recusa) return recusa;
+    const envios = await limparEnviosVencidos(admin, admin.storage, new Date());
+    const partes = await limparPartesVencidas(admin, admin.storage);
+    console.log("[conector] limpeza dos envios:", JSON.stringify({ ...envios, partes }));
+    return ok({});
+  }
   const uc = await usuarioDaSessao(req, admin);
   // Página /EnviarArquivos: o próprio link autoriza, com ou sem sessão (acaoAbreSoComLink). Sem
   // sessão obrigatória, o limite é por IP: cada abertura gera tokens de upload e consulta o Storage.

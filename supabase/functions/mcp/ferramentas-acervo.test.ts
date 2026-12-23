@@ -655,7 +655,7 @@ test("cadastrar_atestado: grava pela RPC com a empresa da camada e uma síntese 
       { categoria: "rede_aerea", quantidade: 2, unidade: "km" },
     ],
     avisos: [],
-    proximo_passo: `Use gerar_link_envio com alvo atestado e atestado_id ${NOVO} para anexar o PDF; depois status_envio (página) ou registrar_arquivos (curl).`,
+    proximo_passo: `Use gerar_link_envio com alvo atestado e atestado_id ${NOVO} para anexar o PDF; depois status_envio (página) ou registrar_arquivos (envio pela upload_url).`,
   });
   assert.equal(chamadas.length, 1);
   const [rpc] = chamadas;

@@ -113,6 +113,10 @@ export function exigenciaDaFerramenta(nome: string, args: Record<string, unknown
   if (nome === "gerar_link_envio") {
     return exigenciaDoAlvo(args?.alvo === "atestado" ? "atestado" : "oportunidade");
   }
+  // só na porta do diretório (catalogo.ts): a mesma exigência do link de envio, pelo alvo
+  if (nome === "enviar_arquivo") {
+    return exigenciaDoAlvo(args?.atestado_id ? "atestado" : "oportunidade");
+  }
   if (nome === "registrar_arquivos") {
     // a do alvo do link é conferida por dentro da ferramenta
     return [

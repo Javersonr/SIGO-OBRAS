@@ -6,9 +6,10 @@
  * Uma ferramenta só recebe `db` (CamadaEmpresa) e `storage`, nunca o admin: todo acesso a tabela
  * fica preso à empresa da chave. Puro (importável no Node).
  */
-import type { PromptDef, ResultadoTool, ToolDef } from "../_shared/mcp/protocolo.ts";
+import type { ChamadaMcp, PromptDef, ResultadoTool, ToolDef } from "../_shared/mcp/protocolo.ts";
 import type { CamadaEmpresa, StorageConector } from "../_shared/conector/camada-empresa.ts";
 import { uuidOuNull } from "../_shared/conector/entrada.ts";
+import type { Porta } from "../_shared/conector/porta.ts";
 import type { LibsDocumentos } from "../_shared/documentos/proposta-export.ts";
 import type { ContextoMcp } from "./contexto.ts";
 
@@ -20,6 +21,9 @@ export interface DepsFerramenta {
   storage: StorageConector;
   fetchFn: typeof fetch;
   agora: Date; // um instante por chamada
+  chamada?: ChamadaMcp; // o que o app declara (envio de arquivo) e o requestState da 2ª chamada
+  catalogo?: readonly string[]; // ferramentas desta porta (catalogo.ts); ausente = todas
+  porta?: Porta; // por onde a chamada entrou (_shared/conector/porta.ts); ausente = direta
   /** jsPDF, jspdf-autotable e SheetJS (import dinâmico no gerador.ts; reais do node_modules nos testes). */
   libs?: () => Promise<LibsDocumentos>;
   /** Endereços IP de um nome (anexar_edital_por_url confere antes de baixar). */

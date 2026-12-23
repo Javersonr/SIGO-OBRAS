@@ -473,7 +473,7 @@ test("criar: com confirmar_nova grava na empresa da camada, com responsável, st
   assert.equal((dados_novos as Record<string, unknown>).alertar_prazos, true);
 });
 
-test("os três textos do edital mandam anexar por anexar_edital_por_url e deixam gerar_link_envio para o que só existe no chat", async () => {
+test("os três textos do edital mandam anexar por anexar_edital_por_url; o que só existe na conversa vai pela ferramenta de arquivo", async () => {
   const { deps } = montar(responderCriar([]));
   const r = await ferramenta("criar_ou_atualizar_oportunidade").executar({ edital: EDITAL }, deps);
   const proximoPasso = String(estrutura(r).proximo_passo);
@@ -491,7 +491,11 @@ test("os três textos do edital mandam anexar por anexar_edital_por_url e deixam
   for (const [nome, texto] of textos) {
     assert.ok(texto.includes("anexar_edital_por_url"), `${nome} não cita anexar_edital_por_url`);
     assert.match(texto, /prefira anexar_edital_por_url \(link público https do arquivo\)/, nome);
-    assert.match(texto, /gerar_link_envio só (se|quando) o arquivo existe apenas no chat/, nome);
+    assert.match(
+      texto,
+      /na conversa, (use a ferramenta que recebe arquivo da conversa ou, sem ela, gerar_link_envio|vale a regra dos arquivos)/,
+      nome
+    );
     // o texto antigo mandava gerar_link_envio para todo PDF do edital
     assert.doesNotMatch(texto, /(use|com) gerar_link_envio(\.| \()/, nome);
   }
@@ -849,7 +853,9 @@ test("defs: anotações do §5, schemas fechados, instruções curtas e o prompt
     assert.equal(f.def.annotations.readOnlyHint, leitura, f.def.name);
     assert.equal(f.def.annotations.idempotentHint, idempotente, f.def.name);
     assert.equal(f.def.annotations.openWorldHint, false, f.def.name);
-    if (!leitura) assert.equal(f.def.annotations.destructiveHint, false, f.def.name);
+    // só adicionar_nota é aditiva; as outras duas podem trocar o que está gravado
+    if (!leitura)
+      assert.equal(f.def.annotations.destructiveHint, f.def.name !== "adicionar_nota", f.def.name);
     assert.equal(f.def.inputSchema.additionalProperties, false, f.def.name);
     assert.ok(Array.isArray(f.def.inputSchema.required), f.def.name);
   }

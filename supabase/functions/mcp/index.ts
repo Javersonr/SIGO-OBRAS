@@ -15,24 +15,36 @@
  * carregam sob demanda, na primeira ferramenta que precisa delas.
  */
 import { createAdminClient } from "../_shared/supabase-admin.ts";
-import { consumirTentativa, ipDaRequisicao } from "../_shared/limite-tentativas.ts";
+import { consumirTentativa } from "../_shared/limite-tentativas.ts";
 import { recursoDoConector } from "../_shared/conector/recurso.ts";
 import { origemPermitida } from "../_shared/conector/origem.ts";
+import {
+  CABECALHO_PORTA,
+  ipDeQuemChamou,
+  portaDaRequisicao,
+  RECURSO_DIRETORIO,
+} from "../_shared/conector/porta.ts";
+import { envioDiretoLigado } from "../_shared/conector/envio-direto.ts";
 import { camadaDaEmpresa, storageDaEmpresa } from "../_shared/conector/camada-empresa.ts";
 import { MENSAGEM_NEGACAO } from "../_shared/conector/acesso.ts";
 import { ISSUER } from "../_shared/conector/oauth-regras.ts";
-import { tratarPostMcp, type ServidorMcp } from "../_shared/mcp/protocolo.ts";
+import { ehDescoberta, tratarPostMcp, type RespostaHttp } from "../_shared/mcp/protocolo.ts";
 import { resolverChave } from "./contexto.ts";
-import { despachar, LIMITE_GRAVACAO_HORA, LIMITE_LEITURA_HORA } from "./despacho.ts";
-import { FERRAMENTAS, INSTRUCOES, PROMPTS } from "./ferramentas.ts";
+import { despachar, limiteDaHora } from "./despacho.ts";
+import { servidorDaPorta } from "./catalogo.ts";
+import { responderDescoberta } from "./descoberta.ts";
 import { carregarLibs, resolverDns } from "./gerador.ts";
 
 // deno-lint-ignore no-explicit-any
 type Admin = any;
 
-const RECURSO = recursoDoConector(Deno.env.get("SUPABASE_URL"));
-const URL_PRM = `${RECURSO}/.well-known/oauth-protected-resource`;
-const INFO = { name: "sigo-obras", title: "SIGO Obras", version: "1.0.0" };
+const RECURSO_DIRETO = recursoDoConector(Deno.env.get("SUPABASE_URL"));
+/** O endereço que a pessoa conectou: cada porta responde com o dela (porta.ts). */
+const recursoDe = (req: Request) =>
+  portaDaRequisicao(req.headers) === "diretorio" ? RECURSO_DIRETORIO : RECURSO_DIRETO;
+const urlPrm = (req: Request) => `${recursoDe(req)}/.well-known/oauth-protected-resource`;
+/** Envio direto de arquivo: vazio = desligado; "todos"; ou os e-mails de teste, com vírgula. */
+const ENVIO_DIRETO = Deno.env.get("CONECTOR_ENVIO_DIRETO");
 
 // Origin: ausente passa (servidor a servidor); presente, só a lista de origem.ts (MCP exige validar)
 const origemOk = origemPermitida;
@@ -45,7 +57,8 @@ function cors(req: Request): Record<string, string> {
     "access-control-allow-methods": "POST, GET, OPTIONS",
     "access-control-expose-headers": "www-authenticate, retry-after",
     "access-control-max-age": "86400",
-    vary: "Origin",
+    // as duas portas chegam aqui na mesma URL
+    vary: `Origin, ${CABECALHO_PORTA}`,
   };
   if (o && origemOk(o)) h["access-control-allow-origin"] = o;
   return h;
@@ -64,8 +77,11 @@ function responder(
   });
 }
 
+const comCors = (req: Request, r: RespostaHttp) =>
+  new Response(r.body, { status: r.status, headers: { ...cors(req), ...r.headers } });
+
 function naoAutorizado(req: Request, invalida: boolean) {
-  const partes = [`resource_metadata="${URL_PRM}"`, `scope="conector"`];
+  const partes = [`resource_metadata="${urlPrm(req)}"`, `scope="conector"`];
   if (invalida) partes.unshift(`error="invalid_token"`);
   return responder(
     req,
@@ -106,13 +122,13 @@ async function atender(req: Request): Promise<Response> {
       req,
       200,
       {
-        resource: RECURSO,
+        resource: recursoDe(req),
         authorization_servers: [ISSUER],
         scopes_supported: ["conector"],
         bearer_methods_supported: ["header"],
         resource_name: "SIGO Obras",
       },
-      { "cache-control": "public, max-age=300" }
+      { "cache-control": "private, max-age=300" }
     );
   }
   if (req.method !== "POST")
@@ -129,7 +145,16 @@ async function atender(req: Request): Promise<Response> {
   if (!bearer) return naoAutorizado(req, false);
 
   const admin = createAdminClient();
-  const ip = ipDaRequisicao(req);
+  const ip = ipDeQuemChamou(req);
+  const porta = portaDaRequisicao(req.headers);
+  // na porta direta o corpo só é lido depois da chave conferida; a do diretório já o limita no repasse
+  const corpo = porta === "diretorio" ? await req.text() : null;
+  if (corpo !== null && ehDescoberta(corpo)) {
+    const d = await responderDescoberta(req.headers, corpo, ENVIO_DIRETO, () =>
+      resolverChave(admin, bearer)
+    );
+    return d ? comCors(req, d) : naoAutorizado(req, true);
+  }
   const r = await resolverChave(admin, bearer);
   if (!r.ok) {
     if (r.motivo === "chave_invalida") return naoAutorizado(req, true);
@@ -171,20 +196,22 @@ async function atender(req: Request): Promise<Response> {
     cliente: ctx.cliente,
     ip,
   };
-  const servidor: ServidorMcp = {
-    info: INFO,
-    instructions: INSTRUCOES,
-    tools: FERRAMENTAS.map((f) => f.def),
-    prompts: PROMPTS,
-    chamarTool: (nome, args) =>
+  const envio = envioDiretoLigado(ENVIO_DIRETO, ctx.usuario.email);
+  const servidor = servidorDaPorta(
+    porta,
+    envio,
+    (catalogo) => (nome, args, chamada) =>
       despachar(nome, args, {
-        ferramentas: FERRAMENTAS,
+        ferramentas: catalogo.ferramentas,
         deps: {
           ctx,
           db: camadaDaEmpresa(admin, ctx.empresa.id),
           storage: storageDaEmpresa(admin.storage, ctx.empresa.id),
           fetchFn: fetch,
           agora: new Date(),
+          chamada,
+          catalogo: catalogo.ferramentas.map((f) => f.def.name),
+          porta,
           libs: carregarLibs,
           resolverDns,
         },
@@ -197,14 +224,13 @@ async function atender(req: Request): Promise<Response> {
               {
                 tipo: "conta",
                 valor: ctx.usuario.id,
-                max: leitura ? LIMITE_LEITURA_HORA : LIMITE_GRAVACAO_HORA,
+                max: limiteDaHora(n, leitura),
               },
             ],
             { falharFechado: true }
           ),
         auditar: (linha) => auditar(admin, { ...base, ...linha }),
-      }),
-  };
-  const res = await tratarPostMcp(req.headers, await req.text(), servidor);
-  return new Response(res.body, { status: res.status, headers: { ...cors(req), ...res.headers } });
+      })
+  );
+  return comCors(req, await tratarPostMcp(req.headers, corpo ?? (await req.text()), servidor));
 }

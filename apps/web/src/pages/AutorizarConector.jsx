@@ -255,6 +255,14 @@ export default function AutorizarConector() {
                 </div>
               </div>
 
+              <p className="text-xs text-slate-500">
+                O que o {app} recebe segue também a política da empresa que o fornece. Veja a{" "}
+                <a className="underline" href="/privacidade/" target="_blank" rel="noopener">
+                  política de privacidade do SIGO
+                </a>
+                .
+              </p>
+
               <div className="flex gap-2 justify-end">
                 <Button
                   variant="outline"
