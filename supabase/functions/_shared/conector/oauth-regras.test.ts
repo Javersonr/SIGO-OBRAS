@@ -19,6 +19,7 @@ import {
   validarPedidoAutorizacao,
   validarRegistro,
 } from "./oauth-regras.ts";
+import { RECURSO_DIRETORIO } from "./porta.ts";
 
 const RECURSO = "https://fpy.supabase.co/functions/v1/mcp";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -157,6 +158,10 @@ test("validarPedidoAutorizacao: exige code + S256 + redirect permitido + recurso
     false
   );
   assert.equal(validarPedidoAutorizacao(base, RECURSO).ok, true); // resource ausente é aceito
+  assert.equal(
+    validarPedidoAutorizacao({ ...base, resource: RECURSO_DIRETORIO }, RECURSO).ok,
+    true
+  );
 });
 
 test("redirects: code/state/iss e erro", () => {

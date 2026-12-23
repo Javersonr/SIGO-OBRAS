@@ -15,7 +15,7 @@ import {
   ufDoEdital,
   type CamposOportunidade,
 } from "./campos-oportunidade.ts";
-import type { Apelidos } from "./edital-regras.ts";
+import { sanearEdital, type Apelidos } from "./edital-regras.ts";
 import {
   STATUS_ATENDE,
   type EditalConsolidado,
@@ -57,6 +57,9 @@ const PRESERVAR_EXISTENTE = new Set(["nome", "descricao"]);
 export const NOME_PADRAO = "Edital analisado pelo Claude";
 
 const vazio = (v: unknown) => v === null || v === undefined || (typeof v === "string" && !v.trim());
+
+const ehObjeto = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Valor de uma coluna normalizado para comparar (o normalizarCampo do LerEditalSheet). */
 export function normalizarCampo(k: string, v: unknown): string | number | boolean | null {
@@ -131,6 +134,42 @@ export function analiseNova(p: {
     analisado_em: p.agoraIso,
     analisado_por: `${p.email} via ${p.assistente ?? "Claude"}`,
   };
+}
+
+/**
+ * Leitura gravada + o que o assistente enviou agora, para uma atualização parcial ("mude a data da sessão")
+ * não apagar o resto: campo ausente, null ou texto vazio mantém o gravado; objeto junta campo a campo; lista
+ * enviada substitui a lista inteira, inclusive [] (tirar as exigências do grupo é uma escolha explícita).
+ */
+function juntarLeitura(gravada: unknown, enviada: unknown): unknown {
+  if (vazio(enviada)) return gravada;
+  if (!ehObjeto(enviada) || !ehObjeto(gravada)) return enviada;
+  const junta: Record<string, unknown> = { ...gravada };
+  for (const [k, v] of Object.entries(enviada)) junta[k] = juntarLeitura(gravada[k], v);
+  return junta;
+}
+
+const PREFIXO_DO_GRUPO = {
+  tecnica_operacional: "op",
+  tecnica_profissional: "pr",
+  economica: "ec",
+  registros: "rg",
+} as const;
+
+/**
+ * A leitura gravada com a atualização por cima. Só o grupo de exigências enviado é renumerado: nos outros os ids
+ * ficam, porque o "Atende?" gravado os cita.
+ */
+export function leituraAtualizada(gravada: unknown, enviada: unknown): EditalConsolidado {
+  const e = sanearEdital(juntarLeitura(gravada, enviada));
+  const grupos = obj(obj(enviada).habilitacao);
+  for (const [grupo, prefixo] of Object.entries(PREFIXO_DO_GRUPO)) {
+    if (!Array.isArray(grupos[grupo])) continue;
+    e.habilitacao[grupo as keyof typeof PREFIXO_DO_GRUPO].forEach(
+      (x, i) => (x.id = `${prefixo}${i + 1}`)
+    );
+  }
+  return e;
 }
 
 /** Reanálise: vai pela RPC edital_analise_mesclar, que preserva atende e arquivos. */

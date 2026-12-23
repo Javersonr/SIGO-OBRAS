@@ -127,7 +127,7 @@ Deno.serve(
     if (cErr) return fail("Erro ao ler os certificados", 500);
     if (!certs?.length) {
       return fail(
-        "Cadastre um certificado A1 do tipo e-CNPJ válido (Configuração > Certificado).",
+        "Cadastre um certificado A1 do tipo e-CNPJ válido em Configurações > Empresa > Certificados para assinatura.",
         400
       );
     }

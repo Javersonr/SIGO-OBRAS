@@ -44,6 +44,7 @@ const COLUNAS_PROFISSIONAL =
 const MAX_ATESTADOS_LIDOS = 2000;
 const TIPOS_LEITURA = ["tudo", "atestados", "profissionais"] as const;
 const VALOR_OCULTO = "[valor da empresa]";
+const VALOR_DO_CONTRATO_OCULTO = "[valor do contrato]";
 /** Cada atestado leva os quantitativos completos (~5 mil caracteres com 15 linhas): página curta. */
 const POR_PAGINA_PADRAO = 10;
 const POR_PAGINA_MAX = 25;
@@ -78,9 +79,20 @@ function lista(v: unknown): unknown[] {
   return [];
 }
 
-/** Valor em reais digitado nos textos do perfil ("Capital de R$ 1.234.567,89") → "[valor da empresa]". */
-function semValorEmReais<T>(t: T): T | string {
-  return typeof t === "string" ? t.replace(/R\$\s*[\d.,]*\d/g, VALOR_OCULTO) : t;
+/**
+ * Texto livre do acervo (perfil e atestados) como sai no conector: valor em reais ("Capital de
+ * R$ 1.234.567,89"), CPF e RG digitados nele viram marcação. A tela do SIGO segue mostrando tudo.
+ */
+function textoSemDadoReservado<T>(t: T, valorOculto: string): T | string {
+  if (typeof t !== "string") return t;
+  return t
+    .replace(/R\$\s*[\d.,]*\d/g, valorOculto)
+    .replace(/\bCPF\s*(?:n[º°o.]*\s*)?:?\s*\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/gi, "CPF [oculto]")
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, "[CPF oculto]")
+    .replace(
+      /\bRG\s*(?:n[º°o.]*\s*)?:?\s*(?:[A-Z]{2}-?\s?)?\d[\d.]{3,}\d(?:-[\dXx])?/g,
+      "RG [oculto]"
+    );
 }
 
 /** Quantos atestados da página cabem no teto de texto (pelo menos 1), contando o resto da saída. */
@@ -108,6 +120,29 @@ function casaBusca(a: AtestadoLido, palavras: string[]): boolean {
       .join(" ")
   );
   return palavras.every((p) => alvo.includes(p) || alvo.includes(numeroCatNormalizado(p) ?? p));
+}
+
+/**
+ * Atestado sem CAT com o mesmo nº E o mesmo contratante já cadastrado (uma chamada repetida, por exemplo).
+ * A RPC 0152 só compara o nº das CATs: cada contratante numera os seus atestados.
+ */
+async function atestadoRepetido(
+  db: Parameters<Ferramenta["executar"]>[1]["db"],
+  atestado: { tipo?: unknown; numero?: unknown; contratante?: unknown }
+): Promise<string | null> {
+  if (atestado.tipo !== "atestado" || vazio(atestado.numero) || vazio(atestado.contratante)) {
+    return null;
+  }
+  const chave = (a: { numero?: unknown; contratante?: unknown }) =>
+    `${normalizar(a.numero)}|${normalizar(a.contratante)}`;
+  const procurada = chave(atestado);
+  const existentes = await db.lerTodos<{ id: string; numero: unknown; contratante: unknown }>(
+    "acervo_atestado",
+    "id, numero, contratante",
+    (q: Consulta) => q.eq("tipo", "atestado"),
+    MAX_ATESTADOS_LIDOS
+  );
+  return existentes.find((a) => chave(a) === procurada)?.id ?? null;
 }
 
 const ID = (descricao: string) => ({ type: "string", description: descricao });
@@ -192,8 +227,8 @@ const LER_ACERVO: Ferramenta = {
         porte: p.porte ?? null,
         razao_social_anterior: p.razao_social_anterior ?? null,
         cadastros: lista(p.cadastros),
-        alertas: lista(p.alertas).map(semValorEmReais),
-        observacoes: semValorEmReais(p.observacoes ?? null),
+        alertas: lista(p.alertas).map((a) => textoSemDadoReservado(a, VALOR_OCULTO)),
+        observacoes: textoSemDadoReservado(p.observacoes ?? null, VALOR_OCULTO),
       };
     }
 
@@ -264,8 +299,8 @@ const LER_ACERVO: Ferramenta = {
         profissional_nome: a.profissional_nome ?? null,
         empresa_executora: a.empresa_executora ?? null,
         cobre_arts: lista(a.cobre_arts),
-        riscos: a.riscos ?? null,
-        observacoes: a.observacoes ?? null,
+        riscos: textoSemDadoReservado(a.riscos ?? null, VALOR_DO_CONTRATO_OCULTO),
+        observacoes: textoSemDadoReservado(a.observacoes ?? null, VALOR_DO_CONTRATO_OCULTO),
         tem_pdf: typeof a.arquivo_ref === "string" && a.arquivo_ref.trim() !== "",
         quantitativos: [...(porAtestado.get(a.id) ?? [])].sort(porOrdem).map((q) => ({
           categoria: q.categoria ?? "outro",
@@ -340,7 +375,7 @@ const CADASTRAR_ATESTADO: Ferramenta = {
     name: "cadastrar_atestado",
     title: "Cadastrar CAT ou atestado no acervo",
     description:
-      "Cadastra no acervo técnico uma CAT, atestado, CAO ou CAT profissional, com os quantitativos (categoria e UMA síntese por categoria: o total da obra) e o profissional (vincula ao quadro técnico pelo registro ou nome, ou cria). Só depois de mostrar a conferência ao usuário e ele confirmar: envie confirmado_pelo_usuario: true. Não duplica a CAT: se o nº já existe, devolve criado: false. O PDF vai depois, por gerar_link_envio.",
+      "Cadastra no acervo técnico uma CAT, atestado, CAO ou CAT profissional, com os quantitativos (categoria e UMA síntese por categoria: o total da obra) e o profissional (vincula ao quadro técnico pelo registro ou nome, ou cria). Só depois de mostrar a conferência ao usuário e ele confirmar: envie confirmado_pelo_usuario: true. Não duplica: se já existe a CAT com o mesmo nº, ou o atestado com o mesmo nº e contratante, devolve criado: false. O PDF é anexado depois, em outra chamada.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -425,12 +460,19 @@ const CADASTRAR_ATESTADO: Ferramenta = {
       openWorldHint: false,
     },
   },
-  async executar(args, { db }) {
+  async executar(args, { db, catalogo }) {
     const v = validarAtestado(args);
     if (!v.ok) {
       return falha("Atestado não gravado: corrija e confirme de novo com o usuário.", "validacao", {
         erros: v.erros,
       });
+    }
+    const repetido = await atestadoRepetido(db, v.atestado);
+    if (repetido) {
+      return sucesso(
+        { criado: false, motivo: "duplicado", atestado_id: repetido },
+        { alvo: repetido, motivo: "duplicado" }
+      );
     }
     const r = await db.rpc<RespostaCadastro>("conector_cadastrar_atestado", {
       p_atestado: v.atestado,
@@ -459,7 +501,9 @@ const CADASTRAR_ATESTADO: Ferramenta = {
           .filter((q) => q.observacao === "síntese")
           .map(({ categoria, quantidade, unidade }) => ({ categoria, quantidade, unidade })),
         avisos: v.avisos,
-        proximo_passo: `Use gerar_link_envio com alvo atestado e atestado_id ${atestadoId} para anexar o PDF; depois status_envio (página) ou registrar_arquivos (curl).`,
+        proximo_passo: catalogo?.includes("enviar_arquivo")
+          ? `Anexe o PDF com enviar_arquivo e atestado_id ${atestadoId}. Se o aplicativo não enviar arquivos: gerar_link_envio com alvo atestado e status_envio.`
+          : `Use gerar_link_envio com alvo atestado e atestado_id ${atestadoId} para anexar o PDF; depois status_envio (página) ou registrar_arquivos (envio pela upload_url).`,
       },
       { alvo: atestadoId }
     );
@@ -469,11 +513,11 @@ const CADASTRAR_ATESTADO: Ferramenta = {
 export const FERRAMENTAS_ACERVO: Ferramenta[] = [LER_ACERVO, CADASTRAR_ATESTADO];
 
 export const INSTRUCOES_ACERVO: string[] = [
-  "Acervo: ler_acervo traz atestados (com id), quantitativos e profissionais, sem valores econômicos; a parte econômica é do servidor.",
+  "Acervo: ler_acervo traz atestados (com id), quantitativos e profissionais, sem valores econômicos.",
   "ler_acervo é paginado: se total_atestados passar de por_pagina, leia todas as páginas (proxima_pagina até null, mesmo por_pagina) antes de avaliar o Atende?; acervo pela metade dá resultado errado.",
   "Para cadastrar CAT/atestado, extraia contratante, obra, período, profissional, ART e quantitativos com a categoria (ids de ler_acervo.categorias; fora delas, outro) e UMA síntese por categoria: o total da obra.",
   "Mostre a conferência em tabela e só chame cadastrar_atestado com confirmado_pelo_usuario: true depois do OK; criado: false = a CAT já existe.",
-  "Depois anexe o PDF: gerar_link_envio com alvo atestado e o atestado_id.",
+  "Depois anexe o PDF (atestado_id): gerar_link_envio, se nenhuma ferramenta de arquivo aceitar atestado.",
 ];
 
 const CATEGORIAS_DO_PROMPT = CATEGORIAS_ACERVO.map(
@@ -501,7 +545,7 @@ export const PROMPTS_ACERVO: PromptDef[] = [
         '3. Quantitativos: uma linha por serviço ou material, com a categoria da lista abaixo (fora dela, "outro"), a descrição como está no documento, a quantidade (número) e a unidade. na_atividade_tecnica = true quando a quantidade consta na atividade técnica da ART (não só nas observações). Em cada categoria marque UMA linha com sintese: true — o total da obra naquela categoria; as outras são detalhe e não somam de novo.',
         "4. Mostre no chat uma tabela de conferência por documento (dados e quantitativos, com a síntese de cada categoria) e espere o usuário confirmar ou corrigir. O valor do contrato não é cadastrado.",
         "5. Só então chame cadastrar_atestado com confirmado_pelo_usuario: true, um documento por vez. criado: false (duplicado) = a CAT já está no acervo: não grave de novo e avise. Leia os avisos.",
-        '6. Anexe o PDF: gerar_link_envio com alvo "atestado", o atestado_id e o nome do arquivo .pdf. No chat, peça ao usuário para abrir a página (abre sem login), clicar em Escolher arquivo e em Concluir, e confira com status_envio; no Claude Code do computador do usuário, envie pela upload_url e chame registrar_arquivos.',
+        '6. Anexe o PDF: se houver uma ferramenta que recebe arquivo da conversa e aceita atestado_id, use-a. Senão, gerar_link_envio com alvo "atestado", o atestado_id e o nome do arquivo .pdf. No chat, peça ao usuário para abrir a página (abre sem login), clicar em Escolher arquivo e em Concluir, e confira com status_envio; no Claude Code do computador do usuário, envie pela upload_url e chame registrar_arquivos.',
         "7. Resumo: o que foi cadastrado (tipo, nº, contratante e sínteses), o que já existia, os avisos e o que ficou pendente (PDF não anexado, dados faltando).",
         "",
         "Categorias (id — rótulo, unidade):",

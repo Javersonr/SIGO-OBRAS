@@ -32,6 +32,14 @@ import {
 
 export const LIMITE_LEITURA_HORA = 300;
 export const LIMITE_GRAVACAO_HORA = 60;
+/** enviar_arquivo é chamada duas vezes por arquivo (pede e conclui). */
+export const LIMITE_ENVIO_HORA = 2 * LIMITE_GRAVACAO_HORA;
+export const limiteDaHora = (nome: string, leitura: boolean): number =>
+  leitura
+    ? LIMITE_LEITURA_HORA
+    : nome === "enviar_arquivo"
+      ? LIMITE_ENVIO_HORA
+      : LIMITE_GRAVACAO_HORA;
 
 export interface LinhaAuditoria {
   ferramenta: string;

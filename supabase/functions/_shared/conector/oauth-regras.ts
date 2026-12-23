@@ -4,7 +4,8 @@
  * 9207 (iss no redirect). Claude e ChatGPT são clientes PÚBLICOS (sem secret).
  */
 import { challengeValido } from "./cripto.ts";
-import { classificarRedirect, recursoCanonico, type TipoRedirect } from "./redirect.ts";
+import { mesmoRecurso } from "./porta.ts";
+import { classificarRedirect, type TipoRedirect } from "./redirect.ts";
 
 export const ISSUER = "https://www.sigoobras.com.br";
 export const ESCOPO = "conector";
@@ -167,7 +168,7 @@ export function validarPedidoAutorizacao(
     return { ok: false, descricao: "PKCE S256 obrigatório" };
   }
   const temRecurso = p.resource !== undefined && p.resource !== null && p.resource !== "";
-  if (temRecurso && recursoCanonico(p.resource) !== recursoEsperado) {
+  if (temRecurso && !mesmoRecurso(p.resource, recursoEsperado)) {
     return { ok: false, descricao: "resource não é o conector do SIGO" };
   }
   if (

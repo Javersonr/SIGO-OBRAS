@@ -25,9 +25,9 @@ import {
   justificar,
   removerVinculos,
   sincronizarComNotas,
-  buscarNotasNaReceita,
   sugerirNotaPorIA,
 } from "@/lib/contabil/dados";
+import BuscarNotasReceita from "./BuscarNotasReceita";
 import RecebimentosENotas from "./RecebimentosENotas";
 
 const dataBR = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
@@ -53,6 +53,7 @@ export default function ConferenciaDocumentos({
   fechado,
   executar,
   ocupado,
+  recarregar,
 }) {
   const [filtro, setFiltro] = useState("pendentes");
   const [aberto, setAberto] = useState(null); // chave do evento em edição
@@ -180,23 +181,14 @@ export default function ConferenciaDocumentos({
     }
   };
 
-  const buscarNaReceita = () =>
-    executar(
-      () => buscarNotasNaReceita(),
-      (r) =>
-        `Receita consultada: ${r.notas_novas} nota(s) nova(s)` +
-        (r.notas_canceladas ? `, ${r.notas_canceladas} cancelada(s)` : "") +
-        (r.ha_mais
-          ? ". Ainda há mais documentos: consulte de novo."
-          : ". Próxima consulta liberada em 1 hora.")
-    );
-
   const altas = linhas.filter(
     (d) => dados.sugestoes.get(chaveDoEvento(d.evento))?.confianca === "alta"
   ).length;
 
   return (
     <div className="space-y-6">
+      <BuscarNotasReceita empresaId={empresaId} aoBuscar={recarregar} />
+
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">Pagamentos do mês</CardTitle>
@@ -215,15 +207,6 @@ export default function ConferenciaDocumentos({
                 {rotulo}
               </Button>
             ))}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={ocupado}
-              title="Consulta as notas emitidas contra o CNPJ da empresa. Não envia nem declara nada."
-              onClick={buscarNaReceita}
-            >
-              Buscar notas na Receita
-            </Button>
             {altas > 0 && !fechado && (
               <Button size="sm" variant="outline" disabled={ocupado} onClick={aceitarAltas}>
                 Aceitar {altas} sugestão(ões) de confiança alta

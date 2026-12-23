@@ -236,6 +236,7 @@ describe("do banco até a tela", () => {
       "Receita nova, sem nota",
       "Notas emitidas no mês (3)",
       "Lançar como compra",
+      "Buscar notas na Receita",
     ])
       expect(doc).toContain(t);
     expect(renderToStaticMarkup(<PlanoEMapeamento {...comum} />)).toContain(

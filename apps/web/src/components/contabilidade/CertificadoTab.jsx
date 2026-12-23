@@ -126,7 +126,7 @@ export default function CertificadoTab({ empresaAtiva }) {
       if (input) input.value = "";
 
       await carregar();
-      alert("Certificado salvo. Worker SEFAZ usará a partir da próxima execução agendada.");
+      alert("Certificado salvo.");
     } catch (err) {
       console.error(err);
       alert("Erro ao enviar: " + (err?.message || "desconhecido"));
@@ -162,6 +162,14 @@ export default function CertificadoTab({ empresaAtiva }) {
 
   return (
     <div className="space-y-4">
+      <Alert className="border-blue-300 bg-blue-50">
+        <AlertDescription className="text-blue-900">
+          O botão <strong>Buscar notas na Receita</strong> não usa o certificado desta aba. Ele usa
+          o e-CNPJ cadastrado em{" "}
+          <strong>Configurações &gt; Empresa &gt; Certificados para assinatura</strong>.
+        </AlertDescription>
+      </Alert>
+
       {certAtivo && diasParaVencer != null && diasParaVencer < 30 && (
         <Alert className="border-amber-400 bg-amber-50">
           <AlertTriangle className="w-4 h-4 text-amber-600" />
@@ -191,9 +199,9 @@ export default function CertificadoTab({ empresaAtiva }) {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-slate-600">
-            O certificado é usado pelo worker SEFAZ para baixar automaticamente as NFe emitidas
-            contra o CNPJ desta empresa. Tipo aceito: <strong>e-CNPJ A1</strong> (arquivo .pfx).
-            Token físico A3 não funciona em servidor.
+            Certificado reservado para a busca automática de notas, que ainda não está ligada. Tipo
+            aceito: <strong>e-CNPJ A1</strong> (arquivo .pfx). Token físico A3 não funciona em
+            servidor.
           </p>
 
           <div className="grid sm:grid-cols-2 gap-3">

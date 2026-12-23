@@ -14,6 +14,7 @@ import {
 } from "../_shared/conector/testes/fake-admin.ts";
 import { brl, fmtNum, renumerarIds, sanearEdital } from "../_shared/edital/edital-regras.ts";
 import { CATEGORIAS_EDITAL } from "../_shared/conector/envio-regras.ts";
+import type { EditalConsolidado } from "../_shared/edital/edital-schemas.ts";
 import { METODO_LEITURA_EDITAL, REGRAS_ATENDE } from "../_shared/edital/metodo.ts";
 
 const E = "00000000-0000-4000-8000-000000000001"; // empresa da chave
@@ -473,7 +474,7 @@ test("criar: com confirmar_nova grava na empresa da camada, com responsável, st
   assert.equal((dados_novos as Record<string, unknown>).alertar_prazos, true);
 });
 
-test("os três textos do edital mandam anexar por anexar_edital_por_url e deixam gerar_link_envio para o que só existe no chat", async () => {
+test("os três textos do edital mandam anexar por anexar_edital_por_url; o que só existe na conversa vai pela ferramenta de arquivo", async () => {
   const { deps } = montar(responderCriar([]));
   const r = await ferramenta("criar_ou_atualizar_oportunidade").executar({ edital: EDITAL }, deps);
   const proximoPasso = String(estrutura(r).proximo_passo);
@@ -491,7 +492,11 @@ test("os três textos do edital mandam anexar por anexar_edital_por_url e deixam
   for (const [nome, texto] of textos) {
     assert.ok(texto.includes("anexar_edital_por_url"), `${nome} não cita anexar_edital_por_url`);
     assert.match(texto, /prefira anexar_edital_por_url \(link público https do arquivo\)/, nome);
-    assert.match(texto, /gerar_link_envio só (se|quando) o arquivo existe apenas no chat/, nome);
+    assert.match(
+      texto,
+      /na conversa, (use a ferramenta que recebe arquivo da conversa ou, sem ela, gerar_link_envio|vale a regra dos arquivos)/,
+      nome
+    );
     // o texto antigo mandava gerar_link_envio para todo PDF do edital
     assert.doesNotMatch(texto, /(use|com) gerar_link_envio(\.| \()/, nome);
   }
@@ -562,6 +567,82 @@ test("atualizar: só o que mudou e a análise pela RPC de mesclagem (atende e ar
     "extraido",
     "versao",
   ]);
+});
+
+async function atualizarCom(edital: Record<string, unknown>, analise: unknown) {
+  const existente = {
+    id: OP_A,
+    empresa_id: E,
+    nome: "Título do usuário",
+    alertar_prazos: true,
+    edital_analisado_em: "2026-09-01T10:00:00Z",
+    cidade: "Cidade corrigida na tela",
+    edital_analise: analise,
+  };
+  const { fake, deps } = montar((c) => {
+    if (c.tabela === "oportunidade" && c.op === "select") return { data: existente };
+    if (c.tabela === "oportunidade" && c.op === "update") return { data: { id: OP_A } };
+    if (c.tabela === "edital_analise_mesclar") return { data: true };
+    return undefined;
+  });
+  const r = await ferramenta("criar_ou_atualizar_oportunidade").executar(
+    { edital, oportunidade_id: OP_A },
+    deps
+  );
+  const mescla = fake.chamadas.find((c) => c.tabela === "edital_analise_mesclar")!;
+  const gravado = (mescla.payload as { p_patch: { extraido: EditalConsolidado } }).p_patch.extraido;
+  const up = fake.chamadas.find((c) => c.tabela === "oportunidade" && c.op === "update");
+  return { saida: estrutura(r), gravado, patch: (up?.payload ?? {}) as Record<string, unknown> };
+}
+
+test("atualizar com poucos campos: o resto da leitura gravada fica (exigências, datas, itens)", async () => {
+  const antes = renumerarIds(sanearEdital(EDITAL));
+  assert.ok(antes.habilitacao.tecnica_operacional.length > 0);
+  // objeto e jsonb-string do legado
+  for (const analise of [{ extraido: antes }, JSON.stringify({ extraido: antes })]) {
+    const { saida, gravado, patch } = await atualizarCom(
+      { vigencia: "18 meses", datas: { sessao: { data: "2027-01-15" } }, habilitacao: null },
+      analise
+    );
+    assert.equal(gravado.vigencia, "18 meses");
+    assert.equal(gravado.datas.sessao.data, "2027-01-15");
+    assert.equal(gravado.datas.sessao.hora, antes.datas.sessao.hora);
+    assert.deepEqual(gravado.habilitacao, antes.habilitacao);
+    assert.deepEqual(gravado.itens, antes.itens);
+    assert.equal(gravado.numero_edital, antes.numero_edital);
+    // as exigências devolvidas são as gravadas, com os mesmos ids que o Atende? já cita
+    const op = (saida.exigencias as { tecnica_operacional: { id: string }[] }).tecnica_operacional;
+    assert.deepEqual(
+      op.map((x) => x.id),
+      antes.habilitacao.tecnica_operacional.map((x) => x.id)
+    );
+    // nas colunas entra só o que foi enviado: o que o usuário corrigiu na tela não volta atrás
+    assert.equal(patch.licitacao_data, "2027-01-15");
+    assert.equal("cidade" in patch, false);
+    assert.equal("licitacao_numero" in patch, false);
+  }
+});
+
+test("atualizar: a lista enviada substitui a do grupo, inclusive vazia; os outros grupos ficam", async () => {
+  const antes = renumerarIds(sanearEdital(EDITAL));
+  const { gravado } = await atualizarCom(
+    { habilitacao: { tecnica_operacional: [{ descricao: "Nova exigência" }], registros: [] } },
+    { extraido: antes }
+  );
+  assert.deepEqual(
+    gravado.habilitacao.tecnica_operacional.map((x) => [x.id, x.descricao]),
+    [["op1", "Nova exigência"]]
+  );
+  assert.deepEqual(gravado.habilitacao.registros, []);
+  assert.deepEqual(gravado.habilitacao.economica, antes.habilitacao.economica);
+});
+
+test("atualizar: grupo não enviado mantém os ids gravados, que o Atende? já cita", async () => {
+  const antes = renumerarIds(sanearEdital(EDITAL));
+  // a op1 foi tirada na tela: a lista gravada começa na op2
+  antes.habilitacao.tecnica_operacional[0].id = "op2";
+  const { gravado } = await atualizarCom({ vigencia: "18 meses" }, { extraido: antes });
+  assert.equal(gravado.habilitacao.tecnica_operacional[0].id, "op2");
 });
 
 test("campo fora do schema dentro de edital é recusado pelo despacho, sem tocar no banco", async () => {
@@ -849,7 +930,9 @@ test("defs: anotações do §5, schemas fechados, instruções curtas e o prompt
     assert.equal(f.def.annotations.readOnlyHint, leitura, f.def.name);
     assert.equal(f.def.annotations.idempotentHint, idempotente, f.def.name);
     assert.equal(f.def.annotations.openWorldHint, false, f.def.name);
-    if (!leitura) assert.equal(f.def.annotations.destructiveHint, false, f.def.name);
+    // só adicionar_nota é aditiva; as outras duas podem trocar o que está gravado
+    if (!leitura)
+      assert.equal(f.def.annotations.destructiveHint, f.def.name !== "adicionar_nota", f.def.name);
     assert.equal(f.def.inputSchema.additionalProperties, false, f.def.name);
     assert.ok(Array.isArray(f.def.inputSchema.required), f.def.name);
   }

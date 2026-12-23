@@ -8,7 +8,18 @@ import { refDoUpload } from "@/lib/anexo-ref";
 import { normalizarTexto } from "@/lib/busca";
 import { proximaOrdem, rotuloItem, semEtapas } from "@/lib/orcamento-registros";
 import { montarRegistroTemplate } from "@/lib/orcamento-template";
-import { Plus, Edit, Trash2, Calendar, User, X, FileText, Copy, Archive } from "lucide-react";
+import {
+  Plus,
+  Edit,
+  Trash2,
+  Calendar,
+  User,
+  X,
+  FileText,
+  Copy,
+  Archive,
+  ArchiveRestore,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -170,6 +181,9 @@ export default function Oportunidades() {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
   const [showArquivados, setShowArquivados] = useState(false);
+  // Seleção em massa da Lista. Guarda só ids: as ações agem sobre o cruzamento
+  // disto com o que o filtro mostra, para nunca mexer no que a pessoa não vê.
+  const [opsSelecionadas, setOpsSelecionadas] = useState(new Set());
   const [filtroMeus, setFiltroMeus] = useState(true);
   const [sortConfig, setSortConfig] = useState({ field: "created_date", direction: "desc" });
   const [showModal, setShowModal] = useState(false);
@@ -988,6 +1002,77 @@ export default function Oportunidades() {
     }).catch(() => {});
   };
 
+  // Ações em massa da Lista. Só alcançam o que está selecionado E visível no
+  // filtro atual: seleção que saiu da tela (mudou o filtro, a busca ou a aba)
+  // é ignorada em vez de ser apagada junto.
+  const alvosSelecionados = () => filteredOps.filter((op) => opsSelecionadas.has(op.id));
+
+  const handleArquivarSelecionadas = async (novoArquivado) => {
+    // Quem já está no estado desejado fica de fora, para não gerar trilha à toa.
+    const alvos = alvosSelecionados().filter((op) => Boolean(op.arquivado) !== novoArquivado);
+    if (alvos.length === 0) return;
+    const acao = novoArquivado ? "arquivar" : "desarquivar";
+    if (!confirm(`Deseja ${acao} ${alvos.length} oportunidade(s)?`)) return;
+
+    const ids = new Set(alvos.map((op) => op.id));
+    // Atualização otimista, como no arquivar de uma só
+    setOportunidades((prev) =>
+      prev.map((o) => (ids.has(o.id) ? { ...o, arquivado: novoArquivado } : o))
+    );
+    if (selectedOp && ids.has(selectedOp.id)) setShowDetail(false);
+    setOpsSelecionadas(new Set());
+
+    const resultados = await Promise.allSettled(
+      alvos.map((op) => sigo.entities.Oportunidade.update(op.id, { arquivado: novoArquivado }))
+    );
+    const oks = alvos.filter((_, i) => resultados[i].status === "fulfilled");
+    oks.forEach((op) => {
+      sigo.entities.OportunidadeAtualizacao.create({
+        empresa_id: empresaAtiva.id,
+        oportunidade_id: op.id,
+        usuario_nome: user?.full_name,
+        tipo: "Sistema",
+        descricao: novoArquivado ? "Oportunidade arquivada" : "Oportunidade desarquivada",
+      }).catch(() => {});
+    });
+
+    const falhas = alvos.length - oks.length;
+    if (falhas > 0) {
+      toast.error(`${falhas} de ${alvos.length} não deu para ${acao}.`);
+      loadData();
+    } else {
+      toast.success(
+        `${alvos.length} oportunidade(s) ${novoArquivado ? "arquivada(s)" : "desarquivada(s)"}.`
+      );
+    }
+  };
+
+  const handleExcluirSelecionadas = async () => {
+    const alvos = alvosSelecionados();
+    if (alvos.length === 0) return;
+    if (!confirm(`Excluir ${alvos.length} oportunidade(s)? Isso não tem como desfazer.`)) return;
+
+    const ids = new Set(alvos.map((op) => op.id));
+    // Atualização otimista, como no excluir de uma só
+    setOportunidades((prev) => prev.filter((o) => !ids.has(o.id)));
+    if (selectedOp && ids.has(selectedOp.id)) {
+      setShowDetail(false);
+      setSelectedOp(null);
+    }
+    setOpsSelecionadas(new Set());
+
+    const resultados = await Promise.allSettled(
+      alvos.map((op) => sigo.entities.Oportunidade.delete(op.id))
+    );
+    const falhas = resultados.filter((r) => r.status === "rejected").length;
+    if (falhas > 0) {
+      toast.error(`${falhas} de ${alvos.length} não foram excluídas.`);
+      loadData();
+    } else {
+      toast.success(`${alvos.length} oportunidade(s) excluída(s).`);
+    }
+  };
+
   const handleApplyTemplate = (templateId) => {
     const template = templates.find((t) => t.id === templateId);
     if (template?.campos_padrao) {
@@ -1221,6 +1306,16 @@ export default function Oportunidades() {
     usuariosEmpresa,
   ]);
 
+  // O que a barra de ações em massa enxerga: selecionadas que o filtro mostra.
+  const selecionadasVisiveis = React.useMemo(
+    () => filteredOps.filter((op) => opsSelecionadas.has(op.id)),
+    [filteredOps, opsSelecionadas]
+  );
+  const temSelecionadaAtiva = selecionadasVisiveis.some((op) => !op.arquivado);
+  const temSelecionadaArquivada = selecionadasVisiveis.some((op) => op.arquivado);
+  const todasVisiveisSelecionadas =
+    filteredOps.length > 0 && selecionadasVisiveis.length === filteredOps.length;
+
   if (!empresaAtiva) return null;
 
   return (
@@ -1439,10 +1534,69 @@ export default function Oportunidades() {
 
       {viewMode === "lista" && (
         <Card>
+          {selecionadasVisiveis.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-amber-50 px-4 py-3">
+              <span className="text-sm font-medium text-slate-700">
+                {selecionadasVisiveis.length} selecionada
+                {selecionadasVisiveis.length > 1 ? "s" : ""}
+              </span>
+              <div className="flex-1" />
+              <PermissionGate modulo="Oportunidades" aba="Lista">
+                {podeEditarOps && temSelecionadaAtiva && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => handleArquivarSelecionadas(true)}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    Arquivar
+                  </Button>
+                )}
+                {podeEditarOps && temSelecionadaArquivada && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1"
+                    onClick={() => handleArquivarSelecionadas(false)}
+                  >
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    Desarquivar
+                  </Button>
+                )}
+                {podeExcluirOps && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="gap-1"
+                    onClick={handleExcluirSelecionadas}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Excluir {selecionadasVisiveis.length}
+                  </Button>
+                )}
+              </PermissionGate>
+              <Button variant="ghost" size="sm" onClick={() => setOpsSelecionadas(new Set())}>
+                Limpar
+              </Button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="bg-slate-50 border-b">
                 <tr>
+                  <th className="w-8 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      title="Selecionar todas as visíveis"
+                      checked={todasVisiveisSelecionadas}
+                      onChange={(e) =>
+                        setOpsSelecionadas(
+                          e.target.checked ? new Set(filteredOps.map((op) => op.id)) : new Set()
+                        )
+                      }
+                    />
+                  </th>
                   <SortableTableHeader
                     field="nome"
                     label="Título"
@@ -1478,9 +1632,24 @@ export default function Oportunidades() {
                 {filteredOps.map((op) => (
                   <tr
                     key={op.id}
-                    className="border-b hover:bg-slate-50 cursor-pointer"
+                    className={`border-b hover:bg-slate-50 cursor-pointer ${
+                      opsSelecionadas.has(op.id) ? "bg-amber-50" : ""
+                    }`}
                     onClick={() => handleOpenDetail(op)}
                   >
+                    {/* marcar não pode abrir o detalhe: o clique para aqui */}
+                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={opsSelecionadas.has(op.id)}
+                        onChange={(e) => {
+                          const n = new Set(opsSelecionadas);
+                          if (e.target.checked) n.add(op.id);
+                          else n.delete(op.id);
+                          setOpsSelecionadas(n);
+                        }}
+                      />
+                    </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-800">{op.nome || op.titulo}</p>
                     </td>

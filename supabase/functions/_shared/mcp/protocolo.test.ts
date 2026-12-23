@@ -1,7 +1,13 @@
 // node --test supabase/functions/_shared/mcp/protocolo.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ERRO, tratarPostMcp, VERSOES_SUPORTADAS, type ServidorMcp } from "./protocolo.ts";
+import {
+  ehDescoberta,
+  ERRO,
+  tratarPostMcp,
+  VERSOES_SUPORTADAS,
+  type ServidorMcp,
+} from "./protocolo.ts";
 
 const chamadas: { nome: string; args: Record<string, unknown> }[] = [];
 const srv: ServidorMcp = {
@@ -202,4 +208,117 @@ test("moderno: versão não suportada, header divergente e método desconhecido"
   const d = await tratarPostMcp(h(), req("resources/list", MODERNO), srv);
   assert.equal(d.status, 404);
   assert.equal(corpo(d).error.code, ERRO.METODO);
+});
+
+// ─── Envio direto de arquivo (extensão io.modelcontextprotocol/files) ───────
+
+const EXT = "io.modelcontextprotocol/files";
+const comUpload = (ext: unknown) => ({
+  _meta: {
+    ...MODERNO._meta,
+    "io.modelcontextprotocol/clientCapabilities": { extensions: { [EXT]: ext } },
+  },
+});
+const chamada = (extra: Record<string, unknown>) =>
+  req("tools/call", { name: "empresa_atual", arguments: {}, ...extra });
+
+test("ehDescoberta: só o server/discover moderno", () => {
+  assert.equal(ehDescoberta(req("server/discover", MODERNO)), true);
+  assert.equal(ehDescoberta(req("server/discover")), false); // era legada
+  assert.equal(ehDescoberta(req("tools/list", MODERNO)), false);
+  for (const ruim of ["", "{", "null", "[]", "7"]) assert.equal(ehDescoberta(ruim), false, ruim);
+});
+
+test("extensão de arquivos: anunciada no server/discover só quando o servidor a liga", async () => {
+  const d = async (s: ServidorMcp) =>
+    corpo(await tratarPostMcp(h(), req("server/discover", MODERNO), s)).result.capabilities;
+  assert.deepEqual(await d(srv), { tools: {}, prompts: {} });
+  assert.deepEqual(await d({ ...srv, recebeArquivos: true }), {
+    tools: {},
+    prompts: {},
+    extensions: { [EXT]: { upload: {} } },
+  });
+});
+
+test("extensão de arquivos: a ferramenta recebe o que a chamada declara e o requestState", async () => {
+  const vistas: unknown[] = [];
+  const s: ServidorMcp = {
+    ...srv,
+    chamarTool: async (_n, _a, c) => {
+      vistas.push(c);
+      return { content: [{ type: "text", text: "{}" }] };
+    },
+  };
+  await tratarPostMcp(h(), chamada(comUpload({ upload: {}, download: {} })), s);
+  await tratarPostMcp(h(), chamada({ ...comUpload({ upload: {} }), requestState: "abc" }), s);
+  await tratarPostMcp(h(), chamada(comUpload({ download: {} })), s);
+  await tratarPostMcp(h(), chamada(comUpload({ upload: {}, revision: "9" })), s); // revisão que não conhecemos
+  await tratarPostMcp(h(), chamada(MODERNO), s);
+  await tratarPostMcp(h(), chamada({ requestState: "abc" }), s); // era legada: não declara nada
+  // veio, mas não é um estado: não pode passar por 1ª chamada
+  await tratarPostMcp(h(), chamada({ ...comUpload({ upload: {} }), requestState: 7 }), s);
+  await tratarPostMcp(h(), chamada({ ...comUpload({ upload: {} }), requestState: null }), s);
+  assert.deepEqual(vistas, [
+    { enviaArquivo: true, requestState: null },
+    { enviaArquivo: true, requestState: "abc" },
+    { enviaArquivo: false, requestState: null },
+    { enviaArquivo: false, requestState: null },
+    { enviaArquivo: false, requestState: null },
+    { enviaArquivo: false, requestState: null },
+    { enviaArquivo: true, requestState: "" },
+    { enviaArquivo: true, requestState: "" },
+  ]);
+});
+
+test("extensão de arquivos: pedido de envio vira input_required com o alvo em _meta, sem inputRequests", async () => {
+  const alvo = {
+    fileId: "file-1",
+    url: "https://api.exemplo.test/u?token=x",
+    headers: { "Content-Type": "application/pdf" },
+    credentials: "omit" as const,
+  };
+  const s: ServidorMcp = {
+    ...srv,
+    chamarTool: async () => ({
+      content: [],
+      pedidoDeEnvio: { requestState: "estado-1", uploads: [alvo] },
+    }),
+  };
+  const r = await tratarPostMcp(h(), chamada(comUpload({ upload: {} })), s);
+  assert.equal(r.status, 200);
+  assert.deepEqual(corpo(r).result, {
+    resultType: "input_required",
+    requestState: "estado-1",
+    _meta: {
+      "io.modelcontextprotocol/serverInfo": srv.info,
+      [EXT]: { uploads: [alvo] },
+    },
+  });
+});
+
+test("extensão de arquivos: sem suporte no app → -32021 com HTTP 400; estado inválido → -32602", async () => {
+  const s = (erroProtocolo: "sem_envio" | "estado_invalido"): ServidorMcp => ({
+    ...srv,
+    chamarTool: async () => ({ content: [{ type: "text", text: "motivo" }], erroProtocolo }),
+  });
+  const a = await tratarPostMcp(h(), chamada(MODERNO), s("sem_envio"));
+  assert.equal(a.status, 400);
+  assert.deepEqual(corpo(a).error, {
+    code: -32021,
+    message: "motivo",
+    data: { requiredCapabilities: { extensions: { [EXT]: { upload: {} } } } },
+  });
+  // era legada: o mesmo erro, no 200 de sempre
+  const b = await tratarPostMcp(h(), chamada({}), s("sem_envio"));
+  assert.equal(b.status, 200);
+  assert.equal(corpo(b).error.code, -32021);
+  const c = await tratarPostMcp(h(), chamada(MODERNO), s("estado_invalido"));
+  assert.equal(corpo(c).error.code, ERRO.PARAMS);
+});
+
+test("tools/list: cacheScope private quando a lista muda por conta", async () => {
+  const lista = async (s: ServidorMcp) =>
+    corpo(await tratarPostMcp(h(), req("tools/list", MODERNO), s)).result.cacheScope;
+  assert.equal(await lista(srv), "public");
+  assert.equal(await lista({ ...srv, listaPorConta: true }), "private");
 });
