@@ -79,8 +79,8 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 
 - **Nenhum teste contra banco real nem tela aberta com dados** (o `npm run dev` usa produção; regra do AGENTS.md).
 - **`dfe-consultar` nunca falou com a Receita.** Pontos a conferir no primeiro uso, com OK do Javerson:
-  - se o ambiente das Edge Functions aceita `Deno.createHttpClient` com certificado de cliente;
-  - se é preciso o segredo `ICP_BRASIL_CA_PEM` (cadeia da ICP-Brasil) para confiar no site da Receita;
+  - 23/12: a Receita pede o certificado por renegociação do TLS 1.2, que as Edge Functions não fazem.
+    A consulta passa pelo repasse do VPS: instalação e segredos em `tools/dfe-repasse/README.md`;
   - o formato real da resposta (o leitor foi testado com XML sintético);
   - NFS-e e CT-e não são buscados (só NF-e modelo 55).
 - **`contabil-sugerir-vinculo` nunca chamou a IA de verdade.**
