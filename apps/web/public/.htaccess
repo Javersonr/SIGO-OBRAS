@@ -26,7 +26,13 @@
   RewriteCond %{HTTP:X-Forwarded-Proto} !https
   RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
-  # 1b. SPA fallback
+  # 1b. Página do campo: arquivo que não existe responde 404. Se viesse o index.html do SIGO, o celular
+  #     guardaria a página errada no lugar de um arquivo da versão antiga.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^campo/ - [R=404,L]
+
+  # 1c. SPA fallback
   RewriteRule ^index\.html$ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
@@ -80,7 +86,7 @@
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
-  Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=(self), payment=()"
+  Header always set Permissions-Policy "camera=(self), microphone=(self), geolocation=(self), payment=()"
   # HSTS: depois da primeira visita, o navegador só fala HTTPS com este endereço,
   # mesmo que alguém digite http:// ou clique num link antigo (fecha a janela do
   # redirecionamento 301 numa rede Wi-Fi hostil). Começa em 30 dias e SEM
