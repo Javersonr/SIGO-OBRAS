@@ -24,13 +24,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { format } from "date-fns";
-import { ptBR } from "date-fns/locale";
 import ChecklistManagerModal from "./ChecklistManagerModal";
 import InspecaoCampoFormModal from "./InspecaoCampoFormModal";
 import InspecaoCampoDetalheModal from "./InspecaoCampoDetalheModal";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { dataPorExtenso } from "@/lib/data-calendario";
+import { dataPorExtenso, hojeLocalISO } from "@/lib/data-calendario";
 
 export default function InspecaoCampoTab({ empresaAtiva }) {
   const [inspecoes, setInspecoes] = useState([]);
@@ -89,7 +87,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Inspeções de Campo");
-    XLSX.writeFile(wb, `inspecoes_campo_${new Date().toISOString().split("T")[0]}.xlsx`);
+    XLSX.writeFile(wb, `inspecoes_campo_${hojeLocalISO()}.xlsx`);
     toast.success("Excel exportado");
   };
 
@@ -135,7 +133,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
       doc.text(`${insp.total_conformes || 0}`, 245, y);
       y += 6;
     });
-    doc.save(`inspecoes_campo_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`inspecoes_campo_${hojeLocalISO()}.pdf`);
     toast.success("PDF exportado");
   };
 
@@ -235,13 +233,7 @@ export default function InspecaoCampoTab({ empresaAtiva }) {
                       </Badge>
                     </div>
                     <div className="text-sm text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
-                      {insp.data_inspecao && (
-                        <span>
-                          {format(new Date(insp.data_inspecao + "T00:00:00"), "dd/MM/yyyy", {
-                            locale: ptBR,
-                          })}
-                        </span>
-                      )}
+                      {insp.data_inspecao && <span>{formatarDataBR(insp.data_inspecao)}</span>}
                       {insp.local && <span>📍 {insp.local}</span>}
                       {insp.responsavel_nome && <span>👤 {insp.responsavel_nome}</span>}
                     </div>

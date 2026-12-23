@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Plus, Edit, Trash2, FileText } from "lucide-react";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function FornecedoresTab({ empresaAtiva, fornecedores, loadData }) {
   const [showFornecedorModal, setShowFornecedorModal] = useState(false);
@@ -123,7 +124,7 @@ export default function FornecedoresTab({ empresaAtiva, fornecedores, loadData }
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `fornecedores_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `fornecedores_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -158,7 +159,7 @@ export default function FornecedoresTab({ empresaAtiva, fornecedores, loadData }
       doc.text((f.cidade || "-").substring(0, 20), 230, y);
       y += 6;
     });
-    doc.save(`fornecedores_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`fornecedores_${hojeLocalISO()}.pdf`);
   };
 
   const handleBaixarModeloFornecedores = () => {

@@ -6,7 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import EditarTarefas from "./EditarTarefas";
-import { lerData } from "@/lib/data-calendario";
+import { lerData, somarDias } from "@/lib/data-calendario";
 
 const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const MESES = [
@@ -129,12 +129,7 @@ export default function TarefasCalendario({ projetoId, empresaAtiva, usuariosEmp
       );
     }
 
-    const dataFim =
-      duracao > 0
-        ? new Date(new Date(novaData).getTime() + duracao * 24 * 60 * 60 * 1000)
-            .toISOString()
-            .split("T")[0]
-        : novaData;
+    const dataFim = duracao > 0 ? somarDias(novaData, duracao) : novaData;
 
     await sigo.entities.TarefaProjeto.update(dragData.id, {
       data_inicio: novaData,

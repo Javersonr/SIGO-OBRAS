@@ -9,6 +9,9 @@ export const FUNCOES = {
   despesa_a_classificar: "Despesas a classificar",
   receita_a_classificar: "Receitas a classificar",
   disponivel_a_classificar: "Disponibilidades a classificar",
+  fornecedores: "Fornecedores a pagar",
+  clientes: "Clientes a receber",
+  recebimento_a_identificar: "Recebimentos a identificar",
 };
 
 // mapas = {
@@ -27,7 +30,7 @@ function contaDoBanco(id, mapas, avisos) {
 function contaDaCategoria(evento, mapas, avisos) {
   const conta = evento.categoria_id ? mapas.contaDaCategoria?.get?.(evento.categoria_id) : null;
   if (conta) return conta;
-  const despesa = evento.tipo === "despesa";
+  const despesa = ["despesa", "nota_recebida", "imposto_retido"].includes(evento.tipo);
   avisos.push(
     evento.categoria_id
       ? "Categoria sem conta contábil: lançado em conta a classificar"
@@ -38,45 +41,76 @@ function contaDaCategoria(evento, mapas, avisos) {
     : (mapas.funcoes?.receita_a_classificar ?? null);
 }
 
-function linha(conta_id, natureza, evento) {
+function linha(conta_id, natureza, evento, valorCentavos = centavos(evento.valor)) {
   return {
     conta_id,
     natureza,
-    valor: reais(centavos(evento.valor)),
+    valor: reais(valorCentavos),
     centro_custo_id: evento.centro_custo_id ?? null,
     projeto_id: evento.projeto_id ?? null,
   };
 }
 
-export function gerarPartidas(evento, situacao, mapas) {
+// extras.baixa   = quanto deste pagamento/recebimento é de nota já lançada (baixa a dívida)
+// extras.destino = 'saldo_anterior' quando o recebimento é de nota de antes da abertura
+export function gerarPartidas(evento, situacao, mapas, extras = {}) {
   const avisos = [];
-  let debito;
-  let credito;
+  const f = mapas.funcoes || {};
+  const total = centavos(evento.valor);
+  const partidas = [];
+  const lancar = (conta, natureza, valor = total) => {
+    if (valor <= 0) return;
+    if (!conta) {
+      throw new Error(
+        "Plano de contas incompleto: faltam as contas de apoio (a classificar, pendente de documentação, fornecedores ou clientes)"
+      );
+    }
+    partidas.push(linha(conta, natureza, evento, valor));
+  };
+  // parte coberta por nota baixa a dívida; o resto (juros, sem nota) vai para a categoria
+  const baixar = (contaDaDivida, natureza) => {
+    const baixa = Math.min(centavos(extras.baixa || 0), total);
+    lancar(contaDaDivida, natureza, baixa);
+    if (baixa < total) lancar(contaDaCategoria(evento, mapas, avisos), natureza, total - baixa);
+  };
 
   if (evento.tipo === "transferencia") {
-    debito = contaDoBanco(evento.conta_destino_id, mapas, avisos);
-    credito = contaDoBanco(evento.conta_financeira_id, mapas, avisos);
+    lancar(contaDoBanco(evento.conta_destino_id, mapas, avisos), "D");
+    lancar(contaDoBanco(evento.conta_financeira_id, mapas, avisos), "C");
+  } else if (evento.tipo === "nota_recebida") {
+    lancar(contaDaCategoria(evento, mapas, avisos), "D");
+    lancar(f.fornecedores, "C");
+  } else if (evento.tipo === "nota_emitida") {
+    lancar(f.clientes, "D");
+    lancar(contaDaCategoria(evento, mapas, avisos), "C");
+  } else if (evento.tipo === "imposto_retido") {
+    // o cliente descontou o imposto da nota: baixa o que ele devia, sem mexer no banco
+    const propria = /inss/i.test(evento.descricao || "") ? f.inss_retido : f.iss_retido;
+    const daCategoria = mapas.contaDaCategoria?.get?.(evento.categoria_id);
+    lancar(daCategoria || propria || contaDaCategoria(evento, mapas, avisos), "D");
+    lancar(f.clientes, "C");
   } else if (evento.tipo === "despesa") {
-    credito = contaDoBanco(evento.conta_financeira_id, mapas, avisos);
     if (situacaoPendente(situacao)) {
-      debito = mapas.funcoes?.pendente_documentacao ?? null;
+      lancar(f.pendente_documentacao, "D");
       avisos.push("Pagamento sem documento: lançado em conta transitória até ser conferido");
     } else {
-      debito = contaDaCategoria(evento, mapas, avisos);
+      baixar(f.fornecedores, "D");
     }
+    lancar(contaDoBanco(evento.conta_financeira_id, mapas, avisos), "C");
   } else if (evento.tipo === "receita") {
-    debito = contaDoBanco(evento.conta_financeira_id, mapas, avisos);
-    credito = contaDaCategoria(evento, mapas, avisos);
+    lancar(contaDoBanco(evento.conta_financeira_id, mapas, avisos), "D");
+    if (situacaoPendente(situacao)) {
+      lancar(f.recebimento_a_identificar, "C");
+      avisos.push("Recebimento sem nota: lançado em conta transitória até ser identificado");
+    } else if (extras.destino === "saldo_anterior") {
+      lancar(f.clientes, "C");
+    } else {
+      baixar(f.clientes, "C");
+    }
   } else {
     throw new Error(`Tipo de evento desconhecido: ${evento.tipo}`);
   }
-
-  if (!debito || !credito) {
-    throw new Error(
-      "Plano de contas incompleto: faltam as contas de apoio (a classificar / pendente de documentação)"
-    );
-  }
-  return { partidas: [linha(debito, "D", evento), linha(credito, "C", evento)], avisos };
+  return { partidas, avisos };
 }
 
 // Documento chegou depois (ou foi justificado): tira da transitória e leva

@@ -66,6 +66,7 @@ import AdicionarItensCotacaoModal from "../components/compras/AdicionarItensCota
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import ComprasHeader from "../components/compras/ComprasHeader";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const statusColors = {
   "Pendente Aprovação": "bg-yellow-100 text-yellow-700",
@@ -553,7 +554,7 @@ export default function Compras() {
         projeto_id: cotacao.projeto_id,
         projeto_nome: cotacao.projeto_nome,
         status: "Emitido",
-        data_emissao: new Date().toISOString().split("T")[0],
+        data_emissao: hojeLocalISO(),
         total,
         observacoes: cotacao.observacoes,
       });

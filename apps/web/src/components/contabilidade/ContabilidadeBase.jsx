@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatBRL } from "@/lib/formatters";
+import { hojeLocalISO } from "@/lib/data-calendario";
 import {
   carregarBase,
   carregarMes,
@@ -19,7 +20,7 @@ import ConferenciaDocumentos from "./ConferenciaDocumentos";
 import PlanoEMapeamento from "./PlanoEMapeamento";
 import RelatoriosContabeis from "./RelatoriosContabeis";
 
-const mesAtual = () => new Date().toISOString().slice(0, 7);
+const mesAtual = () => hojeLocalISO().slice(0, 7);
 export const mesBR = (mes) => `${mes.slice(5, 7)}/${mes.slice(0, 4)}`;
 
 /**
@@ -85,7 +86,7 @@ export default function ContabilidadeBase({ empresaAtiva }) {
       desejados: dados.desejados,
       gravados: dados.gravados,
       mesesFechados: base.mesesFechados,
-      dataAjuste: new Date().toISOString().slice(0, 10),
+      dataAjuste: hojeLocalISO(),
     });
     return resumo.novos + resumo.alterados + resumo.removidos + resumo.so_situacao;
   }, [dados, base]);
@@ -94,7 +95,8 @@ export default function ContabilidadeBase({ empresaAtiva }) {
     return (
       <Card>
         <CardContent className="p-6 text-sm text-slate-600">
-          O módulo de contabilidade ainda não foi instalado neste banco (migração 0193 pendente).
+          O módulo de contabilidade ainda não foi instalado neste banco (migrações 0193 e 0194
+          pendentes).
         </CardContent>
       </Card>
     );
@@ -127,14 +129,17 @@ export default function ContabilidadeBase({ empresaAtiva }) {
   }
 
   const r = dados?.resumo;
-  const pendentes = r ? r.sem_documento + r.divergentes : 0;
+  const pagamentosPendentes = r ? r.sem_documento + r.divergentes : 0;
+  const pendentes = r ? pagamentosPendentes + r.recebimentos_pendentes : 0;
   const passos = [
     {
       titulo: "1. Plano de contas",
       ok: base?.planoCompleto,
       texto: base?.planoCompleto
         ? `${base.contas.length} contas cadastradas.`
-        : "Cadastre o plano de contas. Dá para começar pelo modelo de construtora e trocar depois.",
+        : base?.contas?.length
+          ? "O plano está incompleto: faltam contas que o sistema usa. Abra o plano e acrescente."
+          : "Cadastre o plano de contas. Dá para começar pelo modelo de construtora e trocar depois.",
       acao: { rotulo: "Abrir plano de contas", ir: "plano" },
     },
     {
@@ -143,17 +148,17 @@ export default function ContabilidadeBase({ empresaAtiva }) {
       texto: r
         ? r.sem_categoria_mapeada + r.sem_banco_mapeado === 0
           ? "Todas as categorias e contas bancárias usadas no mês têm conta contábil."
-          : `${r.sem_categoria_mapeada} lançamento(s) com categoria sem conta contábil e ${r.sem_banco_mapeado} com banco sem conta. Eles vão para "a classificar" até você ligar.`
+          : `${r.sem_categoria_mapeada} movimento(s) ou nota(s) sem categoria ligada a uma conta contábil e ${r.sem_banco_mapeado} com banco sem conta. Eles vão para "a classificar" até você ligar.`
         : "Depende do passo 1.",
       acao: { rotulo: "Abrir mapeamento", ir: "plano" },
     },
     {
-      titulo: "3. Trazer o Financeiro do mês",
+      titulo: "3. Trazer o Financeiro e as notas do mês",
       ok: dados ? aSincronizar === 0 : false,
       texto: dados
         ? aSincronizar === 0
-          ? `${r.movimentos} movimento(s) do Financeiro já estão na contabilidade.`
-          : `${aSincronizar} movimento(s) novo(s) ou alterado(s) para lançar.`
+          ? `${r.movimentos} movimento(s) do Financeiro e ${r.notas} nota(s) já estão na contabilidade.`
+          : `${aSincronizar} movimento(s) ou nota(s) para lançar ou atualizar.`
         : "Depende do passo 1.",
       botao:
         dados && aSincronizar > 0
@@ -176,8 +181,15 @@ export default function ContabilidadeBase({ empresaAtiva }) {
       ok: r ? pendentes === 0 : false,
       texto: r
         ? pendentes === 0
-          ? `Todo pagamento do mês tem nota, outro documento ou justificativa${r.justificados ? ` (${r.justificados} justificado(s))` : ""}.`
-          : `${pendentes} pagamento(s) sem documento ou divergente(s), somando ${formatBRL(r.valor_pendente)}. Vincule a nota, anexe o documento ou justifique.`
+          ? `Todo pagamento e recebimento do mês está identificado${r.justificados ? ` (${r.justificados} justificado(s))` : ""}.`
+          : [
+              pagamentosPendentes &&
+                `${pagamentosPendentes} pagamento(s) sem documento ou divergente(s), somando ${formatBRL(r.valor_pendente)}: vincule a nota, anexe o documento ou justifique.`,
+              r.recebimentos_pendentes &&
+                `${r.recebimentos_pendentes} recebimento(s) sem nota: diga de onde veio cada um.`,
+            ]
+              .filter(Boolean)
+              .join(" ")
         : "Depende do passo 1.",
       acao: { rotulo: "Abrir conferência", ir: "documentos" },
     },

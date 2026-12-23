@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -6,9 +6,11 @@ import {
   diaCalendario,
   diaDaSemana,
   diasAte,
+  hojeLocalISO,
   idadeEmAnos,
   lerData,
   noPeriodo,
+  somarDias,
   temHora,
 } from "./data-calendario";
 
@@ -73,6 +75,24 @@ describe("diaCalendario", () => {
   });
 });
 
+describe("hojeLocalISO", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("à noite continua sendo hoje: das 21h à meia-noite o dia em UTC já é o seguinte", () => {
+    vi.useFakeTimers();
+    for (const [agora, dia] of [
+      [new Date(2026, 11, 21, 0, 5), "2026-12-21"],
+      [new Date(2026, 11, 21, 20, 59), "2026-12-21"],
+      [new Date(2026, 11, 21, 22, 0), "2026-12-21"],
+      [new Date(2026, 11, 31, 23, 59), "2026-12-31"], // em UTC já seria outro ano
+    ]) {
+      vi.setSystemTime(agora);
+      expect(hojeLocalISO()).toBe(dia);
+    }
+    expect(new Date().toISOString().slice(0, 10)).toBe("2027-01-01"); // o defeito
+  });
+});
+
 describe("temHora", () => {
   it("só é verdadeiro para instante de verdade", () => {
     expect(temHora("2026-12-21T15:10:00+00:00")).toBe(true);
@@ -130,6 +150,16 @@ describe("diasAte", () => {
   it("sem data devolve null (não é zero dias)", () => {
     expect(diasAte(null, manha)).toBe(null);
     expect(diasAte("", manha)).toBe(null);
+  });
+});
+
+describe("somarDias", () => {
+  it("anda dias de calendário a partir da data gravada, sem perder um dia no fuso do Brasil", () => {
+    expect(somarDias("2026-12-21", 3)).toBe("2026-12-24");
+    expect(somarDias("2026-12-30", 2)).toBe("2027-01-01");
+    expect(somarDias("2026-03-01", -1)).toBe("2026-02-28");
+    expect(somarDias(MEIA_NOITE_UTC, 1)).toBe("2026-12-22");
+    expect(somarDias("", 3)).toBe("");
   });
 });
 
@@ -205,6 +235,60 @@ describe("nenhuma tela lê data sem hora com new Date()", () => {
   const PARECE_DATA =
     /(data|dataAso|venc|validade|valido|proxim|ultim|aso_|competencia|\.mes$|^val$)/i;
 
+  // Colunas timestamptz: o valor já vem com hora, e somar outra dá "Invalid Date" (erro no `format`).
+  // `data_inspecao` é timestamptz em duas tabelas e date em outras duas: `formatarDataBR` lê as duas formas.
+  const COLUNAS_TIMESTAMPTZ = [
+    ...CAMPOS_COM_HORA,
+    "data_solicitacao",
+    "data_entrega",
+    "data_inspecao",
+    "data_conclusao",
+    "dataConclusao",
+    "data_movimentacao",
+    "data_movimento",
+    "data_limite",
+  ];
+  const linhaDe = (fonte, indice) => fonte.slice(0, indice).split("\n").length;
+
+  it("ninguém soma hora a uma coluna que já tem hora", () => {
+    const achados = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(raiz + arquivo, "utf8");
+      for (const m of fonte.matchAll(/\+\s*["'`]T\d\d:/g)) {
+        // o que vem logo antes do "+": campo, ou (campo || outro campo)
+        const antes = /[\w$.?|\s]+\)?\s*$/.exec(fonte.slice(Math.max(0, m.index - 120), m.index));
+        const campos = (antes?.[0].match(/[\w$]+(?=\s*(?:\||\)|$))/g) || []).filter((c) =>
+          COLUNAS_TIMESTAMPTZ.includes(c)
+        );
+        if (campos.length) achados.push(`${arquivo}:${linhaDe(fonte, m.index)} ${campos}`);
+      }
+    }
+    expect(achados).toEqual([]);
+  });
+
+  it('data apagada vai como null: o banco recusa "" em coluna de data', () => {
+    const vazia = /entities\.\w+\.(?:update|create)\([^;]*?\bdata_\w+: ""/g;
+    const achados = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(raiz + arquivo, "utf8");
+      for (const m of fonte.matchAll(vazia)) achados.push(`${arquivo}:${linhaDe(fonte, m.index)}`);
+    }
+    expect(achados).toEqual([]);
+  });
+
+  it("ninguém corta toISOString() para achar o dia: isso é o dia em UTC, amanhã depois das 21h", () => {
+    const achados = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(raiz + arquivo, "utf8");
+      for (const m of fonte.matchAll(/(\w+|\))\s*\.toISOString\(\)\s*\.(?:split|slice|substr)/g)) {
+        // parseData recebe Date de planilha, que já vem em UTC
+        if (arquivo === "components/financeiro/utils.jsx" && m[1] === "dataStr") continue;
+        achados.push(`${arquivo}:${linhaDe(fonte, m.index)}`);
+      }
+    }
+    expect(achados).toEqual([]);
+  });
+
   it("a busca pelo padrão só encontra campos com hora", () => {
     expect(arquivos.length).toBeGreaterThan(300);
     const achados = [];
@@ -218,8 +302,7 @@ describe("nenhuma tela lê data sem hora com new Date()", () => {
             (c) => PARECE_DATA.test(c) && !CAMPOS_COM_HORA.includes(c.split(".").pop())
           );
           if (!suspeito) continue;
-          const linha = fonte.slice(0, m.index).split("\n").length;
-          achados.push(`${arquivo}:${linha} ${m[0].replace(/\s+/g, " ")}`);
+          achados.push(`${arquivo}:${linhaDe(fonte, m.index)} ${m[0].replace(/\s+/g, " ")}`);
         }
       }
     }

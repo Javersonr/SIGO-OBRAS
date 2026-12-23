@@ -1,6 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import process from "node:process";
-import { estaVencido, formatarDataBR } from "./utils";
+import { estaVencido, formatarDataBR, parseData } from "./utils";
 
 describe("formatarDataBR", () => {
   it("data sem hora sai no próprio dia, em qualquer fuso", () => {
@@ -37,5 +37,23 @@ describe("estaVencido", () => {
 
   it("sem vencimento não conta como atrasado", () => {
     expect(estaVencido(null, "2026-12-21")).toBe(false);
+  });
+});
+
+describe("parseData sem data na planilha", () => {
+  it("às 22h cai no dia de hoje, não no de amanhã", () => {
+    const fusoOriginal = process.env.TZ;
+    process.env.TZ = "America/Sao_Paulo";
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-22T01:00:00Z")); // 22h de 21/12 em Brasília
+      expect(parseData("")).toBe("2026-12-21");
+      expect(parseData("texto que não é data")).toBe("2026-12-21");
+      expect(parseData("99999999")).toBe("2026-12-21");
+    } finally {
+      vi.useRealTimers();
+      if (fusoOriginal === undefined) delete process.env.TZ;
+      else process.env.TZ = fusoOriginal;
+    }
   });
 });

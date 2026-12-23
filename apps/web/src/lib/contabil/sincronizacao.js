@@ -34,11 +34,14 @@ export function mesDe(data) {
 
 function historicoDe(evento) {
   const rotulo =
-    evento.tipo === "despesa"
-      ? "Pagamento"
-      : evento.tipo === "receita"
-        ? "Recebimento"
-        : "Transferência";
+    {
+      despesa: "Pagamento",
+      receita: "Recebimento",
+      transferencia: "Transferência",
+      imposto_retido: "Imposto retido pelo cliente",
+      nota_recebida: "Nota recebida",
+      nota_emitida: "Nota emitida",
+    }[evento.tipo] || "Lançamento";
   const quem = evento.contraparte_nome ? ` - ${evento.contraparte_nome}` : "";
   const oque = evento.descricao ? `: ${evento.descricao}` : "";
   return `${rotulo}${quem}${oque}`.slice(0, 300);

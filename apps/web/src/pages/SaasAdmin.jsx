@@ -32,6 +32,7 @@ import GruposEmpresariaisTab from "@/components/saas/GruposEmpresariaisTab";
 import ExportacaoDadosTab from "@/components/saas/ExportacaoDadosTab";
 import IntegracoesTab from "@/components/saas/IntegracoesTab";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const statusColors = {
   Ativa: "bg-green-100 text-green-700",
@@ -636,7 +637,7 @@ export default function SaasAdmin() {
     try {
       await sigo.entities.Pagamento.update(pagamento.id, {
         status: "Pago",
-        data_pagamento: new Date().toISOString().split("T")[0],
+        data_pagamento: hojeLocalISO(),
       });
       toast.success("Pagamento marcado como pago");
       loadData();

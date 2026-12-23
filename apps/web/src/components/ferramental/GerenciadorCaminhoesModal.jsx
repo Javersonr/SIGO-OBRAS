@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function GerenciadorCaminhoesModal({
   open,
@@ -118,10 +119,7 @@ export default function GerenciadorCaminhoesModal({
       return;
     }
     const zipBlob = await zip.generateAsync({ type: "blob" });
-    saveAs(
-      zipBlob,
-      `laudos_${selectedCaminhao.placa}_${new Date().toISOString().split("T")[0]}.zip`
-    );
+    saveAs(zipBlob, `laudos_${selectedCaminhao.placa}_${hojeLocalISO()}.zip`);
     const faltaram = comLaudo.length - incluidos;
     if (faltaram > 0) {
       toast.warning(`ZIP gerado. ${faltaram} laudo(s) indisponível(is) ficaram de fora.`);

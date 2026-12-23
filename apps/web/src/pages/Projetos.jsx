@@ -65,6 +65,7 @@ import CriarMaterialModal from "../components/materiais/CriarMaterialModal";
 import { ehBase44, refDoUpload } from "@/lib/anexo-ref";
 import { baixarAnexo } from "@/lib/baixar-anexo";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function Projetos() {
   const navigate = useNavigate();
@@ -452,7 +453,7 @@ export default function Projetos() {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `projetos_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `projetos_${hojeLocalISO()}.csv`;
     link.click();
   };
 

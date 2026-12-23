@@ -40,6 +40,7 @@ import RelatoriosOrcamento from "../oportunidades/RelatoriosOrcamento";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import PermissionGate from "../PermissionGate";
 import ReservarItensOrcamentoModal from "./ReservarItensOrcamentoModal";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function OrcamentoTab({
   selectedProj,
@@ -198,7 +199,7 @@ export default function OrcamentoTab({
     link.href = URL.createObjectURL(
       new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" })
     );
-    link.download = `orcamento_${selectedProj?.nome?.replace(/[^a-zA-Z0-9]/g, "_")}_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `orcamento_${selectedProj?.nome?.replace(/[^a-zA-Z0-9]/g, "_")}_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -261,7 +262,7 @@ export default function OrcamentoTab({
       y
     );
     doc.save(
-      `orcamento_${selectedProj?.nome?.replace(/[^a-zA-Z0-9]/g, "_")}_${new Date().toISOString().split("T")[0]}.pdf`
+      `orcamento_${selectedProj?.nome?.replace(/[^a-zA-Z0-9]/g, "_")}_${hojeLocalISO()}.pdf`
     );
   };
 

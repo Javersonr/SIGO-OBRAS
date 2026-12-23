@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { sigo } from "@/api/sigoClient";
 import { Wrench, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ImportarFerramentasModal({ open, onOpenChange, itensNota, empresaAtiva }) {
   const [selecionados, setSelecionados] = useState({});
@@ -70,7 +71,7 @@ export default function ImportarFerramentasModal({ open, onOpenChange, itensNota
             id: ferramentaAssociada,
             quantidade_estoque: Math.round(item.quantidade) || 1,
             valor_aquisicao: parseFloat(item.valor_unitario) || 0,
-            data_aquisicao: new Date().toISOString().split("T")[0],
+            data_aquisicao: hojeLocalISO(),
           });
         } else {
           // Criar nova ferramenta
@@ -85,7 +86,7 @@ export default function ImportarFerramentasModal({ open, onOpenChange, itensNota
             localizacao: "Almoxarifado Central",
             quantidade_estoque: Math.round(item.quantidade) || 1,
             valor_aquisicao: parseFloat(item.valor_unitario) || 0,
-            data_aquisicao: new Date().toISOString().split("T")[0],
+            data_aquisicao: hojeLocalISO(),
             ativo: true,
             observacoes: `Importada da NF - ${item.descricao}`,
           });

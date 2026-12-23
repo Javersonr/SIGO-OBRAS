@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { sigo } from "@/api/sigoClient";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ScannerCodigoBarras({
   open,
@@ -42,7 +43,7 @@ export default function ScannerCodigoBarras({
     projeto_nome: "",
     destino: "",
     observacoes: "",
-    data_movimentacao: new Date().toISOString().split("T")[0],
+    data_movimentacao: hojeLocalISO(),
   });
 
   const scannerRef = useRef(null);
@@ -201,7 +202,7 @@ export default function ScannerCodigoBarras({
         projeto_nome: "",
         destino: "",
         observacoes: "",
-        data_movimentacao: new Date().toISOString().split("T")[0],
+        data_movimentacao: hojeLocalISO(),
       });
 
       if (onFerramentaScaneada) {

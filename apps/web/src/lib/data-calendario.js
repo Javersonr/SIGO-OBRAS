@@ -9,6 +9,8 @@
  * `timestamptz` devolve o que veio de um <input type="date"> (ex.: `cotacao.data_limite`). Instantes com hora
  * (`created_at`, assinaturas) passam sem mudança.
  *
+ * Para o dia de hoje use `hojeLocalISO` (nunca `toISOString().slice(0, 10)`, que é o dia em UTC).
+ *
  * Para DD/MM/AAAA na tela use `formatarDataBR`, e para "já venceu?" use `estaVencido`, ambos de
  * `components/financeiro/utils.jsx`. Puro (sem DOM, sem sigoClient).
  */
@@ -34,6 +36,20 @@ export function diaCalendario(valor) {
   if (!d) return "";
   const dois = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`;
+}
+
+/**
+ * Hoje em "AAAA-MM-DD" no calendário do aparelho. `new Date().toISOString().slice(0, 10)` é o dia em UTC: das 21h
+ * à meia-noite no Brasil ele já é o dia seguinte, e o formulário aberto à noite gravava a data de amanhã.
+ */
+export const hojeLocalISO = () => diaCalendario(new Date());
+
+/** "AAAA-MM-DD" N dias depois (ou antes, se negativo) da data; sem data → "". */
+export function somarDias(valor, dias) {
+  const d = lerData(valor);
+  if (!d) return "";
+  d.setDate(d.getDate() + dias);
+  return diaCalendario(d);
 }
 
 /** `toLocaleDateString("pt-BR", opcoes)` no dia certo: mês por extenso, dia da semana etc. */

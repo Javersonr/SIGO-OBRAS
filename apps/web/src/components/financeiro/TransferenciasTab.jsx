@@ -13,6 +13,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Plus } from "lucide-react";
 import { sigo, supabase } from "@/api/sigoClient";
 import { formatarDataBR } from "./utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function TransferenciasTab({ empresaAtiva, contas, onReload }) {
   const [showModal, setShowModal] = useState(false);
@@ -22,7 +23,7 @@ export default function TransferenciasTab({ empresaAtiva, contas, onReload }) {
     conta_origem_id: "",
     conta_destino_id: "",
     valor: "",
-    data: new Date().toISOString().split("T")[0],
+    data: hojeLocalISO(),
     descricao: "",
   });
 
@@ -92,7 +93,7 @@ export default function TransferenciasTab({ empresaAtiva, contas, onReload }) {
         conta_origem_id: "",
         conta_destino_id: "",
         valor: "",
-        data: new Date().toISOString().split("T")[0],
+        data: hojeLocalISO(),
         descricao: "",
       });
       await loadTransferencias();

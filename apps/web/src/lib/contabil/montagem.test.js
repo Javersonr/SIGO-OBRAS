@@ -9,6 +9,9 @@ const mapas = {
     despesa_a_classificar: "despx",
     receita_a_classificar: "recx",
     disponivel_a_classificar: "disp",
+    fornecedores: "forn",
+    clientes: "cli",
+    recebimento_a_identificar: "ident",
   },
 };
 const tx = (id, extra = {}) => ({
@@ -25,9 +28,8 @@ const tx = (id, extra = {}) => ({
 const cnpjPorFornecedor = new Map([["f1", "11222333000181"]]);
 
 describe("regra padrão", () => {
-  it("pagamento exige nota; recebimento não trava", () => {
-    expect(regraPadrao("despesa")).toBe("exige_nota");
-    expect(regraPadrao("receita")).toBe("nao_exige");
+  it("pagamento e recebimento pedem nota (competência)", () => {
+    expect(regraPadrao()).toBe("exige_nota");
   });
 });
 

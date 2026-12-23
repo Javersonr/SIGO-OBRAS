@@ -26,7 +26,14 @@ import {
 } from "lucide-react";
 import KpiCard from "./KpiCard";
 import ExportButtons, { exportarCSV, exportarPDF } from "./ExportButtons";
-import { estaVencido } from "@/lib/financeiro-utils";
+import {
+  estaVencido,
+  isDespesa,
+  isReceita,
+  isStatusPago,
+  isStatusPendente,
+  normalizeStatus,
+} from "@/lib/financeiro-utils";
 import { lerData, noPeriodo } from "@/lib/data-calendario";
 
 const CORES_REC = "#10b981";
@@ -48,6 +55,10 @@ const fmt = (v) =>
     minimumFractionDigits: 0,
   }).format(v);
 
+// tipo e status chegam com grafias misturadas ("Pago", "pago", "Realizado", "Recebido"...)
+const quitado = (status) => isStatusPago(status) || normalizeStatus(status) === "recebido";
+const emAberto = (status) => isStatusPendente(status) || normalizeStatus(status) === "a vencer";
+
 export default function RelatorioFinanceiro({ empresaId, filtros }) {
   const [transacoes, setTransacoes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -66,20 +77,16 @@ export default function RelatorioFinanceiro({ empresaId, filtros }) {
   }, [transacoes, filtros]);
 
   const kpis = useMemo(() => {
-    const receitas = dadosFiltrados.filter((t) => t.tipo === "Receita");
-    const despesas = dadosFiltrados.filter((t) => t.tipo === "Despesa");
+    const receitas = dadosFiltrados.filter((t) => isReceita(t));
+    const despesas = dadosFiltrados.filter((t) => isDespesa(t));
     const totalReceitas = receitas.reduce((s, t) => s + (t.valor || 0), 0);
     const totalDespesas = despesas.reduce((s, t) => s + (t.valor || 0), 0);
     const saldo = totalReceitas - totalDespesas;
-    const pagas = dadosFiltrados.filter(
-      (t) => t.status === "Pago" || t.status === "Recebido"
-    ).length;
-    const pendentes = dadosFiltrados.filter(
-      (t) => t.status === "Pendente" || t.status === "A Vencer"
-    ).length;
+    const pagas = dadosFiltrados.filter((t) => quitado(t.status)).length;
+    const pendentes = dadosFiltrados.filter((t) => emAberto(t.status)).length;
     const atrasadas = dadosFiltrados.filter((t) => {
       if (!t.data_vencimento) return false;
-      return estaVencido(t.data_vencimento) && t.status !== "Pago" && t.status !== "Recebido";
+      return estaVencido(t.data_vencimento) && !quitado(t.status);
     }).length;
     return { totalReceitas, totalDespesas, saldo, pagas, pendentes, atrasadas };
   }, [dadosFiltrados]);
@@ -90,8 +97,8 @@ export default function RelatorioFinanceiro({ empresaId, filtros }) {
       const d = lerData(t.data_vencimento || t.created_date);
       const key = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getFullYear()).slice(2)}`;
       if (!map[key]) map[key] = { mes: key, receitas: 0, despesas: 0 };
-      if (t.tipo === "Receita") map[key].receitas += t.valor || 0;
-      if (t.tipo === "Despesa") map[key].despesas += t.valor || 0;
+      if (isReceita(t)) map[key].receitas += t.valor || 0;
+      if (isDespesa(t)) map[key].despesas += t.valor || 0;
     });
     return Object.values(map)
       .sort((a, b) => a.mes.localeCompare(b.mes))
@@ -101,7 +108,7 @@ export default function RelatorioFinanceiro({ empresaId, filtros }) {
   const porCategoria = useMemo(() => {
     const map = {};
     dadosFiltrados
-      .filter((t) => t.tipo === "Despesa")
+      .filter((t) => isDespesa(t))
       .forEach((t) => {
         const k = t.categoria_nome || "Sem Categoria";
         if (!map[k]) map[k] = { nome: k, valor: 0 };

@@ -21,6 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Plus, Edit, Trash2, X } from "lucide-react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 /**
  * CRUD de alíquotas tributárias por empresa.
@@ -50,7 +51,7 @@ const REGIMES = ["Todos", "Simples Nacional", "Lucro Presumido", "Lucro Real"];
 const FORM_EMPTY = {
   imposto: "PIS",
   aliquota: "",
-  data_inicio: new Date().toISOString().slice(0, 10),
+  data_inicio: hojeLocalISO(),
   data_fim: "",
   regime_aplicavel: "Todos",
   observacoes: "",
@@ -86,7 +87,7 @@ export default function AliquotasTab({ empresaAtiva }) {
   }, [carregar]);
 
   const isVigente = (a) => {
-    const hoje = new Date().toISOString().slice(0, 10);
+    const hoje = hojeLocalISO();
     if (a.data_fim && a.data_fim < hoje) return false;
     if (a.data_inicio && a.data_inicio > hoje) return false;
     return true;

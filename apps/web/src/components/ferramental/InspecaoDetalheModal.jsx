@@ -42,6 +42,7 @@ import {
 import FotografarFerramentaStep from "./FotografarFerramentaStep";
 import ImgStorage from "@/components/ImgStorage";
 import HistoricoInspecaoTab from "./HistoricoInspecaoTab";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function InspecaoDetalheModal({
   open,
@@ -172,7 +173,7 @@ export default function InspecaoDetalheModal({
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `inspecao_${inspecao.caminhao_localizacao}_${new Date().toISOString().split("T")[0]}.pdf`;
+      a.download = `inspecao_${inspecao.caminhao_localizacao}_${hojeLocalISO()}.pdf`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);

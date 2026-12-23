@@ -38,7 +38,7 @@ import { toast } from "sonner";
 import RelatorioFuncao from "./RelatorioFuncao";
 import AlertasConformidadeFerramental from "./AlertasConformidadeFerramental";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { diasAte, noPeriodo } from "@/lib/data-calendario";
+import { diaCalendario, diasAte, hojeLocalISO, noPeriodo } from "@/lib/data-calendario";
 
 const COLORS = [
   "#f59e0b",
@@ -132,7 +132,7 @@ export default function RelatorioFerramental({
   const movimentacoesPorPeriodo = useMemo(() => {
     const grupos = {};
     dadosFiltrados.movFiltradas.forEach((m) => {
-      const data = (m.data_movimentacao || m.created_date).split("T")[0];
+      const data = diaCalendario(m.data_movimentacao || m.created_date);
       if (!grupos[data]) {
         grupos[data] = { entrada: 0, saida: 0, manutencao: 0, outras: 0 };
       }
@@ -187,7 +187,7 @@ export default function RelatorioFerramental({
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `${nomeArquivo}_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `${nomeArquivo}_${hojeLocalISO()}.csv`;
     link.click();
     toast.success("Relatório exportado");
   };

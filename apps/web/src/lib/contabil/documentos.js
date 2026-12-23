@@ -27,7 +27,7 @@ export function situacaoPendente(situacao) {
 // O valor do vínculo é a parte DESTE pagamento coberta pelo documento
 // (uma nota de 1.000 paga em duas vezes gera dois vínculos de 500).
 export function situacaoDocumento(evento, vinculos, regra, justificado = false) {
-  if (evento.tipo === "transferencia") return "nao_exige";
+  if (evento.tipo === "transferencia" || evento.tipo === "imposto_retido") return "nao_exige";
   const r = REGRAS_DOCUMENTO.includes(regra) ? regra : REGRA_PADRAO;
   if (r === "nao_exige") return "nao_exige";
 

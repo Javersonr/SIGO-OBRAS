@@ -35,6 +35,7 @@ import { useBulkOperations } from "@/components/configuracoes/useBulkOperations"
 import ConfiguracaoNotificacoes from "@/components/notificacoes/ConfiguracaoNotificacoes";
 import CaminhoesConfigTab from "@/components/configuracoes/CaminhoesConfigTab";
 import FluxosTab from "@/components/configuracoes/FluxosTab";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function Configuracoes() {
   const { empresaAtiva, perfil, user, reloadEmpresaAtiva, empresas, setEmpresaAtiva } =
@@ -670,7 +671,7 @@ export default function Configuracoes() {
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `mao_de_obra_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `mao_de_obra_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -714,7 +715,7 @@ export default function Configuracoes() {
       y += 6;
     });
 
-    doc.save(`mao_de_obra_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`mao_de_obra_${hojeLocalISO()}.pdf`);
   };
 
   const handleBaixarModeloMaoObra = () => {

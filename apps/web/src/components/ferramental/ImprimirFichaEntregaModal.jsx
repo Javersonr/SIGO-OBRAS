@@ -3,6 +3,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Button } from "@/components/ui/button";
 import { Printer } from "lucide-react";
 import { format } from "date-fns";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 import { safeParseJSON } from "@/lib/json-utils";
 import { resolveStorageUrl } from "@/api/sigoClient";
 import { escaparHtml, urlSegura } from "@/lib/html-seguro";
@@ -30,7 +31,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
       .map(
         (item) => `
       <tr style="height:20px">
-        <td style="border:1px solid #000;padding:4px">${entrega.data_entrega ? format(new Date(entrega.data_entrega + "T12:00:00"), "dd/MM/yyyy") : "__/__/____"}</td>
+        <td style="border:1px solid #000;padding:4px">${entrega.data_entrega ? formatarDataBR(entrega.data_entrega) : "__/__/____"}</td>
         <td style="border:1px solid #000;padding:4px">__/__/____</td>
         <td style="border:1px solid #000;padding:4px;text-align:center">${escaparHtml(item.quantidade || 1)}</td>
         <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:bold">${escaparHtml(item.quantidade_entregue ?? item.quantidade ?? 1)}</td>
@@ -60,9 +61,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
       )
       .join("");
 
-    const dataAdmissao = entrega.data_entrega
-      ? format(new Date(entrega.data_entrega + "T12:00:00"), "dd/MM/yyyy")
-      : "";
+    const dataAdmissao = entrega.data_entrega ? formatarDataBR(entrega.data_entrega) : "";
 
     pw.document.write(`
       <!DOCTYPE html>
@@ -266,7 +265,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
               </div>
               <div style="border-bottom:1px solid #000;padding-bottom:2px;padding-left:20px">
                 <strong>DATA DE ENTREGA:</strong>
-                <div style="margin-top:2px">${entrega.data_entrega ? format(new Date(entrega.data_entrega + "T12:00:00"), "dd/MM/yyyy") : "__/__/____"}</div>
+                <div style="margin-top:2px">${entrega.data_entrega ? formatarDataBR(entrega.data_entrega) : "__/__/____"}</div>
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:0">
@@ -438,19 +437,11 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
             </div>
             <div>
               <span className="text-slate-500">Data Solicitação:</span>{" "}
-              <strong>
-                {entrega.data_solicitacao
-                  ? format(new Date(entrega.data_solicitacao + "T12:00:00"), "dd/MM/yyyy")
-                  : "-"}
-              </strong>
+              <strong>{formatarDataBR(entrega.data_solicitacao)}</strong>
             </div>
             <div>
               <span className="text-slate-500">Data Entrega:</span>{" "}
-              <strong>
-                {entrega.data_entrega
-                  ? format(new Date(entrega.data_entrega + "T12:00:00"), "dd/MM/yyyy")
-                  : "-"}
-              </strong>
+              <strong>{formatarDataBR(entrega.data_entrega)}</strong>
             </div>
             <div>
               <span className="text-slate-500">Biometria:</span>{" "}

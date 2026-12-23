@@ -35,6 +35,7 @@ import {
   Award,
 } from "lucide-react";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 /**
  * Ficha do Funcionário — abre ao clicar no nome na aba Funcionários.
@@ -207,7 +208,7 @@ export default function FichaFuncionarioSheet({
       await sigo.entities.FuncionarioAdvertencia.create({
         empresa_id: empresaAtiva.id,
         funcionario_id: funcionario.id,
-        data: novaAdv.data || new Date().toISOString().slice(0, 10),
+        data: novaAdv.data || hojeLocalISO(),
         tipo: novaAdv.tipo,
         motivo: novaAdv.motivo.trim(),
         anexo_ref,
@@ -364,7 +365,7 @@ export default function FichaFuncionarioSheet({
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setNovaAdv({ data: new Date().toISOString().slice(0, 10) })}
+                      onClick={() => setNovaAdv({ data: hojeLocalISO() })}
                     >
                       <Plus className="w-4 h-4 mr-1" /> Nova
                     </Button>

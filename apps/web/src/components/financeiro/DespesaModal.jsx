@@ -55,6 +55,7 @@ import LerDocumentoButton, { ConferirLeitura, PessoaNaoCadastrada } from "./LerD
 import NovoFornecedorConfigSheet from "../fornecedores/NovoFornecedorConfigSheet";
 import ModalPagamento from "./ModalPagamento";
 import ImportarFerramentasModal from "./ImportarFerramentasModal";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function DespesaModal({
   showModal,
@@ -746,7 +747,7 @@ export default function DespesaModal({
                             if (!form.data_competencia) {
                               setForm({
                                 ...form,
-                                data_competencia: new Date().toISOString().split("T")[0],
+                                data_competencia: hojeLocalISO(),
                               });
                             }
                           }}

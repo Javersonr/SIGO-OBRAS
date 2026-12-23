@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Plus, Edit, Trash2, Search, Eye, FileText } from "lucide-react";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function MateriaisTab({
   empresaAtiva,
@@ -228,7 +229,7 @@ export default function MateriaisTab({
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `materiais_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `materiais_${hojeLocalISO()}.csv`;
     link.click();
   };
 

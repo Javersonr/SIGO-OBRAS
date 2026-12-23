@@ -120,11 +120,7 @@ export default function FinanceiroTab({
         </TabsContent>
 
         <TabsContent value="resultados" className="mt-4">
-          <ResultadosTab
-            oportunidadeId={projetoId}
-            empresaAtiva={empresaAtiva}
-            orcamentoItens={orcamentoItens}
-          />
+          <ResultadosTab transacoes={transacoes} orcamentoItens={orcamentoItens} />
         </TabsContent>
       </Tabs>
     </div>

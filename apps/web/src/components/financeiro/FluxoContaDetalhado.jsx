@@ -24,7 +24,7 @@ import {
 } from "recharts";
 import * as XLSX from "xlsx";
 import { formatarDataBR } from "./utils";
-import { lerData } from "@/lib/data-calendario";
+import { hojeLocalISO, lerData } from "@/lib/data-calendario";
 
 export default function FluxoContaDetalhado({ empresaAtiva, contas }) {
   const [contaSelecionada, setContaSelecionada] = useState(contas[0]?.id || "");
@@ -152,7 +152,7 @@ export default function FluxoContaDetalhado({ empresaAtiva, contas }) {
     const ws = XLSX.utils.json_to_sheet(dadosExportacao);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Transações");
-    XLSX.writeFile(wb, `Fluxo_${conta?.nome}_${new Date().toISOString().split("T")[0]}.xlsx`);
+    XLSX.writeFile(wb, `Fluxo_${conta?.nome}_${hojeLocalISO()}.xlsx`);
   };
 
   const dadosGrafico = prepararDadosGrafico();

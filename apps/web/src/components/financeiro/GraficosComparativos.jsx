@@ -17,6 +17,7 @@ import {
 import { TrendingUp, TrendingDown } from "lucide-react";
 import { isReceita, isDespesa, isStatusPago } from "@/lib/financeiro-utils";
 import { calcularComparativoPeriodos, variacaoPercentual } from "@/lib/relatorios-financeiros";
+import { diaCalendario } from "@/lib/data-calendario";
 
 export default function GraficosComparativos({
   transacoes,
@@ -41,7 +42,7 @@ export default function GraficosComparativos({
     const fluxoPorMes = {};
 
     transacoes.forEach((t) => {
-      const mes = (t.data_vencimento || t.created_date)?.slice(0, 7);
+      const mes = diaCalendario(t.data_vencimento || t.created_date).slice(0, 7);
       if (!mes) return;
 
       if (!fluxoPorMes[mes]) {
@@ -84,7 +85,7 @@ export default function GraficosComparativos({
     transacoes.forEach((t) => {
       if (!isStatusPago(t.status)) return;
 
-      const mes = (t.data_vencimento || t.created_date)?.slice(0, 7);
+      const mes = diaCalendario(t.data_vencimento || t.created_date).slice(0, 7);
       if (!mes) return;
 
       if (!margensPorMes[mes]) {
