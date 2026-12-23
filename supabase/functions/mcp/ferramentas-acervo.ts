@@ -95,6 +95,17 @@ function textoSemDadoReservado<T>(t: T, valorOculto: string): T | string {
     );
 }
 
+/** A mesma limpeza em todos os textos de um registro, em qualquer nível: campo novo já nasce coberto. */
+function semDadoReservado(v: unknown, valorOculto: string): unknown {
+  if (Array.isArray(v)) return v.map((x) => semDadoReservado(x, valorOculto));
+  if (v && typeof v === "object") {
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, semDadoReservado(x, valorOculto)])
+    );
+  }
+  return textoSemDadoReservado(v, valorOculto);
+}
+
 /** Quantos atestados da página cabem no teto de texto (pelo menos 1), contando o resto da saída. */
 function quantosCabem(saida: Obj, atestados: Obj[]): number {
   for (let n = atestados.length - 1; n > 1; n--) {
@@ -227,8 +238,8 @@ const LER_ACERVO: Ferramenta = {
         porte: p.porte ?? null,
         razao_social_anterior: p.razao_social_anterior ?? null,
         cadastros: lista(p.cadastros),
-        alertas: lista(p.alertas).map((a) => textoSemDadoReservado(a, VALOR_OCULTO)),
-        observacoes: textoSemDadoReservado(p.observacoes ?? null, VALOR_OCULTO),
+        alertas: lista(p.alertas),
+        observacoes: p.observacoes ?? null,
       };
     }
 
@@ -299,8 +310,8 @@ const LER_ACERVO: Ferramenta = {
         profissional_nome: a.profissional_nome ?? null,
         empresa_executora: a.empresa_executora ?? null,
         cobre_arts: lista(a.cobre_arts),
-        riscos: textoSemDadoReservado(a.riscos ?? null, VALOR_DO_CONTRATO_OCULTO),
-        observacoes: textoSemDadoReservado(a.observacoes ?? null, VALOR_DO_CONTRATO_OCULTO),
+        riscos: a.riscos ?? null,
+        observacoes: a.observacoes ?? null,
         tem_pdf: typeof a.arquivo_ref === "string" && a.arquivo_ref.trim() !== "",
         quantitativos: [...(porAtestado.get(a.id) ?? [])].sort(porOrdem).map((q) => ({
           categoria: q.categoria ?? "outro",
@@ -334,9 +345,9 @@ const LER_ACERVO: Ferramenta = {
     // o Atende? depende do acervo inteiro: a saída diz quantas páginas há e qual é a próxima
     const totalPaginas = Math.ceil(total / porPagina);
     const saida = {
-      perfil,
-      atestados,
-      profissionais,
+      perfil: semDadoReservado(perfil, VALOR_OCULTO) as Obj | null,
+      atestados: semDadoReservado(atestados, VALOR_DO_CONTRATO_OCULTO) as Obj[],
+      profissionais: semDadoReservado(profissionais, VALOR_OCULTO) as Obj[],
       total_atestados: total,
       pagina,
       por_pagina: porPagina,
@@ -353,7 +364,7 @@ const LER_ACERVO: Ferramenta = {
         {
           tamanho,
           limite: LIMITE_SAIDA,
-          por_pagina_sugerido: quantosCabem(saida, atestados),
+          por_pagina_sugerido: quantosCabem(saida, saida.atestados),
         }
       );
     }

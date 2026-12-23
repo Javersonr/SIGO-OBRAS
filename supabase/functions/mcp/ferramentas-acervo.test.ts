@@ -343,6 +343,37 @@ test("ler_acervo: valor em reais, CPF e RG digitados nos textos livres não saem
   );
 });
 
+test("ler_acervo: preço, CPF e RG somem de qualquer texto: quantitativo, objeto, cadastro e profissional", async () => {
+  const sujo = "R$ 6,15/ponto/mês, CPF 111.222.333-44, RG MG-12.345.678";
+  const { deps } = montar((c) => {
+    if (c.tabela === "acervo_perfil") {
+      return { data: { ...PERFIL, cadastros: [{ orgao: "Exemplo", obs: sujo }] } };
+    }
+    if (c.tabela === "acervo_atestado") return { data: [atestado(AT1, 1, { objeto: sujo })] };
+    if (c.tabela === "acervo_quantitativo") {
+      return {
+        data: [{ ...QUANTS[0], descricao: sujo, especificacao: sujo, observacao: sujo }],
+      };
+    }
+    if (c.tabela === "acervo_profissional") {
+      return { data: [{ ...PROFS[0], atribuicoes: sujo, restricoes: sujo }] };
+    }
+    return undefined;
+  });
+  const saida = sc(await ferramenta("ler_acervo").executar({}, deps));
+  const json = JSON.stringify(saida);
+  for (const proibido of ["6,15", "111.222.333-44", "12.345.678"]) {
+    assert.ok(!json.includes(proibido), `a saída contém ${proibido}`);
+  }
+  const [a] = saida.atestados as { id: string; quantitativos: Record<string, unknown>[] }[];
+  const [q] = a.quantitativos;
+  assert.equal(q.especificacao, "[valor do contrato]/ponto/mês, CPF [oculto], RG [oculto]");
+  // o que não é texto livre segue igual: id, quantidade e marcação
+  assert.equal(a.id, AT1);
+  assert.equal(q.quantidade, 50);
+  assert.equal(typeof q.na_atividade_tecnica, "boolean");
+});
+
 test("ler_acervo: paginação, total e quantitativos só dos atestados da página, em ordem", async () => {
   const { deps, chamadas } = montar();
   const r = await ferramenta("ler_acervo").executar({ por_pagina: 2, pagina: 2 }, deps);
