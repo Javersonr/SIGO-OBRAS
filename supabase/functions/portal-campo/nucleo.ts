@@ -85,6 +85,7 @@ const BALDE = "campo-arquivos";
 export const MAX_ARQUIVO = 2 * 1024 * 1024; // o mesmo do balde
 export const MAX_CORPO = 2.5 * 1024 * 1024; // o arquivo e os campos em volta dele
 export const MAX_JSON = 512 * 1024;
+export const MAX_DESCARTE = 16 * 1024 * 1024; // acima disto nem o resto é recebido
 export const MAX_REGISTROS = 50;
 export const MAX_REGISTRO = 200 * 1024; // uma vistoria tem mais de cem ferramentas, cada uma com a sua foto
 export const MAX_FOTOS = 50;
@@ -245,22 +246,26 @@ const doJson = (corpoCru: ArrayBuffer): Record<string, unknown> =>
     typeof v === "string" ? semLixo(v) : v
   );
 
-/** Para de ler assim que passa do teto: o tamanho que o cabeçalho diz pode ser mentira. null = passou. */
+/**
+ * Recebe até o fim, sem guardar o que passa do teto. Respondendo antes, a Supabase segura a resposta, e o celular nunca
+ * fica sabendo que tem de mandar menos de cada vez. null = passou do teto.
+ */
 async function lerCorpo(req: Request, teto: number): Promise<ArrayBuffer | null> {
   const leitor = req.body?.getReader();
-  const partes: BlobPart[] = [];
+  let partes: BlobPart[] = [];
   let tamanho = 0;
   while (leitor) {
     const { done, value } = await leitor.read();
     if (done) break;
     tamanho += value.byteLength;
-    if (tamanho > teto) {
+    if (tamanho > MAX_DESCARTE) {
       leitor.cancel().catch(() => {});
       return null;
     }
-    partes.push(value as BlobPart);
+    if (tamanho > teto) partes = [];
+    else partes.push(value as BlobPart);
   }
-  return new Blob(partes).arrayBuffer();
+  return tamanho > teto ? null : new Blob(partes).arrayBuffer();
 }
 
 /** JSON, ou multipart quando leva arquivo. O que não dá para entender já volta como recusa. */
@@ -269,7 +274,7 @@ export async function lerPedido(req: Request): Promise<Pedido | Resposta> {
   const tipo = req.headers.get("content-type") ?? "";
   const temArquivo = tipo.toLowerCase().startsWith("multipart/form-data");
   const teto = temArquivo ? MAX_CORPO : MAX_JSON;
-  if (Number(req.headers.get("content-length")) > teto) return recusa("TAMANHO");
+  if (Number(req.headers.get("content-length")) > MAX_DESCARTE) return recusa("TAMANHO");
 
   let corpoCru: ArrayBuffer | null;
   try {

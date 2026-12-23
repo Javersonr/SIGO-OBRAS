@@ -8,6 +8,7 @@ import {
   lerPedido,
   MAX_ARQUIVO,
   MAX_CORPO,
+  MAX_DESCARTE,
   MAX_FOTOS,
   MAX_JSON,
   MAX_REGISTRO,
@@ -1022,23 +1023,29 @@ test("lerPedido: multipart com o arquivo; um PNG chamado .jpg é recusado pelo c
   recusou(await tratar(png, montar({ foto: { bytes: PNG } }).deps), 415, "TIPO");
 });
 
-test("lerPedido: grande demais pelo cabeçalho recusa antes de ler o corpo", async () => {
+test("lerPedido: recusa por tamanho só depois de receber tudo, senão a resposta não chega ao celular", async () => {
+  const pedaco = new Uint8Array(64 * 1024);
   const casos: [string, number, boolean][] = [
-    ["application/json", MAX_JSON, true],
-    ["application/json", MAX_JSON + 1, false],
-    ["multipart/form-data; boundary=x", MAX_CORPO, true],
-    ["Multipart/Form-Data; boundary=x", MAX_CORPO + 1, false],
+    ["application/json", MAX_JSON + 1, true],
+    ["Multipart/Form-Data; boundary=x", MAX_CORPO + 1, true],
+    ["multipart/form-data; boundary=x", MAX_DESCARTE, true],
+    ["multipart/form-data; boundary=x", MAX_DESCARTE + 1, false], // isto não é celular da equipe
   ];
-  for (const [tipo, tamanho, le] of casos) {
-    let leu = false;
+  for (const [tipo, tamanho, ateOFim] of casos) {
+    let falta = tamanho;
+    const read = async () => {
+      if (!falta) return { done: true };
+      const value = pedaco.subarray(0, Math.min(falta, pedaco.length));
+      falta -= value.length;
+      return { done: false, value };
+    };
     const req = {
       method: "POST",
       headers: new Headers({ "content-type": tipo, "content-length": String(tamanho) }),
-      body: { getReader: () => ({ read: async () => ((leu = true), { done: true }) }) },
+      body: { getReader: () => ({ read }) },
     } as unknown as Request;
-    const r = await recusaDe(req);
-    assert.equal(leu, le, `${tipo} ${tamanho}`);
-    recusou(r, le ? 400 : 413, le ? "PEDIDO" : "TAMANHO");
+    recusou(await recusaDe(req), 413, "TAMANHO");
+    assert.equal(falta, ateOFim ? 0 : tamanho, `${tipo} ${tamanho}`);
   }
 });
 
@@ -1056,14 +1063,14 @@ test("lerPedido: sem o cabeçalho, mede o que chegou", async () => {
   recusou(await recusaDe(semTamanho("application/json", MAX_JSON + 1)), 413, "TAMANHO");
   const multipart = "multipart/form-data; boundary=x";
   recusou(await recusaDe(semTamanho(multipart, MAX_CORPO + 1)), 413, "TAMANHO");
-  // quem manda sem parar é cortado logo depois do teto
+  // quem manda sem parar é cortado
   const pedaco = new Uint8Array(64 * 1024);
   let mandou = 0;
   const semFim = new ReadableStream({
     pull: (c) => (c.enqueue(pedaco), void (mandou += pedaco.length)),
   });
   recusou(await recusaDe(emFluxo("application/json", semFim)), 413, "TAMANHO");
-  assert.ok(mandou <= MAX_JSON + 4 * pedaco.length, `leu ${mandou}`);
+  assert.ok(mandou <= MAX_DESCARTE + 4 * pedaco.length, `leu ${mandou}`);
   // a foto de 2 MB cabe, com os campos em volta
   const foto = bytesDe([0xff, 0xd8, 0xff], MAX_ARQUIVO);
   const campos = { acao: "ler_foto", tipo: "km" };
