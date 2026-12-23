@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { X, Package } from "lucide-react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function ReservaMateriaisModal({
   open,
@@ -68,7 +69,7 @@ export default function ReservaMateriaisModal({
             projeto_nome: projeto?.nome,
             quantidade_reservada: saldo.quantidade_disponivel,
             unidade: saldo.unidade,
-            data_reserva: new Date().toISOString().split("T")[0],
+            data_reserva: hojeLocalISO(),
             data_necessidade: dataNecessidade || null,
             solicitante_id: user?.id,
             solicitante_nome: user?.full_name,

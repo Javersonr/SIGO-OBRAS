@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/table";
 import { Plus, Edit, Trash2, PackageCheck } from "lucide-react";
 import { toast } from "sonner";
-import { format } from "date-fns";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 import { cn } from "@/lib/utils";
 import InspecaoCaminhaoCampoModal from "@/components/ferramental/InspecaoCaminhaoCampoModal";
 import SolicitarEntregaCaminhaoModal from "@/components/seguranca/SolicitarEntregaCaminhaoModal";
@@ -219,7 +219,7 @@ export default function CaminhoesTab({
                     inspecoesCaminhao.map((insp) => (
                       <TableRow key={insp.id}>
                         <TableCell className="font-medium">
-                          {format(new Date(insp.data_inspecao + "T00:00:00"), "dd/MM/yyyy")}
+                          {formatarDataBR(insp.data_inspecao)}
                         </TableCell>
                         <TableCell className="font-mono text-sm">{insp.placa}</TableCell>
                         <TableCell>{insp.modelo || "-"}</TableCell>
@@ -239,9 +239,7 @@ export default function CaminhoesTab({
                           </Badge>
                         </TableCell>
                         <TableCell className="text-sm">
-                          {insp.proxima_inspecao
-                            ? format(new Date(insp.proxima_inspecao + "T00:00:00"), "dd/MM/yyyy")
-                            : "-"}
+                          {formatarDataBR(insp.proxima_inspecao)}
                         </TableCell>
                       </TableRow>
                     ))

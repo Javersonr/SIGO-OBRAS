@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FileText, Download, ChevronDown, BarChart3, TrendingUp, Layers } from "lucide-react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function RelatoriosOrcamento({
   orcamentoItens = [],
@@ -356,7 +357,7 @@ export default function RelatoriosOrcamento({
     doc.setFont(undefined, "bold");
     doc.text(`TOTAL GERAL: ${formatCurrency(total)}`, 14, y);
 
-    doc.save(`relatorio_sintetico_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`relatorio_sintetico_${hojeLocalISO()}.pdf`);
   };
 
   const exportarPDFAnalitico = async () => {
@@ -421,7 +422,7 @@ export default function RelatoriosOrcamento({
       y
     );
 
-    doc.save(`relatorio_analitico_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`relatorio_analitico_${hojeLocalISO()}.pdf`);
   };
 
   const exportarPDFCurvaABC = async () => {
@@ -478,7 +479,7 @@ export default function RelatoriosOrcamento({
       y += 6;
     });
 
-    doc.save(`curva_abc_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`curva_abc_${hojeLocalISO()}.pdf`);
   };
 
   return (

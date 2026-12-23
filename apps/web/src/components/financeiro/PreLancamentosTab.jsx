@@ -36,6 +36,7 @@ import PreLancamentosAReconciliar from "./PreLancamentosAReconciliar";
 import HistoricoFechamentosCaixa from "./HistoricoFechamentosCaixa";
 import { useOfflineSync } from "./hooks/useOfflineSync";
 import { escaparHtml } from "@/lib/html-seguro";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function PreLancamentosTab({
   empresaAtiva,
@@ -383,8 +384,8 @@ export default function PreLancamentosTab({
               centro_custo_id: centro?.id || null,
               centro_custo_nome: centro?.nome || nomeCentro,
               valor: parseFloat(row.Valor) || 0,
-              data_vencimento: row["Data Vencimento"] || new Date().toISOString().split("T")[0],
-              data: row["Data Competência"] || new Date().toISOString().split("T")[0],
+              data_vencimento: row["Data Vencimento"] || hojeLocalISO(),
+              data: row["Data Competência"] || hojeLocalISO(),
               observacoes: row["Observações"] || null,
             });
             importadas++;

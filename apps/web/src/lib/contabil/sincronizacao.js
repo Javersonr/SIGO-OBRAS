@@ -38,6 +38,7 @@ function historicoDe(evento) {
       despesa: "Pagamento",
       receita: "Recebimento",
       transferencia: "Transferência",
+      imposto_retido: "Imposto retido pelo cliente",
       nota_recebida: "Nota recebida",
       nota_emitida: "Nota emitida",
     }[evento.tipo] || "Lançamento";

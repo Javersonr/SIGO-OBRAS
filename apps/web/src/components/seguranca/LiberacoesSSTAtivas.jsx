@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { ShieldCheck, ShieldOff, Loader2, AlertTriangle } from "lucide-react";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const PODE_REVOGAR = ["Admin", "Admin Holding", "Gestor"];
 
@@ -106,7 +107,7 @@ export default function LiberacoesSSTAtivas({ empresaAtiva, perfil }) {
     }
   };
 
-  const hoje = new Date().toISOString().slice(0, 10);
+  const hoje = hojeLocalISO();
 
   return (
     <Card className="p-4">

@@ -56,6 +56,7 @@ import {
 } from "@/components/oportunidades/oportunidade-form";
 import { pastaParaGravar } from "@/lib/pastas-arquivo";
 import { arquivaAoMudarPara, descricaoArquivadaAoGanhar } from "@/lib/oportunidade-ganho";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 // Campos de texto da licitação (orgao já existia; os demais vêm da 0111).
 const CAMPOS_LICITACAO_TEXTO = [
@@ -1019,7 +1020,7 @@ export default function Oportunidades() {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `oportunidades_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `oportunidades_${hojeLocalISO()}.csv`;
     link.click();
   };
 

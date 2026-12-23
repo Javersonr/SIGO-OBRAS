@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Calendar, Clock, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
-import { dataPorExtenso } from "@/lib/data-calendario";
+import { dataPorExtenso, diaCalendario } from "@/lib/data-calendario";
 
 export default function AgendarManutencaoModal({ open, onOpenChange, ferramenta, onSave }) {
   const { empresaAtiva } = useEmpresa();
@@ -24,7 +24,7 @@ export default function AgendarManutencaoModal({ open, onOpenChange, ferramenta,
     const hoje = new Date();
     const proxData = new Date(hoje);
     proxData.setDate(proxData.getDate() + parseInt(intervalo));
-    setProximaData(proxData.toISOString().split("T")[0]);
+    setProximaData(diaCalendario(proxData));
   };
 
   const handleSalvar = async () => {

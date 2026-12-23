@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FileDown, FileSpreadsheet } from "lucide-react";
 import { calcularBalanco } from "@/lib/relatorios-financeiros";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function BalancoPatrimonial({
   transacoes,
@@ -59,7 +60,7 @@ export default function BalancoPatrimonial({
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `balanco_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `balanco_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -107,7 +108,7 @@ export default function BalancoPatrimonial({
     y += 2;
     linha("TOTAL DO PASSIVO + PL", passivoTotal, { negrito: true });
 
-    doc.save(`balanco_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`balanco_${hojeLocalISO()}.pdf`);
   };
 
   const LinhaBalanco = ({ label, valor, destaque = false, negrito = false, identacao = 0 }) => (

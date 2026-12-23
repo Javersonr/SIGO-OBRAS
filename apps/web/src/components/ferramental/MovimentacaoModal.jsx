@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 function CampoObrigatorioRow({
   campo,
@@ -125,7 +126,7 @@ export default function MovimentacaoModal({ open, onClose, empresaAtiva, onSave,
     funcionario_nome: "",
     projeto_id: "",
     projeto_nome: "",
-    data_movimentacao: new Date().toISOString().split("T")[0],
+    data_movimentacao: hojeLocalISO(),
     data_prevista_devolucao: "",
     motivo_manutencao: "",
     motivo_baixa: "",
@@ -572,7 +573,7 @@ export default function MovimentacaoModal({ open, onClose, empresaAtiva, onSave,
       funcionario_nome: "",
       projeto_id: "",
       projeto_nome: "",
-      data_movimentacao: new Date().toISOString().split("T")[0],
+      data_movimentacao: hojeLocalISO(),
       data_prevista_devolucao: "",
       motivo_manutencao: "",
       motivo_baixa: "",
@@ -642,10 +643,7 @@ export default function MovimentacaoModal({ open, onClose, empresaAtiva, onSave,
       const ws = xlsx.utils.json_to_sheet(dados);
       const wb = xlsx.utils.book_new();
       xlsx.utils.book_append_sheet(wb, ws, "Ferramentas");
-      xlsx.writeFile(
-        wb,
-        `ferramentas_${form.tipo_movimentacao}_${new Date().toISOString().split("T")[0]}.xlsx`
-      );
+      xlsx.writeFile(wb, `ferramentas_${form.tipo_movimentacao}_${hojeLocalISO()}.xlsx`);
       toast.success("Exportação concluída");
     } catch (error) {
       console.error("Erro ao exportar:", error);
@@ -680,7 +678,7 @@ export default function MovimentacaoModal({ open, onClose, empresaAtiva, onSave,
         doc.text(Number(f.valor_unitario).toFixed(2), 170, y);
         y += 8;
       });
-      doc.save(`ferramentas_${new Date().toISOString().split("T")[0]}.pdf`);
+      doc.save(`ferramentas_${hojeLocalISO()}.pdf`);
       toast.success("Exportação PDF concluída");
     } catch (error) {
       console.error("Erro ao exportar PDF:", error);

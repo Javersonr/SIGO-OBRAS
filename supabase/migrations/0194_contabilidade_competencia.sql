@@ -5,6 +5,8 @@
 --   * recebimento sem nota: a pessoa diz se é de nota anterior à abertura ou receita nova;
 --   * nota que não é compra nem venda (remessa, devolução) pode ficar de fora;
 --   * saldos de abertura: só uma abertura valendo, e dá para desfazer (com motivo);
+--   * despesa ou receita parcelada: um evento por parcela paga (igual ao extrato, 0155);
+--   * imposto retido pelo cliente: baixa Clientes, sem passar pelo banco;
 --   * corrige o índice do vínculo pagamento x nota: era parcial, e o ON CONFLICT da tela
 --     não conseguia usá-lo (erro 42P10 ao aceitar uma nota).
 -- Não altera dados nem tabelas do Financeiro. Idempotente.
@@ -15,7 +17,8 @@ begin;
 alter table public.contabil_plano_conta drop constraint if exists contabil_plano_conta_funcao_check;
 alter table public.contabil_plano_conta add constraint contabil_plano_conta_funcao_check
   check (funcao in ('pendente_documentacao','despesa_a_classificar','receita_a_classificar',
-    'disponivel_a_classificar','fornecedores','clientes','recebimento_a_identificar'));
+    'disponivel_a_classificar','fornecedores','clientes','recebimento_a_identificar',
+    'inss_retido','iss_retido'));
 
 -- 2. Nota fiscal como evento --------------------------------------------------------------
 alter table public.contabil_evento drop constraint if exists contabil_evento_origem_check;
@@ -23,7 +26,88 @@ alter table public.contabil_evento add constraint contabil_evento_origem_check
   check (origem in ('sigo_financeiro','sigo_transferencia','sigo_nota','importacao','manual'));
 alter table public.contabil_evento drop constraint if exists contabil_evento_tipo_check;
 alter table public.contabil_evento add constraint contabil_evento_tipo_check
-  check (tipo in ('despesa','receita','transferencia','nota_recebida','nota_emitida'));
+  check (tipo in ('despesa','receita','transferencia','nota_recebida','nota_emitida','imposto_retido'));
+
+-- 2b. Parcela: 0 = transação inteira; n = parcela n, paga na sua própria data -------------
+alter table public.contabil_evento
+  add column if not exists origem_parcela integer not null default 0 check (origem_parcela >= 0);
+drop index if exists public.contabil_evento_origem_uq;
+create unique index contabil_evento_origem_uq
+  on public.contabil_evento(empresa_id, origem, origem_id, origem_parcela);
+
+create or replace function public.contabil_gravar_lancamentos(p_empresa_id uuid, p_itens jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_item jsonb; v_ev jsonb; v_lan jsonb;
+  v_evento_id uuid; v_lanc_id uuid;
+  v_lancados integer := 0; v_estornos integer := 0; v_eventos integer := 0;
+  v_tipo text;
+begin
+  perform public.exigir_empresa_do_chamador(p_empresa_id, 'lançamento contábil');
+  if jsonb_typeof(p_itens) is distinct from 'array' then
+    raise exception 'Itens inválidos' using errcode = '22023';
+  end if;
+
+  for v_item in select * from jsonb_array_elements(p_itens) loop
+    v_ev := v_item -> 'evento';
+    v_evento_id := null;
+
+    if jsonb_typeof(v_ev) = 'object' then
+      insert into public.contabil_evento (empresa_id, origem, origem_id, origem_parcela, tipo, valor, data,
+        conta_financeira_id, conta_destino_id, categoria_id, centro_custo_id, projeto_id,
+        contraparte_cnpj, contraparte_nome, descricao, situacao_documento, removido, created_by)
+      values (p_empresa_id, v_ev->>'origem', (v_ev->>'origem_id')::uuid,
+        coalesce(nullif(v_ev->>'origem_parcela','')::integer, 0), v_ev->>'tipo',
+        (v_ev->>'valor')::numeric, (v_ev->>'data')::date,
+        nullif(v_ev->>'conta_financeira_id','')::uuid, nullif(v_ev->>'conta_destino_id','')::uuid,
+        nullif(v_ev->>'categoria_id','')::uuid, nullif(v_ev->>'centro_custo_id','')::uuid,
+        nullif(v_ev->>'projeto_id','')::uuid,
+        nullif(v_ev->>'contraparte_cnpj',''), nullif(v_ev->>'contraparte_nome',''),
+        nullif(v_ev->>'descricao',''),
+        coalesce(nullif(v_ev->>'situacao_documento',''), 'sem_documento'),
+        coalesce((v_ev->>'removido')::boolean, false), auth.uid())
+      on conflict (empresa_id, origem, origem_id, origem_parcela) do update set
+        tipo = excluded.tipo, valor = excluded.valor, data = excluded.data,
+        conta_financeira_id = excluded.conta_financeira_id,
+        conta_destino_id = excluded.conta_destino_id,
+        categoria_id = excluded.categoria_id, centro_custo_id = excluded.centro_custo_id,
+        projeto_id = excluded.projeto_id, contraparte_cnpj = excluded.contraparte_cnpj,
+        contraparte_nome = excluded.contraparte_nome, descricao = excluded.descricao,
+        situacao_documento = excluded.situacao_documento, removido = excluded.removido
+      returning id into v_evento_id;
+      v_eventos := v_eventos + 1;
+    end if;
+
+    if coalesce((v_item->>'estornar_anteriores')::boolean, false) and v_evento_id is not null then
+      v_estornos := v_estornos + public._contabil_estornar_evento(
+        p_empresa_id, v_evento_id, nullif(v_item->>'data_ajuste','')::date);
+    end if;
+
+    v_lan := v_item -> 'lancamento';
+    if jsonb_typeof(v_lan) = 'object' then
+      v_tipo := coalesce(nullif(v_lan->>'tipo',''), 'normal');
+      if v_tipo not in ('normal','abertura','ajuste') then
+        raise exception 'Tipo de lançamento inválido: %', v_tipo using errcode = '22023';
+      end if;
+      insert into public.contabil_lancamento (empresa_id, data, historico, tipo, evento_id, created_by)
+      values (p_empresa_id, (v_lan->>'data')::date,
+              coalesce(nullif(btrim(v_lan->>'historico'),''), 'Lançamento'), v_tipo, v_evento_id, auth.uid())
+      returning id into v_lanc_id;
+
+      insert into public.contabil_partida (empresa_id, lancamento_id, conta_id, natureza, valor, centro_custo_id, projeto_id)
+      select p_empresa_id, v_lanc_id, (p->>'conta_id')::uuid, p->>'natureza', (p->>'valor')::numeric,
+             nullif(p->>'centro_custo_id','')::uuid, nullif(p->>'projeto_id','')::uuid
+        from jsonb_array_elements(coalesce(v_lan->'partidas', '[]'::jsonb)) p;
+      v_lancados := v_lancados + 1;
+    end if;
+  end loop;
+
+  -- confere já os fechamentos (em vez de só no commit), para a mensagem sair daqui
+  set constraints public.contabil_lancamento_fecha immediate;
+  set constraints public.contabil_lancamento_fecha deferred;
+
+  return jsonb_build_object('eventos', v_eventos, 'lancamentos', v_lancados, 'estornos', v_estornos);
+end $$;
 
 -- 3. Recebimento sem nota: de onde veio ---------------------------------------------------
 -- Antes, recebimento "não exigia documento" por padrão, e a tela gravava isso ao ligar a
@@ -197,7 +281,8 @@ begin
   foreach f in array array[
     'contabil_definir_recebimento(uuid, uuid, text)',
     'contabil_desfazer_abertura(uuid, text)',
-    'contabil_fechar_periodo(uuid, date)'
+    'contabil_fechar_periodo(uuid, date)',
+    'contabil_gravar_lancamentos(uuid, jsonb)'
   ] loop
     execute format('revoke all on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated, service_role', f);

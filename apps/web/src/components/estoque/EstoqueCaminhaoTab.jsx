@@ -21,6 +21,7 @@ import JSZip from "jszip";
 import { saveAs } from "file-saver";
 import MovimentacaoModal from "@/components/ferramental/MovimentacaoModal";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 const STATUS_COLORS = {
   Disponível: "bg-green-100 text-green-700",
@@ -125,7 +126,7 @@ export default function EstoqueCaminhaoTab({
       return;
     }
     const zipBlob = await zip.generateAsync({ type: "blob" });
-    saveAs(zipBlob, `laudos_${caminhao.placa}_${new Date().toISOString().split("T")[0]}.zip`);
+    saveAs(zipBlob, `laudos_${caminhao.placa}_${hojeLocalISO()}.zip`);
     const faltaram = ferrs.length - incluidos;
     if (faltaram > 0) {
       toast.warning(`ZIP gerado. ${faltaram} laudo(s) indisponível(is) ficaram de fora.`);

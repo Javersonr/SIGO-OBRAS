@@ -104,16 +104,18 @@ export function casarRecebimentos(receitas, emitidas, vinculos = []) {
 // mais a transação a que o Financeiro ligou a nota (sem contar a mesma duas vezes).
 // vinculos: [{ nota_id, valor, origem_id }]; transacaoPorId: Map(id -> { valor })
 export function consumoDasNotas(notas, vinculos, transacaoPorId) {
-  const explicitos = new Set(vinculos.map((v) => `${v.nota_id}:${v.origem_id}`));
   const consumo = vinculos.filter((v) => v.nota_id);
+  const explicito = new Map();
+  for (const v of consumo) {
+    const k = `${v.nota_id}:${v.origem_id}`;
+    explicito.set(k, (explicito.get(k) || 0) + centavos(v.valor));
+  }
   for (const n of notas) {
     const tx = n.transacao_id ? transacaoPorId.get(n.transacao_id) : null;
-    if (!tx || explicitos.has(`${n.id}:${tx.id}`)) continue;
-    consumo.push({
-      nota_id: n.id,
-      valor: Math.min(Number(tx.valor), Number(n.valor_total)),
-      origem_id: tx.id,
-    });
+    if (!tx) continue;
+    const total = Math.min(centavos(Math.abs(tx.valor)), centavos(n.valor_total));
+    const resto = total - (explicito.get(`${n.id}:${tx.id}`) || 0);
+    if (resto > 0) consumo.push({ nota_id: n.id, valor: resto / 100, origem_id: tx.id });
   }
   return consumo;
 }

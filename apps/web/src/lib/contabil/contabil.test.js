@@ -3,7 +3,9 @@ import {
   centavos,
   reais,
   diasEntre,
-  eventoDeTransacao,
+  chaveDoEvento,
+  eventosDeTransacao,
+  pagamentosDaTransacao,
   eventoDeTransferencia,
   eventoMudou,
   situacaoDocumento,
@@ -184,16 +186,47 @@ describe("porta de entrada", () => {
     fornecedor_nome: "Loja",
   };
   it("só contabiliza o que foi realizado", () => {
-    expect(eventoDeTransacao({ ...tx, status: "Previsto" })).toBeNull();
-    expect(eventoDeTransacao({ ...tx, status: "Cancelado" })).toBeNull();
-    expect(eventoDeTransacao({ ...tx, deleted_at: "2026-03-06" })).toBeNull();
-    expect(eventoDeTransacao({ ...tx, valor: 0 })).toBeNull();
+    expect(eventosDeTransacao({ ...tx, status: "Previsto" })).toEqual([]);
+    expect(eventosDeTransacao({ ...tx, status: "Cancelado" })).toEqual([]);
+    expect(eventosDeTransacao({ ...tx, deleted_at: "2026-03-06" })).toEqual([]);
+    expect(eventosDeTransacao({ ...tx, valor: 0 })).toEqual([]);
   });
   it("usa a data do pagamento e o CNPJ do fornecedor", () => {
-    const e = eventoDeTransacao(tx, { cnpjPorFornecedor: new Map([["f1", "11.222.333/0001-81"]]) });
+    const [e] = eventosDeTransacao(tx, {
+      cnpjPorFornecedor: new Map([["f1", "11.222.333/0001-81"]]),
+    });
     expect(e.data).toBe("2026-03-05");
     expect(e.tipo).toBe("despesa");
     expect(e.contraparte_cnpj).toBe(CNPJ_A);
+  });
+  it("aceita todas as grafias que o Financeiro grava", () => {
+    for (const status of ["pago", "Pago", "realizado", " PAGO "])
+      expect(eventosDeTransacao({ ...tx, status, tipo: "despesa" })[0].tipo).toBe("despesa");
+    for (const status of ["pendente", "em_aberto", "atrasado", "agendado", null])
+      expect(eventosDeTransacao({ ...tx, status })).toEqual([]);
+  });
+  it("data: pagamento, depois vencimento, depois lançamento (igual ao extrato)", () => {
+    const sem = { ...tx, data_pagamento: null };
+    expect(pagamentosDaTransacao({ ...sem, data_vencimento: "2026-03-20" })[0].data).toBe(
+      "2026-03-20"
+    );
+    expect(pagamentosDaTransacao(sem)[0].data).toBe("2026-03-01");
+  });
+  it("parcelada: só as parcelas pagas, cada uma na sua data", () => {
+    const parcelas = [
+      { valor: "1.250,50", status: "pago", data_pagamento: "2026-03-10" },
+      { valor: 100, status: "Pago", data_vencimento: "2026-04-10" },
+      { valor: 100, status: "pendente", data_vencimento: "2026-05-10" },
+    ];
+    const esperado = [
+      { parcela: 1, valor: 1250.5, data: "2026-03-10" },
+      { parcela: 2, valor: 100, data: "2026-04-10" },
+    ];
+    const p = { ...tx, status: "pendente", parcelado: true };
+    expect(pagamentosDaTransacao({ ...p, parcelas })).toEqual(esperado);
+    expect(pagamentosDaTransacao({ ...p, parcelas: JSON.stringify(parcelas) })).toEqual(esperado);
+    const chaves = eventosDeTransacao({ ...p, parcelas }).map(chaveDoEvento);
+    expect(chaves).toEqual(["sigo_financeiro:t1:p1", "sigo_financeiro:t1:p2"]);
   });
   it("transferência vira evento com origem e destino", () => {
     const e = eventoDeTransferencia({

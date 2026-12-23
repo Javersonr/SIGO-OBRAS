@@ -362,7 +362,7 @@ export default function ReceitasTab({
     ];
     ws["!cols"] = wscols;
 
-    XLSX.writeFile(wb, `Receitas_${new Date().toISOString().split("T")[0]}.xlsx`);
+    XLSX.writeFile(wb, `Receitas_${hojeLocalISO()}.xlsx`);
 
     setTimeout(() => {
       setImportacao({ ativo: false, total: 0, processados: 0, erros: 0 });
@@ -1790,9 +1790,7 @@ export default function ReceitasTab({
                                 const novasParcelas = [...parcelas];
                                 novasParcelas[index].status = v;
                                 if (v === "pago" && !novasParcelas[index].data_pagamento) {
-                                  novasParcelas[index].data_pagamento = new Date()
-                                    .toISOString()
-                                    .split("T")[0];
+                                  novasParcelas[index].data_pagamento = hojeLocalISO();
                                 }
                                 setParcelas(novasParcelas);
                               }}

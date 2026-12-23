@@ -6,6 +6,7 @@ import { sigo, supabase } from "@/api/sigoClient";
 import { toast } from "sonner";
 import { Loader2, Plus, Receipt, TrendingUp, TrendingDown, FileText, FileDown } from "lucide-react";
 import { gerarBoletimMedicaoPDF } from "./boletimMedicaoPdf";
+import { diaCalendario, hojeLocalISO } from "@/lib/data-calendario";
 
 const fmtBRL = (v) =>
   (parseFloat(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -30,7 +31,7 @@ export default function MedicoesTab({ projeto, empresaAtiva, podeEditar = true }
   const [showConfig, setShowConfig] = useState(false);
 
   const [form, setForm] = useState({
-    competencia: new Date().toISOString().slice(0, 7), // yyyy-MM
+    competencia: hojeLocalISO().slice(0, 7), // yyyy-MM
     percentual_fisico: "",
     valor_medido: "",
     observacoes: "",
@@ -116,7 +117,7 @@ export default function MedicoesTab({ projeto, empresaAtiva, podeEditar = true }
       `Faturar a Medição #${med.numero} (${fmtBRL(med.valor_medido)}).\n` +
         `Retenção: ${med.retencao_percentual || 0}%.\n\n` +
         "Data de vencimento da fatura (AAAA-MM-DD):",
-      new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+      diaCalendario(new Date(Date.now() + 30 * 86400000))
     );
     if (!venc) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(venc)) {

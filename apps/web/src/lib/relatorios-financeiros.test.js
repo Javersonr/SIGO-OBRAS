@@ -19,6 +19,9 @@ import {
   contaDisponivel,
   despesasPagas,
   despesasPorMes,
+  apurarResultados,
+  resumoFinanceiro,
+  resultadoDaOportunidade,
 } from "./relatorios-financeiros";
 
 // Medição de R$ 1.000 com ISS 5% e INSS 11%: a RPC lança a Receita LÍQUIDA
@@ -457,5 +460,113 @@ describe("Evolução de Despesas: despesas pagas por mês", () => {
       ["dez. de 2026", 100],
       ["jan. de 2027", 25],
     ]);
+  });
+});
+
+describe("apurarResultados (aba Apuração de Resultados)", () => {
+  const lancamentos = [
+    ...MEDICAO.map((t) => ({ ...t, data: "2026-12-10", categoria_nome: "Medição" })),
+    { tipo: "receita", status: "pago", data: "2026-12-01", valor: 200, categoria_nome: "Serviço" },
+    { tipo: "despesa", status: "Realizado", data: "2026-12-31", valor: 300, categoria_id: "c1" },
+    { tipo: "Despesa", status: "Pago", data: "2026-12-15", valor: 100, numero_documento: "9" },
+    { tipo: "Despesa", status: "em_aberto", data: "2026-12-15", valor: 999 }, // não pago
+    { tipo: "Receita", status: "Cancelado", data: "2026-12-15", valor: 999 }, // cancelada
+  ];
+
+  it("conta receita e despesa pagas com qualquer grafia (antes só 'receita'/'despesa'/'pago' minúsculos)", () => {
+    const r = apurarResultados(lancamentos);
+    expect(r.receitas.total).toBe(1040);
+    expect(r.receitas.lista).toHaveLength(2);
+    expect(r.despesas.total).toBe(400);
+    expect(r.despesas.lista).toHaveLength(2);
+    expect(r.resultado).toBe(640);
+    expect(r.margem).toBeCloseTo((640 / 1040) * 100, 6);
+  });
+
+  it("ISS/INSS retidos na medição não são descontados de novo: a receita já vem líquida (mesmo critério da DRE)", () => {
+    const pagas = lancamentos.filter((t) => t.status !== "em_aberto");
+    expect(apurarResultados(lancamentos).resultado).toBe(calcularDRE(pagas).resultadoAntesIR);
+  });
+
+  it("agrupa por categoria, com 'Sem categoria' para o que não tem", () => {
+    const r = apurarResultados(lancamentos);
+    expect(r.receitas.porCategoria).toEqual({ Medição: 840, Serviço: 200 });
+    expect(r.despesas.porCategoria).toEqual({ "Sem categoria": 400 });
+  });
+
+  it("filtra por regime contábil, categoria e período com o primeiro e o último dia inteiros", () => {
+    expect(apurarResultados(lancamentos, { versao: "contabil" }).despesas.total).toBe(100);
+    expect(apurarResultados(lancamentos, { categoriaId: "c1" }).despesas.total).toBe(300);
+    const dezembro = apurarResultados(lancamentos, {
+      dataInicio: "2026-12-01",
+      dataFim: "2026-12-31",
+    });
+    expect([dezembro.receitas.total, dezembro.despesas.total]).toEqual([1040, 400]);
+    const meio = apurarResultados(lancamentos, { dataInicio: "2026-12-02", dataFim: "2026-12-30" });
+    expect([meio.receitas.total, meio.despesas.total]).toEqual([840, 100]);
+  });
+
+  it("sem receita a margem é zero, não NaN", () => {
+    expect(apurarResultados([]).margem).toBe(0);
+  });
+});
+
+describe("resumoFinanceiro (aba Resumo do Financeiro)", () => {
+  const hoje = "2026-12-21";
+  const lancamentos = [
+    { tipo: "Receita", status: "em_aberto", data_vencimento: "2026-12-20", valor: 100 }, // vencida
+    { tipo: "receita", status: "Pendente", data_vencimento: "2026-12-21", valor: 50 }, // vence hoje
+    { tipo: "Receita", status: "Pago", valor: 300 },
+    { tipo: "Despesa", status: "atrasado", data_vencimento: "2026-12-01", valor: 40 },
+    { tipo: "despesa", status: "Realizado", valor: 70 },
+    { tipo: "Despesa", status: "Cancelado", valor: 999 },
+  ];
+
+  it("soma em aberto, vencido e pago com qualquer grafia; quem vence hoje ainda não venceu", () => {
+    const r = resumoFinanceiro(lancamentos, hoje);
+    expect([r.receitasEmAberto, r.receitasVencidas, r.receitasRecebidas]).toEqual([150, 100, 300]);
+    expect([r.despesasEmAberto, r.despesasVencidas, r.despesasPagas]).toEqual([40, 40, 70]);
+    expect(r.contagens).toEqual({
+      receitasEmAbertoCount: 2,
+      receitasVencidasCount: 1,
+      receitasRecebidasCount: 1,
+      despesasEmAbertoCount: 1,
+      despesasVencidasCount: 1,
+      despesasPagasCount: 1,
+    });
+  });
+
+  it("ISS/INSS retidos na medição não entram no pago: a receita já vem líquida deles", () => {
+    const r = resumoFinanceiro(MEDICAO, hoje);
+    expect([r.receitasRecebidas, r.despesasPagas]).toEqual([840, 0]);
+    expect(r.contagens.despesasPagasCount).toBe(0);
+  });
+});
+
+describe("resultadoDaOportunidade (aba Resultados da obra/oportunidade)", () => {
+  it("conta 'Receita'/'Despesa'/'Pago' e não desconta de novo o imposto retido na medição", () => {
+    const r = resultadoDaOportunidade([
+      ...MEDICAO,
+      { tipo: "despesa", status: "pago", valor: 300 },
+      { tipo: "Despesa", status: "em_aberto", valor: 200 },
+      { tipo: "Receita", status: "Pendente", valor: 500 },
+    ]);
+    expect(r).toEqual({
+      totalReceitas: 840,
+      totalReceitasPrevistas: 1340,
+      totalDespesas: 300,
+      totalDespesasPrevistas: 500,
+    });
+  });
+
+  it("cancelado e pré-lançamento não entram no previsto", () => {
+    const r = resultadoDaOportunidade([
+      { tipo: "Despesa", status: "atrasado", valor: 200 },
+      { tipo: "Despesa", status: "pre_lancamento", valor: 310 },
+      { tipo: "despesa", status: "Cancelado", valor: 999 },
+      { tipo: "Receita", status: "cancelado", valor: 999 },
+    ]);
+    expect(r.totalDespesasPrevistas).toBe(200);
+    expect(r.totalReceitasPrevistas).toBe(0);
   });
 });

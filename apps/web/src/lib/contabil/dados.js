@@ -2,9 +2,16 @@
 // backend; todo cálculo fica nas funções puras ao lado.
 
 import { sigo, supabase } from "@/api/sigoClient";
+import { hojeLocalISO } from "@/lib/data-calendario";
 import { montarDesejados, resumoDoMes, exigirLigacaoDosAnexos, soTemAnexo } from "./montagem";
 import { planejarSincronizacao } from "./sincronizacao";
-import { chaveDoEvento, ORIGEM_TRANSACAO } from "./eventos";
+import {
+  chaveDoEvento,
+  eventosDeTransacao,
+  ORIGEM_TRANSACAO,
+  tipoDaTransacao,
+  transacaoCancelada,
+} from "./eventos";
 import {
   ORIGEM_NOTA,
   TIPOS_DE_NOTA,
@@ -164,18 +171,26 @@ export async function carregarBase(empresaId) {
 export async function carregarMes(empresaId, mes, base) {
   const { inicio, fim } = limitesDoMes(mes);
 
-  const [transacoes, transferencias] = await Promise.all([
+  const doMes = (d) => {
+    const v = String(d || "").slice(0, 10);
+    return v >= inicio && v <= fim;
+  };
+
+  const [candidatas, transferencias] = await Promise.all([
     tudo(() =>
       supabase
         .from("transacao_financeira")
         .select(
-          "id,tipo,status,valor,data,data_pagamento,conta_id,categoria_id,centro_custo_id,projeto_id,fornecedor_id,fornecedor_nome,cliente_id,cliente_nome,descricao,numero_documento,deleted_at"
+          "id,tipo,status,valor,data,data_pagamento,conta_id,categoria_id,centro_custo_id,projeto_id,fornecedor_id,fornecedor_nome,cliente_id,cliente_nome,descricao,numero_documento,data_vencimento,parcelado,parcelas,referencia_tipo,chave_nfe,deleted_at"
         )
         .eq("empresa_id", empresaId)
-        .eq("status", "Realizado")
         .is("deleted_at", null)
+        // a situação (Pago, pago, Realizado) e as parcelas são conferidas em pagamentosDaTransacao
         .or(
-          `and(data_pagamento.gte.${inicio},data_pagamento.lte.${fim}),and(data_pagamento.is.null,data.gte.${inicio},data.lte.${fim})`
+          ["data_pagamento", "data_vencimento", "data"]
+            .map((c) => `and(${c}.gte.${inicio},${c}.lte.${fim})`)
+            .concat("parcelado.is.true")
+            .join(",")
         )
         .order("id")
     ),
@@ -191,6 +206,7 @@ export async function carregarMes(empresaId, mes, base) {
     ),
   ]);
 
+  const transacoes = candidatas.filter((t) => eventosDeTransacao(t).some((e) => doMes(e.data)));
   const idsTx = transacoes.map((t) => t.id);
   const idsFornecedor = [...new Set(transacoes.map((t) => t.fornecedor_id).filter(Boolean))];
   const idsCliente = [...new Set(transacoes.map((t) => t.cliente_id).filter(Boolean))];
@@ -224,10 +240,35 @@ export async function carregarMes(empresaId, mes, base) {
     ]
   );
 
-  const noMes = (n) => {
-    const d = String(n.data_emissao || "").slice(0, 10);
-    return d >= inicio && d <= fim;
-  };
+  const noMes = (n) => doMes(n.data_emissao);
+  // Despesa criada pelo XML: a chave da NF-e liga a nota à transação
+  const chaves = (lista) => [...new Set(lista.map((x) => x.chave_nfe).filter(Boolean))];
+  const [txPorChave, notasPorChave] = await Promise.all([
+    porIds(
+      "transacao_financeira",
+      "chave_nfe",
+      chaves(notasJanela.filter((n) => !n.transacao_id)),
+      "id,chave_nfe,empresa_id,deleted_at"
+    ),
+    porIds("nota_fiscal_eletronica", "chave_nfe", chaves(transacoes), `${COLUNAS_NOTA},empresa_id`),
+  ]);
+  const idTxDaChave = new Map(
+    [...txPorChave.filter((t) => t.empresa_id === empresaId && !t.deleted_at), ...transacoes]
+      .filter((t) => t.chave_nfe)
+      .map((t) => [t.chave_nfe, t.id])
+  );
+  const notasDaChave = notasPorChave.filter((n) => n.empresa_id === empresaId && !n.deleted_at);
+  for (const n of [...notasJanela, ...notasDaChave]) {
+    if (!n.transacao_id) n.transacao_id = idTxDaChave.get(n.chave_nfe) ?? null;
+  }
+  const idsDoMes = new Set(idsTx);
+  const notasLigadas = [
+    ...new Map(
+      [...notasDasTx, ...notasDaChave, ...notasJanela]
+        .filter((n) => idsDoMes.has(n.transacao_id))
+        .map((n) => [n.id, n])
+    ).values(),
+  ];
   const notasDoMes = notasJanela.filter(noMes);
   // eventos que mudaram de mês também precisam ser vistos aqui
   const eventosPorOrigem = await porIds("contabil_evento", "origem_id", [
@@ -235,8 +276,22 @@ export async function carregarMes(empresaId, mes, base) {
     ...transferencias.map((t) => t.id),
     ...notasDoMes.map((n) => n.id),
   ]);
+  const chavesDoMes = new Set(
+    transacoes
+      .flatMap((t) => eventosDeTransacao(t))
+      .filter((e) => doMes(e.data))
+      .map(chaveDoEvento)
+  );
   const eventos = [
-    ...new Map([...eventosDoMes, ...eventosPorOrigem].map((e) => [e.id, e])).values(),
+    ...new Map(
+      [
+        ...eventosDoMes,
+        // parcela paga em outro mês é assunto do outro mês
+        ...eventosPorOrigem.filter(
+          (e) => e.origem !== ORIGEM_TRANSACAO || chavesDoMes.has(chaveDoEvento(e))
+        ),
+      ].map((e) => [e.id, e])
+    ).values(),
   ];
   const idsEvento = eventos.map((e) => e.id);
 
@@ -253,7 +308,7 @@ export async function carregarMes(empresaId, mes, base) {
     ),
   ]);
 
-  const notaPorId = new Map([...notasJanela, ...notasDasTx].map((n) => [n.id, n]));
+  const notaPorId = new Map([...notasLigadas, ...notasJanela].map((n) => [n.id, n]));
   const eventoPorId = new Map(eventos.map((e) => [e.id, e]));
   const [notasAntigas, eventosDeFora] = await Promise.all([
     porIds(
@@ -292,16 +347,16 @@ export async function carregarMes(empresaId, mes, base) {
     porIds("contabil_nota_tratamento", "nota_id", [...notaPorId.keys()]),
   ]);
   const movimentoPorId = new Map(
-    movimentos.filter((m) => !m.deleted_at && m.status !== "Cancelado").map((m) => [m.id, m])
+    movimentos.filter((m) => !transacaoCancelada(m)).map((m) => [m.id, m])
   );
   const tratamentoPorNota = new Map(tratamentos.map((t) => [t.nota_id, t]));
   const consumo = consumoDasNotas(notasJanela, vinculosAtivos, movimentoPorId);
   const consumoPorNota = agrupar(consumo, "nota_id");
   const notasALancar = notasDoMes.map((nota) => {
-    const tipo = direcaoDaNota(nota) === "despesa" ? "Despesa" : "Receita";
+    const tipo = direcaoDaNota(nota);
     const ligados = (consumoPorNota.get(nota.id) || [])
       .map((c) => movimentoPorId.get(c.origem_id))
-      .filter((m) => m && m.tipo === tipo);
+      .filter((m) => m && tipoDaTransacao(m) === tipo);
     return { nota, classificacao: classificacaoDaNota(ligados, tratamentoPorNota.get(nota.id)) };
   });
 
@@ -337,7 +392,7 @@ export async function carregarMes(empresaId, mes, base) {
       anexos.filter((a) => !a.deleted_at),
       "transacao_id"
     ),
-    notasPorTransacao: agrupar(notasDasTx.filter(notaValida), "transacao_id"),
+    notasPorTransacao: agrupar(notasLigadas.filter(notaValida), "transacao_id"),
     notaPorId,
     tratamentoPorNota,
     destinoPorChave: new Map(
@@ -347,6 +402,7 @@ export async function carregarMes(empresaId, mes, base) {
     ),
     justificados,
     dataAbertura: base.abertura?.data ?? null,
+    noPeriodo: doMes,
   });
 
   const partidasPorEvento = agrupar(partidas, "evento_id");
@@ -402,7 +458,7 @@ export async function sincronizarMes(empresaId, mes, base, dadosDoMes) {
     );
   }
   const dados = dadosDoMes || (await carregarMes(empresaId, mes, base));
-  const hoje = new Date().toISOString().slice(0, 10);
+  const hoje = hojeLocalISO();
   const { itens, resumo } = planejarSincronizacao({
     desejados: dados.desejados,
     gravados: dados.gravados,
@@ -457,6 +513,7 @@ export async function garantirEvento(empresaId, desejado) {
     .eq("empresa_id", empresaId)
     .eq("origem", evento.origem)
     .eq("origem_id", evento.origem_id)
+    .eq("origem_parcela", evento.origem_parcela ?? 0)
     .single();
   if (e2) throw e2;
   return data.id;

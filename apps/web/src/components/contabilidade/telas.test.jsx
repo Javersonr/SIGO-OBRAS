@@ -182,6 +182,42 @@ describe("do banco até a tela", () => {
     expect(t4.partidas[1].conta_id).toBe(base.mapas.funcoes.clientes);
   });
 
+  it("pago em minúscula, parcela de outro mês e nota ligada pela chave", async () => {
+    banco.tabelas.transacao_financeira = [
+      tx("t1", { tipo: "despesa", status: "pago", fornecedor_id: "f", chave_nfe: "K1" }),
+      tx("t5", {
+        status: "pendente",
+        parcelado: true,
+        parcelas: [
+          { valor: 10, status: "pago", data_pagamento: "2026-02-10" },
+          { valor: 20, status: "pago", data_pagamento: "2026-03-10" },
+        ],
+      }),
+      tx("t6", { status: "em_aberto" }),
+    ];
+    for (const t of banco.tabelas.transacao_financeira) t.empresa_id = E;
+    banco.tabelas.nota_fiscal_eletronica = [nota("n1", { chave_nfe: "K1", empresa_id: E })];
+    const ev = (id, origem_parcela, data) => ({
+      id,
+      origem: "sigo_financeiro",
+      origem_id: "t5",
+      origem_parcela,
+      tipo: "despesa",
+      valor: 10,
+      data,
+    });
+    banco.tabelas.contabil_evento = [ev("p1", 1, "2026-02-10"), ev("p2", 2, "2026-03-10")];
+    const { dados } = await carregar();
+    expect(dados.desejados.map((d) => [d.evento.origem_id, d.evento.valor, d.situacao])).toEqual([
+      ["n1", 1000, "com_nota"],
+      ["t1", 1000, "com_nota"],
+      ["t5", 20, "sem_documento"],
+    ]);
+    // a parcela de fevereiro não pode ser estornada ao lançar março
+    expect(dados.gravados.map((g) => g.evento.id)).toEqual(["p2"]);
+    expect(dados.saldoDaNota.get("n1")).toBe(0);
+  });
+
   it("lança o mês e recusa mês anterior à abertura", async () => {
     const { base, dados } = await carregar();
     const r = await sincronizarMes(E, "2026-03", base, dados);

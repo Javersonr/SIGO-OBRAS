@@ -97,7 +97,7 @@ import { FILTRO_SEM_RESPOSTA, rotuloDaAbaTreinamentos, textoPendentes } from "@/
 import { permissoesEad } from "@/lib/ead-permissoes";
 import { permissoesDocumentosPortal } from "@/lib/portal-documentos";
 import JSZip from "jszip";
-import { idadeEmAnos } from "@/lib/data-calendario";
+import { hojeLocalISO, idadeEmAnos } from "@/lib/data-calendario";
 
 export default function SegurancaTrabalho() {
   const { empresaAtiva, temPermissao, perfil, user } = useEmpresa();
@@ -1386,7 +1386,7 @@ export default function SegurancaTrabalho() {
                             y += 6;
                           });
 
-                          doc.save(`funcionarios_${new Date().toISOString().split("T")[0]}.pdf`);
+                          doc.save(`funcionarios_${hojeLocalISO()}.pdf`);
                           toast.success("Lista exportada com sucesso");
                         }}
                       >

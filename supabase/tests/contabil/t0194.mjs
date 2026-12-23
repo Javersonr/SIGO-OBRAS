@@ -261,6 +261,30 @@ await teste(
   }
 );
 
+await teste("parcelas da mesma despesa são eventos separados; regravar não duplica", async () => {
+  const origem_id = "00000000-0000-0000-0000-000000000203";
+  const parcela = (n, tipo) => ({
+    evento: {
+      origem: "sigo_financeiro",
+      origem_id,
+      origem_parcela: n,
+      tipo,
+      valor: 10,
+      data: `2026-0${5 + n}-10`,
+      situacao_documento: "nao_exige",
+    },
+  });
+  const itens = [parcela(1, "despesa"), parcela(2, "despesa"), parcela(3, "imposto_retido")];
+  await gravar(itens);
+  await gravar(itens);
+  const r = await um(
+    db,
+    `select count(*)::int n from public.contabil_evento where origem_id = $1`,
+    [origem_id]
+  );
+  assert.equal(r.n, 3);
+});
+
 await teste("tratamento da nota: só da própria empresa", async () => {
   await comoUsuario(db, null);
   const n2 = await nota(E2, "2");

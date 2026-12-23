@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import ImgStorage from "@/components/ImgStorage";
 import { safeParseJSON } from "@/lib/json-utils";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function InspecaoCaminhaoCampoModal({
   open,
@@ -103,7 +104,7 @@ export default function InspecaoCaminhaoCampoModal({
         caminhao_id: caminhao.id,
         caminhao_placa: caminhao.placa,
         caminhao_modelo: caminhao.modelo,
-        data_inspecao: new Date().toISOString().split("T")[0],
+        data_inspecao: hojeLocalISO(),
         usuario_nome: user.full_name,
         usuario_email: user.email,
         total_campos: campos.length,

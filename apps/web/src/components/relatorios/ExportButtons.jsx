@@ -1,6 +1,7 @@
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { Download, FileSpreadsheet } from "lucide-react";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export function exportarCSV(colunas, linhas, nomeArquivo) {
   const csv = [colunas, ...linhas]
@@ -9,7 +10,7 @@ export function exportarCSV(colunas, linhas, nomeArquivo) {
   const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `${nomeArquivo}_${new Date().toISOString().split("T")[0]}.csv`;
+  link.download = `${nomeArquivo}_${hojeLocalISO()}.csv`;
   link.click();
 }
 
@@ -60,7 +61,7 @@ export async function exportarPDF(titulo, colunas, linhas, nomeArquivo) {
     y += 8;
   });
 
-  doc.save(`${nomeArquivo}_${new Date().toISOString().split("T")[0]}.pdf`);
+  doc.save(`${nomeArquivo}_${hojeLocalISO()}.pdf`);
 }
 
 export default function ExportButtons({ onCSV, onPDF, loading }) {

@@ -11,60 +11,29 @@ import {
   SelectValue,
 } from "@/components/ui/select-busca";
 import { TrendingUp, TrendingDown, DollarSign } from "lucide-react";
+import { apurarResultados } from "@/lib/relatorios-financeiros";
 
 export default function ApuracaoResultados({ transacoes, categorias, versao = "real" }) {
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
   const [categoriaFiltro, setCategoriaFiltro] = useState("todas");
 
-  const dadosFiltrados = useMemo(() => {
-    let filtradas = transacoes.filter(
-      (t) => t.status === "pago" && (versao === "real" || t.numero_documento)
-    );
-
-    if (dataInicio) {
-      filtradas = filtradas.filter((t) => new Date(t.data) >= new Date(dataInicio));
-    }
-    if (dataFim) {
-      filtradas = filtradas.filter((t) => new Date(t.data) <= new Date(dataFim));
-    }
-    if (categoriaFiltro !== "todas") {
-      filtradas = filtradas.filter((t) => t.categoria_id === categoriaFiltro);
-    }
-
-    return filtradas;
-  }, [transacoes, dataInicio, dataFim, categoriaFiltro, versao]);
-
-  // Calcular receitas
-  const receitas = useMemo(() => {
-    const lista = dadosFiltrados.filter((t) => t.tipo === "receita");
-    const total = lista.reduce((sum, t) => sum + (t.valor || 0), 0);
-
-    const porCategoria = {};
-    lista.forEach((t) => {
-      const cat = t.categoria_nome || "Sem categoria";
-      porCategoria[cat] = (porCategoria[cat] || 0) + (t.valor || 0);
-    });
-
-    return { total, lista, porCategoria };
-  }, [dadosFiltrados]);
-
-  // Calcular despesas
-  const despesas = useMemo(() => {
-    const lista = dadosFiltrados.filter((t) => t.tipo === "despesa");
-    const total = lista.reduce((sum, t) => sum + (t.valor || 0), 0);
-
-    const porCategoria = {};
-    lista.forEach((t) => {
-      const cat = t.categoria_nome || "Sem categoria";
-      porCategoria[cat] = (porCategoria[cat] || 0) + (t.valor || 0);
-    });
-
-    return { total, lista, porCategoria };
-  }, [dadosFiltrados]);
-
-  const resultado = receitas.total - despesas.total;
-  const margemLucro = receitas.total > 0 ? (resultado / receitas.total) * 100 : 0;
+  // cálculo em lib/relatorios-financeiros (testado): qualquer grafia de tipo/status, dias inteiros no filtro
+  const {
+    receitas,
+    despesas,
+    resultado,
+    margem: margemLucro,
+  } = useMemo(
+    () =>
+      apurarResultados(transacoes, {
+        versao,
+        dataInicio,
+        dataFim,
+        categoriaId: categoriaFiltro === "todas" ? null : categoriaFiltro,
+      }),
+    [transacoes, versao, dataInicio, dataFim, categoriaFiltro]
+  );
 
   const formatCurrency = (value) => {
     return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(

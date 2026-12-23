@@ -340,3 +340,64 @@ describe("PDF justificado e códigos ocupados", () => {
     expect(faltam.find((c) => c.funcao === "pendente_documentacao").codigo).toBe("9.99.01");
   });
 });
+
+describe("como o Financeiro grava de verdade", () => {
+  it("medição: nota cheia, recebimento líquido e impostos retidos zeram o cliente", () => {
+    const nf = venda();
+    const m = {
+      ...mapas,
+      funcoes: { ...mapas.funcoes, iss_retido: "iss", inss_retido: "inss" },
+    };
+    const imposto = (id, valor, descricao) =>
+      pg({
+        id,
+        valor,
+        descricao,
+        status: "pago",
+        categoria_id: null,
+        conta_id: "cf",
+        referencia_tipo: "medicao_obra_imposto",
+      });
+    const d = montarDesejados({
+      mapas: m,
+      notas: [{ nota: nf, classificacao: { categoria_id: "cat-obra" } }],
+      notaPorId: new Map([["v1", nf]]),
+      transacoes: [
+        rec({ valor: 840, status: "Pago" }),
+        imposto("i1", 50, "ISS retido 5%"),
+        imposto("i2", 110, "INSS retido 11%"),
+      ],
+      notasPorTransacao: new Map([["t1", [nf]]]),
+    });
+    expect(saldos(d)).toEqual({ banco: 840, iss: 50, inss: 110, receita: -1000 });
+    expect(resumoDoMes(d)).toMatchObject({ sem_documento: 0, recebimentos_pendentes: 0 });
+  });
+  it("parcelas com duas notas: cada parcela é coberta e o fornecedor zera", () => {
+    const a = compra({ id: "a", valor_total: 600 });
+    const b = compra({ id: "b", valor_total: 400 });
+    const d = montarDesejados({
+      mapas,
+      notas: [a, b].map((nota) => ({ nota, classificacao: { categoria_id: "cat-mat" } })),
+      notaPorId: new Map([
+        ["a", a],
+        ["b", b],
+      ]),
+      transacoes: [
+        pg({
+          parcelado: true,
+          parcelas: [
+            { valor: 500, status: "pago", data_pagamento: "2026-04-01" },
+            { valor: 500, status: "pago", data_pagamento: "2026-05-01" },
+          ],
+        }),
+      ],
+      notasPorTransacao: new Map([["t1", [a, b]]]),
+    });
+    expect(d.slice(2).map((x) => x.situacao)).toEqual(["com_nota", "com_nota"]);
+    expect(saldos(d)).toEqual({ mat: 1000, banco: -1000 });
+  });
+  it("despesa criada pelo XML da nota não fica sem documento", () => {
+    const d = montarDesejados({ mapas, transacoes: [pg({ chave_nfe: "3126" })] });
+    expect(d[0].situacao).toBe("com_nota");
+  });
+});

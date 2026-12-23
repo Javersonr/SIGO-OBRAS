@@ -1,7 +1,7 @@
 // Junta o Financeiro com os mapeamentos e os documentos e devolve, para cada
 // movimento, o evento, a situação do documento e as partidas que ele deve ter.
 
-import { eventoDeTransacao, eventoDeTransferencia, chaveDoEvento } from "./eventos";
+import { eventosDeTransacao, eventoDeTransferencia, chaveDoEvento } from "./eventos";
 import { situacaoDocumento, situacaoPendente } from "./documentos";
 import { antesDaAbertura, direcaoDaNota, eventoDeNota, notaLancavel } from "./competencia";
 import { gerarPartidas } from "./partidas";
@@ -15,12 +15,23 @@ export function regraPadrao() {
 
 // Documentos que o Financeiro já guarda e valem para a conferência,
 // sem ninguém precisar vincular de novo.
-export function vinculosImplicitos(evento, { anexos = [], notas = [] } = {}) {
+const NOTA_ANEXADA = ["notafiscal", "nf", "nfe", "nfse"];
+const tipoDoAnexo = (a) =>
+  String(a.tipo || "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+
+// chaveNfe: a despesa veio do XML da nota (a chave comprova, mesmo sem a nota cadastrada)
+export function vinculosImplicitos(evento, { anexos = [], notas = [], chaveNfe } = {}) {
   const lista = [];
+  let falta = centavos(evento.valor);
   for (const nota of notas) {
     // nota maior que o pagamento = pagamento parcial (parcela), cobre o pagamento todo
     const total = centavos(nota.valor_total);
-    const pago = centavos(evento.valor);
+    // parcela de uma compra com várias notas: elas cobrem a parcela juntas, não cada uma
+    const pago = evento.origem_parcela > 0 ? falta : centavos(evento.valor);
+    if (pago <= 0) break;
+    falta -= Math.min(total, pago);
     lista.push({
       tipo: "nota",
       nota_id: nota.id,
@@ -30,8 +41,9 @@ export function vinculosImplicitos(evento, { anexos = [], notas = [] } = {}) {
     });
   }
   let temNota = lista.length > 0;
-  for (const anexo of anexos) {
-    if (anexo.tipo === "nota_fiscal") {
+  for (const anexo of chaveNfe ? [{ tipo: "nfe" }, ...anexos] : anexos) {
+    const tipo = tipoDoAnexo(anexo);
+    if (NOTA_ANEXADA.includes(tipo)) {
       if (!temNota)
         lista.push({
           tipo: "nota",
@@ -41,7 +53,7 @@ export function vinculosImplicitos(evento, { anexos = [], notas = [] } = {}) {
           so_anexo: true, // PDF anexado, sem a nota cadastrada: não há data de emissão
         });
       temNota = true;
-    } else if (anexo.tipo === "recibo" || anexo.tipo === "documento") {
+    } else if (tipo === "recibo" || tipo === "documento") {
       lista.push({ tipo: "outro", valor: evento.valor, implicito: true });
     }
     // "comprovante" é comprovante de pagamento (PIX, TED): prova que pagou, não o que comprou
@@ -79,6 +91,7 @@ export function montarDesejados({
   destinoPorChave,
   justificados,
   dataAbertura,
+  noPeriodo,
 }) {
   const saida = [];
 
@@ -120,10 +133,14 @@ export function montarDesejados({
     saida.push({ evento, situacao: "com_nota", regra: null, vinculos: [], partidas, avisos });
   }
   for (const tx of transacoes) {
-    incluir(eventoDeTransacao(tx, { cnpjPorFornecedor, cnpjPorCliente }), {
-      anexos: anexosPorTransacao?.get?.(tx.id) || [],
-      notas: notasPorTransacao?.get?.(tx.id) || [],
-    });
+    for (const evento of eventosDeTransacao(tx, { cnpjPorFornecedor, cnpjPorCliente })) {
+      if (noPeriodo && !noPeriodo(evento.data)) continue; // parcela de outro mês
+      incluir(evento, {
+        anexos: anexosPorTransacao?.get?.(tx.id) || [],
+        notas: notasPorTransacao?.get?.(tx.id) || [],
+        chaveNfe: tx.chave_nfe,
+      });
+    }
   }
   for (const tr of transferencias) incluir(eventoDeTransferencia(tr), {});
   return saida;

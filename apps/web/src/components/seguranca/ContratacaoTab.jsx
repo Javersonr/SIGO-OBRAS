@@ -44,6 +44,7 @@ import {
   Send,
 } from "lucide-react";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 /**
  * Esteira de Contratação (Sub-projeto B da spec RH & Segurança).
@@ -613,7 +614,7 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
         funcao_id: sel.funcao_id || null,
         funcao_nome: sel.funcao_nome || null,
         salario: sel.salario || null,
-        data_admissao: sel.data_admissao || new Date().toISOString().slice(0, 10),
+        data_admissao: sel.data_admissao || hojeLocalISO(),
         documentos_pessoais: (sel.anexos || []).map((a) => ({
           nome: a.nome,
           url: a.ref,

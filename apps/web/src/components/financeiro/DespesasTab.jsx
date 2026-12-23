@@ -331,7 +331,7 @@ export default function DespesasTab({
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `Despesas_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `Despesas_${hojeLocalISO()}.csv`;
     link.click();
 
     setTimeout(() => {
@@ -1478,9 +1478,7 @@ export default function DespesasTab({
       );
 
       // Salvar PDF
-      doc.save(
-        `Recibo_${despesa.descricao?.replace(/[^a-zA-Z0-9]/g, "_")}_${new Date().toISOString().split("T")[0]}.pdf`
-      );
+      doc.save(`Recibo_${despesa.descricao?.replace(/[^a-zA-Z0-9]/g, "_")}_${hojeLocalISO()}.pdf`);
     } catch (error) {
       console.error("Erro ao emitir recibo:", error);
       alert("Erro ao gerar recibo");
@@ -1581,8 +1579,8 @@ export default function DespesasTab({
         centro_custo_id: despesa.centro_custo_id,
         centro_custo_nome: despesa.centro_custo_nome,
         valor: despesa.valor,
-        data: new Date().toISOString().split("T")[0],
-        data_vencimento: new Date().toISOString().split("T")[0],
+        data: hojeLocalISO(),
+        data_vencimento: hojeLocalISO(),
         descricao: despesa.descricao + " (Cópia)",
         status: "em_aberto",
         forma_pagamento: despesa.forma_pagamento,

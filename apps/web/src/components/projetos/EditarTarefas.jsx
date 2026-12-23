@@ -42,6 +42,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function EditarTarefas({
   tarefa,
@@ -200,7 +201,7 @@ export default function EditarTarefas({
       tags: JSON.stringify(dados.tags),
       tempo_estimado_horas: dados.tempo_estimado_horas || null,
       anexos: JSON.stringify(dados.anexos),
-      data_conclusao: dados.status === "Concluída" ? new Date().toISOString().split("T")[0] : null,
+      data_conclusao: dados.status === "Concluída" ? hojeLocalISO() : null,
     };
 
     if (tarefa) {
@@ -289,7 +290,7 @@ export default function EditarTarefas({
       tags: JSON.stringify(dados.tags),
       tempo_estimado_horas: dados.tempo_estimado_horas || null,
       anexos: JSON.stringify(dados.anexos),
-      data_conclusao: new Date().toISOString().split("T")[0],
+      data_conclusao: hojeLocalISO(),
     };
 
     if (tarefa) {

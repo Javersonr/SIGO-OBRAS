@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatBRL } from "@/lib/formatters";
+import { hojeLocalISO } from "@/lib/data-calendario";
 import {
   carregarBase,
   carregarMes,
@@ -19,7 +20,7 @@ import ConferenciaDocumentos from "./ConferenciaDocumentos";
 import PlanoEMapeamento from "./PlanoEMapeamento";
 import RelatoriosContabeis from "./RelatoriosContabeis";
 
-const mesAtual = () => new Date().toISOString().slice(0, 7);
+const mesAtual = () => hojeLocalISO().slice(0, 7);
 export const mesBR = (mes) => `${mes.slice(5, 7)}/${mes.slice(0, 4)}`;
 
 /**
@@ -85,7 +86,7 @@ export default function ContabilidadeBase({ empresaAtiva }) {
       desejados: dados.desejados,
       gravados: dados.gravados,
       mesesFechados: base.mesesFechados,
-      dataAjuste: new Date().toISOString().slice(0, 10),
+      dataAjuste: hojeLocalISO(),
     });
     return resumo.novos + resumo.alterados + resumo.removidos + resumo.so_situacao;
   }, [dados, base]);

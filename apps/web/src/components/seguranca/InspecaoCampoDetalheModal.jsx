@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { hojeLocalISO } from "@/lib/data-calendario";
 
 /**
  * Referência "bucket/caminho" para a IA (ia-processar só lê refs do Storage).
@@ -224,10 +225,7 @@ Responda SOMENTE em JSON: {"status": "conforme" ou "nao_conforme", "descricao": 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumo), "Resumo");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Itens");
-    XLSX.writeFile(
-      wb,
-      `inspecao_campo_${inspecao.id}_${new Date().toISOString().split("T")[0]}.xlsx`
-    );
+    XLSX.writeFile(wb, `inspecao_campo_${inspecao.id}_${hojeLocalISO()}.xlsx`);
     toast.success("Excel exportado");
   };
 
@@ -268,7 +266,7 @@ Responda SOMENTE em JSON: {"status": "conforme" ou "nao_conforme", "descricao": 
       y += 22;
     });
 
-    doc.save(`inspecao_campo_${inspecao.id}_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`inspecao_campo_${inspecao.id}_${hojeLocalISO()}.pdf`);
     toast.success("PDF exportado");
   };
 

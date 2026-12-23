@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { format } from "date-fns";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 import {
   PackageCheck,
   Clock,
@@ -272,14 +272,11 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
                       </p>
                       <p className="text-xs text-slate-400 mt-1">
                         Solicitado por {sol.solicitante_nome} em{" "}
-                        {sol.data_solicitacao
-                          ? format(new Date(sol.data_solicitacao + "T12:00:00"), "dd/MM/yyyy")
-                          : "-"}
+                        {formatarDataBR(sol.data_solicitacao)}
                       </p>
                       {sol.status === "Entregue" && sol.data_entrega && (
                         <p className="text-xs text-green-600 mt-0.5">
-                          Entregue em{" "}
-                          {format(new Date(sol.data_entrega + "T12:00:00"), "dd/MM/yyyy")} por{" "}
+                          Entregue em {formatarDataBR(sol.data_entrega)} por{" "}
                           {sol.responsavel_entrega_nome}
                         </p>
                       )}

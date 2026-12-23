@@ -2,48 +2,18 @@ import React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { TrendingUp, TrendingDown, DollarSign, AlertCircle } from "lucide-react";
-import { sigo } from "@/api/sigoClient";
+import { resultadoDaOportunidade } from "@/lib/relatorios-financeiros";
 
-export default function ResultadosTab({ oportunidadeId, empresaAtiva, orcamentoItens }) {
-  const [receitas, setReceitas] = React.useState([]);
-  const [despesas, setDespesas] = React.useState([]);
-
-  React.useEffect(() => {
-    if (oportunidadeId) loadDados();
-  }, [oportunidadeId]);
-
-  const loadDados = async () => {
-    const [receitasData, despesasData] = await Promise.all([
-      sigo.entities.TransacaoFinanceira.filter({
-        empresa_id: empresaAtiva.id,
-        oportunidade_id: oportunidadeId,
-        tipo: "receita",
-      }),
-      sigo.entities.TransacaoFinanceira.filter({
-        empresa_id: empresaAtiva.id,
-        oportunidade_id: oportunidadeId,
-        tipo: "despesa",
-      }),
-    ]);
-    setReceitas(receitasData);
-    setDespesas(despesasData);
-  };
-
+// `transacoes`: lançamentos da obra, já carregados pela aba Financeiro do projeto (por projeto_id)
+export default function ResultadosTab({ transacoes = [], orcamentoItens = [] }) {
   const formatCurrency = (value) => {
     return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(
       value || 0
     );
   };
 
-  const totalReceitas = receitas
-    .filter((r) => r.status === "pago")
-    .reduce((s, r) => s + (r.valor || 0), 0);
-  const totalReceitasPrevistas = receitas.reduce((s, r) => s + (r.valor || 0), 0);
-
-  const totalDespesas = despesas
-    .filter((d) => d.status === "pago")
-    .reduce((s, d) => s + (d.valor || 0), 0);
-  const totalDespesasPrevistas = despesas.reduce((s, d) => s + (d.valor || 0), 0);
+  const { totalReceitas, totalReceitasPrevistas, totalDespesas, totalDespesasPrevistas } =
+    resultadoDaOportunidade(transacoes);
 
   const totalOrcado = orcamentoItens.reduce((s, i) => s + (i.valor_total || 0), 0);
 
@@ -207,14 +177,18 @@ export default function ResultadosTab({ oportunidadeId, empresaAtiva, orcamentoI
                   </>
                 )}
               </div>
-              <Badge
-                className={
-                  diferencaOrcamento > 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"
-                }
-              >
-                {diferencaOrcamento > 0 ? "+" : ""}
-                {((diferencaOrcamento / totalOrcado) * 100).toFixed(1)}%
-              </Badge>
+              {totalOrcado > 0 && (
+                <Badge
+                  className={
+                    diferencaOrcamento > 0
+                      ? "bg-red-100 text-red-700"
+                      : "bg-green-100 text-green-700"
+                  }
+                >
+                  {diferencaOrcamento > 0 ? "+" : ""}
+                  {((diferencaOrcamento / totalOrcado) * 100).toFixed(1)}%
+                </Badge>
+              )}
             </div>
           </div>
         </CardContent>

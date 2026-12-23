@@ -30,7 +30,7 @@ function contaDoBanco(id, mapas, avisos) {
 function contaDaCategoria(evento, mapas, avisos) {
   const conta = evento.categoria_id ? mapas.contaDaCategoria?.get?.(evento.categoria_id) : null;
   if (conta) return conta;
-  const despesa = evento.tipo === "despesa" || evento.tipo === "nota_recebida";
+  const despesa = ["despesa", "nota_recebida", "imposto_retido"].includes(evento.tipo);
   avisos.push(
     evento.categoria_id
       ? "Categoria sem conta contábil: lançado em conta a classificar"
@@ -83,6 +83,12 @@ export function gerarPartidas(evento, situacao, mapas, extras = {}) {
   } else if (evento.tipo === "nota_emitida") {
     lancar(f.clientes, "D");
     lancar(contaDaCategoria(evento, mapas, avisos), "C");
+  } else if (evento.tipo === "imposto_retido") {
+    // o cliente descontou o imposto da nota: baixa o que ele devia, sem mexer no banco
+    const propria = /inss/i.test(evento.descricao || "") ? f.inss_retido : f.iss_retido;
+    const daCategoria = mapas.contaDaCategoria?.get?.(evento.categoria_id);
+    lancar(daCategoria || propria || contaDaCategoria(evento, mapas, avisos), "D");
+    lancar(f.clientes, "C");
   } else if (evento.tipo === "despesa") {
     if (situacaoPendente(situacao)) {
       lancar(f.pendente_documentacao, "D");

@@ -9,7 +9,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Plus, CheckCircle2, AlertCircle, Calendar, Timer, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import EditarTarefas from "./EditarTarefas";
-import { dataPorExtenso } from "@/lib/data-calendario";
+import { dataPorExtenso, hojeLocalISO } from "@/lib/data-calendario";
 
 const COLUNAS = [
   { id: "A Fazer", titulo: "A Fazer", cor: "bg-slate-100 border-slate-300" },
@@ -82,7 +82,7 @@ export default function TarefasKanban({ projetoId, empresaAtiva, usuariosEmpresa
     try {
       await sigo.entities.TarefaProjeto.update(draggableId, {
         status: novoStatus,
-        data_conclusao: novoStatus === "Concluída" ? new Date().toISOString().split("T")[0] : null,
+        data_conclusao: novoStatus === "Concluída" ? hojeLocalISO() : null,
         progresso: novoStatus === "Concluída" ? 100 : tarefa.progresso,
       });
       loadTarefas();
@@ -163,7 +163,7 @@ export default function TarefasKanban({ projetoId, empresaAtiva, usuariosEmpresa
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `tarefas_kanban_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `tarefas_kanban_${hojeLocalISO()}.csv`;
     link.click();
   };
 
@@ -218,7 +218,7 @@ export default function TarefasKanban({ projetoId, empresaAtiva, usuariosEmpresa
       y += 5;
     });
 
-    doc.save(`tarefas_kanban_${new Date().toISOString().split("T")[0]}.pdf`);
+    doc.save(`tarefas_kanban_${hojeLocalISO()}.pdf`);
   };
 
   if (loading) {
