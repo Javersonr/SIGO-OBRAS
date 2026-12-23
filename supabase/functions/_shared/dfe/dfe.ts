@@ -12,6 +12,12 @@
 export const ESPERA_MINUTOS = 60;
 export const MAX_LOTES_POR_CHAMADA = 20;
 
+/** Quantos lotes esta chamada pode buscar: o pedido da tela, entre 1 e o máximo. */
+export function limiteDeLotes(pedido: unknown): number {
+  const n = Math.trunc(Number(pedido));
+  return n >= 1 ? Math.min(n, MAX_LOTES_POR_CHAMADA) : MAX_LOTES_POR_CHAMADA;
+}
+
 const CODIGO_UF: Record<string, string> = {
   RO: "11",
   AC: "12",

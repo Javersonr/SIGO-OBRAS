@@ -6,7 +6,8 @@
  *
  * Ações (POST, usuário interno da empresa; consultar = Admin/dono):
  *   situacao   → quando foi a última consulta e quando pode consultar de novo
- *   consultar  → busca os documentos novos e grava as notas em nota_fiscal_eletronica
+ *   consultar  → busca os documentos novos e grava as notas em nota_fiscal_eletronica;
+ *                `lotes` (1 a 20) limita a chamada, para a tela mostrar o andamento
  *
  * A Receita bloqueia por 1 hora o CNPJ que consulta sem haver documento novo: a função guarda
  * a hora liberada e recusa antes disso.
@@ -20,7 +21,7 @@ import { usuarioDaRequisicao } from "../_shared/usuario-request.ts";
 import { abrirPfx, ErroCertificado } from "../_shared/assinatura/certificado.ts";
 import { podeGerenciar } from "../assinar-pdf/regras.ts";
 import {
-  MAX_LOTES_POR_CHAMADA,
+  limiteDeLotes,
   codigoDaUf,
   descompactar,
   esperarAte,
@@ -160,6 +161,8 @@ Deno.serve(
       return fail("Nenhum certificado e-CNPJ cadastrado é do CNPJ desta empresa.", 400);
     }
 
+    const maxLotes = limiteDeLotes(body.lotes);
+    let primeiroNSU: string | null = null;
     let ultNSU = controle?.ultimo_nsu ?? "0";
     let maxNSU = controle?.max_nsu ?? null;
     let status = "";
@@ -170,7 +173,7 @@ Deno.serve(
     let esperar: string | null = null;
 
     try {
-      while (lotes < MAX_LOTES_POR_CHAMADA) {
+      while (lotes < maxLotes) {
         lotes++;
         const texto = await consultarPeloRepasse(repasse, {
           envelope: montarEnvelope({ cnpj, cUF, ultNSU }),
@@ -181,6 +184,7 @@ Deno.serve(
         status = r.cStat;
         motivo = r.xMotivo;
         maxNSU = r.maxNSU;
+        primeiroNSU ??= r.documentos[0]?.nsu ?? null;
 
         for (const doc of r.documentos) {
           const lido = lerDocumento(doc.schema, await descompactar(doc.conteudo));
@@ -286,6 +290,9 @@ Deno.serve(
       notas_canceladas: canceladas,
       lotes,
       ha_mais: !esperar,
+      primeiro_nsu: primeiroNSU,
+      ultimo_nsu: ultNSU,
+      max_nsu: maxNSU,
       proxima_consulta_apos: esperar,
       situacao: `${status} ${motivo}`.trim(),
     });
