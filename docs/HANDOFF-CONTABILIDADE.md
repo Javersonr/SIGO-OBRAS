@@ -10,17 +10,17 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 
 | Peça                                                    | Onde                                                                | Testes                                                     |
 | ------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Motor contábil (funções puras)                          | `apps/web/src/lib/contabil/`                                        | Vitest, 79 testes                                          |
+| Motor contábil (funções puras)                          | `apps/web/src/lib/contabil/`                                        | Vitest, 85 testes                                          |
 | Banco: 10 tabelas `contabil_*`, RLS, travas e 5 funções | `supabase/migrations/0193_contabilidade_base.sql`                   | PGlite, 12 testes (`supabase/tests/contabil/t0193.mjs`)    |
-| Banco: competência e desfazer abertura                  | `supabase/migrations/0194_contabilidade_competencia.sql`            | PGlite, 6 testes (`t0194.mjs`)                             |
-| Telas: aba "Livros contábeis" em Contabilidade          | `apps/web/src/components/contabilidade/`                            | Vitest com banco simulado, 4 testes (`telas.test.jsx`)     |
+| Banco: competência e desfazer abertura                  | `supabase/migrations/0194_contabilidade_competencia.sql`            | PGlite, 7 testes (`t0194.mjs`)                             |
+| Telas: aba "Livros contábeis" em Contabilidade          | `apps/web/src/components/contabilidade/`                            | Vitest com banco simulado, 5 testes (`telas.test.jsx`)     |
 | Busca de notas na Receita (consulta)                    | `supabase/functions/dfe-consultar/`, `_shared/dfe/`                 | `node --test`, 6 testes (só leitura da resposta)           |
 | Sugestão de nota por IA                                 | `supabase/functions/contabil-sugerir-vinculo/`, `_shared/contabil/` | `node --test`, 4 testes (pedido e conferência da resposta) |
 
 ## Como funciona
 
 1. **Porta de entrada.** Todo fato financeiro vira um _evento_ (`contabil_evento`). As origens são o
-   Financeiro do SIGO (`transacao_financeira` com status Realizado e `transacao_transferencia`) e as notas fiscais.
+   Financeiro do SIGO (`transacao_financeira` paga e `transacao_transferencia`) e as notas fiscais.
    O módulo não tem chave estrangeira para a origem: outra fonte (extrato, planilha) entra pelo mesmo formato.
 2. **Sincronização.** A tela calcula o que a contabilidade deveria ter, compara com o gravado e manda só a
    diferença para `contabil_gravar_lancamentos`. Rodar de novo não lança nada. O Financeiro não é alterado.
@@ -57,6 +57,16 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 - Salário continua na data do pagamento até a etapa 3. Retenções na nota emitida ficam em aberto em Clientes até a etapa 2.
 - Corrige um defeito da versão no ar: o índice do vínculo pagamento × nota era parcial e o banco recusava "Aceitar nota"
   e "Vincular" (erro 42P10).
+
+## Como o Financeiro é lido (mesma regra do extrato, 0155)
+
+- Paga = "pago" ou "realizado", em qualquer grafia. A versão no ar (`4563e8c`) só lê "Realizado" e **deixa de fora a maior parte
+  dos pagamentos**: não usar os números dela.
+- Data: pagamento; sem ela, vencimento; sem ela, lançamento.
+- Parcelada: um evento por parcela paga (`contabil_evento.origem_parcela`), cada uma na sua data.
+- Imposto retido na medição (`medicao_obra_imposto`): D ISS sobre serviços ou INSS retido a compensar, C Clientes; não passa pelo
+  banco. Pressupõe a nota emitida cheia cadastrada; sem ela, Clientes fica com saldo credor.
+- `transacao_financeira.chave_nfe` liga a despesa à nota de mesma chave; sem a nota cadastrada, a chave vale como nota anexada.
 
 ## Decisões que fogem do desenho original
 
