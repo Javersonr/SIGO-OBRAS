@@ -155,7 +155,9 @@ Idioma do projeto: **português do Brasil** (textos de tela, comentários, commi
 
 ## Front (`apps/web/src`)
 
-- Backend só por `import { sigo, supabase } from "@/api/sigoClient"`.
+- Backend só por `import { sigo, supabase } from "@/api/sigoClient"`. A exceção é a página do campo (`src/campo`, em
+  `/campo/`): montada à parte (`vite.campo.config.js`), sem usuário do SIGO e sem internet, fala só com a função
+  `portal-campo`, por `src/campo/dados/servidor.js`.
 - Entidades: `sigo.entities.<Entidade>` (PascalCase → tabela snake_case, ex. `TreinamentoCurso` →
   `treinamento_curso`): `filter(criterio, opts)`, `list`, `get`, `create`, `bulkCreate` (um INSERT só; fatie lotes e use
   o mesmo conjunto de chaves), `update` (**lança** se a linha não existe ou a RLS barra), `delete`/`deleteMany`
