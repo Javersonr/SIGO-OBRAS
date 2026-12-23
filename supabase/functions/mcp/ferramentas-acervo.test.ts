@@ -304,6 +304,45 @@ test("ler_acervo: a saída não tem capital, PL, faturamento, certidões nem o v
   });
 });
 
+test("ler_acervo: valor em reais, CPF e RG digitados nos textos livres não saem", async () => {
+  const { deps } = montar((c) => {
+    if (c.tabela === "acervo_perfil") {
+      return {
+        data: {
+          ...PERFIL,
+          alertas: ["Procurador: CPF 111.222.333-44"],
+          observacoes: "Representante: Fulana, CPF 111.222.333-44, RG MG-12.345.678. Sede em MG.",
+        },
+      };
+    }
+    if (c.tabela === "acervo_atestado") {
+      return {
+        data: [
+          atestado(AT1, 1, {
+            riscos: "3) O valor de R$ 7.500,00 é a remuneração da assessoria",
+            observacoes: "2º maior valor (R$ 160.452,03). Assina Beltrano, RG nº 12.345.678-X.",
+          }),
+        ],
+      };
+    }
+    return undefined;
+  });
+  const saida = sc(await ferramenta("ler_acervo").executar({}, deps));
+  const json = JSON.stringify(saida);
+  for (const proibido of ["7.500,00", "160.452,03", "111.222.333-44", "12.345.678"]) {
+    assert.ok(!json.includes(proibido), `a saída contém ${proibido}`);
+  }
+  const perfil = saida.perfil as Record<string, unknown>;
+  assert.deepEqual(perfil.alertas, ["Procurador: CPF [oculto]"]);
+  assert.equal(perfil.observacoes, "Representante: Fulana, CPF [oculto], RG [oculto]. Sede em MG.");
+  const [a] = saida.atestados as Record<string, unknown>[];
+  assert.equal(a.riscos, "3) O valor de [valor do contrato] é a remuneração da assessoria");
+  assert.equal(
+    a.observacoes,
+    "2º maior valor ([valor do contrato]). Assina Beltrano, RG [oculto]."
+  );
+});
+
 test("ler_acervo: paginação, total e quantitativos só dos atestados da página, em ordem", async () => {
   const { deps, chamadas } = montar();
   const r = await ferramenta("ler_acervo").executar({ por_pagina: 2, pagina: 2 }, deps);
@@ -692,6 +731,40 @@ test("cadastrar_atestado: nº já cadastrado → criado false, sem erro", async 
   assert.deepEqual(sc(r), { criado: false, motivo: "duplicado", atestado_id: AT1 });
   assert.equal(r.alvo, AT1);
   assert.equal(r.motivo, "duplicado");
+});
+
+test("cadastrar_atestado: atestado sem CAT repete só com o mesmo nº e o mesmo contratante", async () => {
+  const JA = [
+    { id: AT1, numero: "ATESTADO 001/2026", contratante: "Prefeitura Sintética" },
+    { id: AT2, numero: null, contratante: "Prefeitura Sintética" },
+  ];
+  const NOVO = "00000000-0000-4000-8000-000000000070";
+  const cadastrar = async (extra: Record<string, unknown>) => {
+    const { deps, chamadas } = montar((c) => {
+      if (c.op === "rpc") return { data: { ok: true, atestado_id: NOVO, quantitativos: 3 } };
+      return c.tabela === "acervo_atestado" ? { data: JA } : undefined;
+    });
+    const r = await ferramenta("cadastrar_atestado").executar(
+      { ...CADASTRO, tipo: "atestado", numero: "Atestado 001/2026", ...extra },
+      deps
+    );
+    return { saida: sc(r), r, chamadas };
+  };
+
+  const igual = await cadastrar({ contratante: "PREFEITURA  SINTETICA" });
+  assert.deepEqual(igual.saida, { criado: false, motivo: "duplicado", atestado_id: AT1 });
+  assert.equal(igual.r.motivo, "duplicado");
+  assert.ok(!igual.chamadas.some((c) => c.op === "rpc"));
+  // a leitura é só dos atestados sem CAT desta empresa
+  const [leitura] = igual.chamadas;
+  assert.equal(eqDe(leitura, "tipo"), "atestado");
+  assert.equal(eqDe(leitura, "empresa_id"), E);
+
+  // cada contratante numera os seus: o mesmo nº de outro contratante é outro documento
+  assert.equal((await cadastrar({ contratante: "Outra Prefeitura" })).saida.criado, true);
+  // sem nº ou sem contratante não há como dizer que é o mesmo
+  assert.equal((await cadastrar({ numero: null })).saida.criado, true);
+  assert.equal((await cadastrar({ contratante: null })).saida.criado, true);
 });
 
 test("despacho: valor ou empresa_id no cadastrar_atestado → campos_fora_da_lista e nada roda", async () => {
