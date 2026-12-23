@@ -167,6 +167,8 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   // Contabilidade: busca de notas na Receita (consulta) e sugestão de nota por IA
   dfeConsultar: "dfe-consultar",
   contabilSugerirVinculo: "contabil-sugerir-vinculo",
+  // Página do campo (/campo): checklist do caminhão no celular, sem usuário do SIGO
+  portalCampo: "portal-campo",
 };
 
 async function invokeFn(nome, payload = {}) {

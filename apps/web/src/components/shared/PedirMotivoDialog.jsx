@@ -24,6 +24,7 @@ import { Loader2 } from "lucide-react";
  *     validar={validarMotivoRevogacao}      // (texto) => { ok: true, motivo } | { ok: false, erro }
  *     maximo={300}
  *     rotuloConfirmar="Revogar"
+ *     rotuloCancelar="Voltar"               // sem ele, "Cancelar"
  *     destrutivo
  *     enviando={revogando}
  *     onConfirmar={(motivo) => revogar(motivo)}
@@ -42,6 +43,7 @@ export default function PedirMotivoDialog({
   validar,
   maximo,
   rotuloConfirmar = "Confirmar",
+  rotuloCancelar = "Cancelar",
   destrutivo = false,
   enviando = false,
   onConfirmar,
@@ -110,7 +112,7 @@ export default function PedirMotivoDialog({
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button type="button" variant="outline" disabled={enviando} onClick={onCancelar}>
-              Cancelar
+              {rotuloCancelar}
             </Button>
             <Button
               type="submit"

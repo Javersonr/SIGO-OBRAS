@@ -31,11 +31,8 @@ vi.mock("@/components/ui/tabs", () => ({
   TabsTrigger: Passa,
   TabsContent: Passa,
 }));
-vi.mock("@/components/ferramental/InspecaoCaminhaoCampoModal", () => ({ default: () => null }));
-vi.mock("@/components/seguranca/SolicitarEntregaCaminhaoModal", () => ({ default: () => null }));
 
 import ImprimirFichaEntregaModal from "./ImprimirFichaEntregaModal";
-import CaminhoesTab from "@/components/seguranca/CaminhoesTab";
 
 const fusoOriginal = process.env.TZ;
 beforeAll(() => {
@@ -68,20 +65,5 @@ describe("ficha de entrega", () => {
   it("entrega ainda não feita sai com traço", () => {
     const html = desenhar({ data_solicitacao: "2026-12-20T00:00:00+00:00", data_entrega: null });
     expect(html).toMatch(/Data Entrega:<\/span> <strong>-<\/strong>/);
-  });
-});
-
-describe("histórico de inspeções de caminhão", () => {
-  it("mostra a data da inspeção", () => {
-    const html = renderToStaticMarkup(
-      <CaminhoesTab
-        caminhoes={[]}
-        funcionarios={[]}
-        inspecoesCaminhao={[
-          { id: "i1", data_inspecao: "2026-12-21T00:00:00+00:00", status: "Aprovado" },
-        ]}
-      />
-    );
-    expect(html).toContain("21/12/2026");
   });
 });

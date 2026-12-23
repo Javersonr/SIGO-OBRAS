@@ -1,5 +1,6 @@
 import { normalizarTexto } from "@/lib/busca";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { sigo, supabase, resolveStorageUrl, refDoStorage } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
 import ImgStorage from "@/components/ImgStorage";
@@ -31,7 +32,7 @@ import GerarCertificadosLoteModal from "../components/seguranca/GerarCertificado
 import TSTTab from "../components/seguranca/TSTTab";
 import RHTab from "../components/seguranca/RHTab";
 import DocumentacaoTab from "../components/seguranca/DocumentacaoTab";
-import CaminhoesTab from "../components/seguranca/CaminhoesTab";
+import Caminhoes from "@/components/caminhoes/Caminhoes";
 import InspecaoCampoSegurancaTab from "@/components/seguranca/InspecaoCampoTab";
 import InspecaoCampoTabFerramental from "@/components/ferramental/InspecaoCampoTab";
 import DocumentacaoEmpresaTab from "@/components/seguranca/DocumentacaoEmpresaTab";
@@ -99,20 +100,54 @@ import { permissoesDocumentosPortal } from "@/lib/portal-documentos";
 import JSZip from "jszip";
 import { hojeLocalISO, idadeEmAnos } from "@/lib/data-calendario";
 
+const CAMINHAO_VAZIO = {
+  placa: "",
+  modelo: "",
+  marca: "",
+  ano: "",
+  cor: "",
+  renavam: "",
+  chassi: "",
+  km_atual: 0,
+  motorista_padrao_id: "",
+  motorista_padrao_nome: "",
+  foto_url: "",
+  observacoes: "",
+  ativo: true,
+};
+
 export default function SegurancaTrabalho() {
-  const { empresaAtiva, temPermissao, perfil, user } = useEmpresa();
+  const { empresaAtiva, empresas, setEmpresaAtiva, temPermissao, perfil, user } = useEmpresa();
 
-  // Ler parâmetro tab da URL
-  const urlParams = new URLSearchParams(window.location.search);
-  const tabFromUrl = urlParams.get("tab") || "funcionarios";
+  const location = useLocation();
+  const endereco = new URLSearchParams(location.search);
+  const abaDoEndereco = endereco.get("tab");
+  const [activeTab, setActiveTab] = useState(abaDoEndereco || "funcionarios");
+  // um aviso tocado com a página já aberta muda o endereço sem remontar a tela
+  useEffect(() => {
+    if (abaDoEndereco) setActiveTab(abaDoEndereco);
+  }, [location.key, abaDoEndereco]);
+  // o gestor dos caminhões pode chegar pelo aviso sem a permissão da aba: ela aparece, e o banco confere se é ele
+  const verCaminhoes =
+    perfil === "Admin" ||
+    temPermissao("Segurança do Trabalho", "Inspeção de Caminhão") ||
+    [activeTab, abaDoEndereco].includes("inspecao_caminhao");
 
-  const [activeTab, setActiveTab] = useState(tabFromUrl);
+  // o aviso do caminhão diz de que empresa é: quem tem mais de uma vai para a certa, uma vez por toque no link
+  const empresaDoAviso = endereco.get("empresa");
+  const avisoAtendido = useRef(null);
+  useEffect(() => {
+    if (!empresaDoAviso || !empresaAtiva || avisoAtendido.current === location.key) return;
+    const alvo = empresas?.find((e) => e.id === empresaDoAviso);
+    if (!alvo) return;
+    avisoAtendido.current = location.key;
+    if (alvo.id !== empresaAtiva.id) setEmpresaAtiva(alvo, location.pathname + location.search);
+  }, [location, empresaDoAviso, empresas, empresaAtiva, setEmpresaAtiva]);
   // admissão ou troca de função: leva o RH à aba Treinamentos com o painel de matrícula já na função
   const [sugestaoMatricula, setSugestaoMatricula] = useState(null);
   const [funcionarios, setFuncionarios] = useState([]);
   const [funcoes, setFuncoes] = useState([]);
   const [inspecoesFerramental, setInspecoesFerramental] = useState([]);
-  const [inspecoesCaminhao, setInspecoesCaminhao] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [showFuncionarioModal, setShowFuncionarioModal] = useState(false);
   const [selectedFuncionario, setSelectedFuncionario] = useState(null);
@@ -166,22 +201,9 @@ export default function SegurancaTrabalho() {
   const [showUploadDocumentosRHZip, setShowUploadDocumentosRHZip] = useState(false);
   const [documentosRHAnalisados, setDocumentosRHAnalisados] = useState(null);
   const [caminhoes, setCaminhoes] = useState([]);
-  const [caminhaoForm, setCaminhaoForm] = useState({
-    placa: "",
-    modelo: "",
-    marca: "",
-    ano: "",
-    cor: "",
-    renavam: "",
-    chassi: "",
-    km_atual: 0,
-    motorista_padrao_id: "",
-    motorista_padrao_nome: "",
-    foto_url: "",
-    observacoes: "",
-    ativo: true,
-  });
+  const [caminhaoForm, setCaminhaoForm] = useState(CAMINHAO_VAZIO);
   const [selectedCaminhao, setSelectedCaminhao] = useState(null);
+  const [versaoCaminhoes, setVersaoCaminhoes] = useState(0); // o formulário gravou: a aba Caminhões lê de novo
   const [funcionarioForm, setFuncionarioForm] = useState({
     nome_completo: "",
     nome_mae: "",
@@ -401,21 +423,16 @@ export default function SegurancaTrabalho() {
 
   const loadData = async () => {
     try {
-      const [funcionariosList, funcoesList, ferramentalList, caminhaoList, caminhoesList] =
-        await Promise.all([
-          sigo.entities.Funcionario.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-          sigo.entities.Funcao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-          sigo.entities.InspecaoFerramental.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-          sigo.entities.InspecaoCaminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-          sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        ]);
+      const [funcionariosList, funcoesList, ferramentalList, caminhoesList] = await Promise.all([
+        sigo.entities.Funcionario.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        sigo.entities.Funcao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        sigo.entities.InspecaoFerramental.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+      ]);
       setFuncionarios(funcionariosList);
       setFuncoes(funcoesList);
       setInspecoesFerramental(
         ferramentalList.sort((a, b) => new Date(b.data_inspecao) - new Date(a.data_inspecao))
-      );
-      setInspecoesCaminhao(
-        caminhaoList.sort((a, b) => new Date(b.data_inspecao) - new Date(a.data_inspecao))
       );
       setCaminhoes(caminhoesList);
     } catch (error) {
@@ -1125,7 +1142,20 @@ export default function SegurancaTrabalho() {
     return { label: "Em dia", color: "bg-green-100 text-green-700" };
   };
 
+  const telaCaminhoes = (doCadastro) => (
+    <Caminhoes
+      key={empresaAtiva?.id}
+      empresaAtiva={empresaAtiva}
+      user={user}
+      ver={endereco.get("ver")}
+      antiga={endereco.has("antiga")}
+      {...doCadastro}
+    />
+  );
+
   if (!temPermissao("Segurança do Trabalho")) {
+    // o gestor dos caminhões pode não ter este módulo: chega pelo aviso, e o banco confere se é ele
+    if (activeTab === "inspecao_caminhao") return telaCaminhoes();
     return (
       <div className="flex items-center justify-center h-96">
         <p className="text-slate-500">Sem permissão para acessar este módulo</p>
@@ -1176,10 +1206,7 @@ export default function SegurancaTrabalho() {
                 temPermissao("Segurança do Trabalho", "Inspeção de Ferramental")) && (
                 <SelectItem value="inspecao_ferramental">Inspeção de Ferramental</SelectItem>
               )}
-              {(perfil === "Admin" ||
-                temPermissao("Segurança do Trabalho", "Inspeção de Caminhão")) && (
-                <SelectItem value="inspecao_caminhao">Inspeção de Caminhão</SelectItem>
-              )}
+              {verCaminhoes && <SelectItem value="inspecao_caminhao">Caminhões</SelectItem>}
               {(perfil === "Admin" ||
                 temPermissao("Segurança do Trabalho", "Documentação da Empresa")) && (
                 <SelectItem value="documentacao_empresa">Documentação da Empresa</SelectItem>
@@ -1220,10 +1247,7 @@ export default function SegurancaTrabalho() {
             temPermissao("Segurança do Trabalho", "Inspeção de Ferramental")) && (
             <TabsTrigger value="inspecao_ferramental">Inspeção de Ferramental</TabsTrigger>
           )}
-          {(perfil === "Admin" ||
-            temPermissao("Segurança do Trabalho", "Inspeção de Caminhão")) && (
-            <TabsTrigger value="inspecao_caminhao">Inspeção de Caminhão</TabsTrigger>
-          )}
+          {verCaminhoes && <TabsTrigger value="inspecao_caminhao">Caminhões</TabsTrigger>}
           {(perfil === "Admin" ||
             temPermissao("Segurança do Trabalho", "Documentação da Empresa")) && (
             <TabsTrigger value="documentacao_empresa">Documentação da Empresa</TabsTrigger>
@@ -1664,42 +1688,24 @@ export default function SegurancaTrabalho() {
           />
         </TabsContent>
 
-        {/* Aba Inspeção de Caminhão */}
+        {/* Aba Caminhões: o checklist do dia e o que o gestor decide */}
         <TabsContent value="inspecao_caminhao">
-          <CaminhoesTab
-            caminhoes={caminhoes}
-            inspecoesCaminhao={inspecoesCaminhao}
-            funcionarios={funcionarios}
-            empresaAtiva={empresaAtiva}
-            selectedCaminhao={selectedCaminhao}
-            setSelectedCaminhao={setSelectedCaminhao}
-            onNovoCaminhao={() => {
+          {telaCaminhoes({
+            versao: versaoCaminhoes,
+            aoDesativar: loadData,
+            onNovo: () => {
               setSelectedCaminhao(null);
-              setCaminhaoForm({
-                placa: "",
-                modelo: "",
-                marca: "",
-                ano: "",
-                cor: "",
-                renavam: "",
-                chassi: "",
-                km_atual: 0,
-                motorista_padrao_id: "",
-                motorista_padrao_nome: "",
-                foto_url: "",
-                observacoes: "",
-                ativo: true,
-              });
+              setCaminhaoForm(CAMINHAO_VAZIO);
               setShowCaminhaoModal(true);
-            }}
-            onEditarCaminhao={(caminhao) => {
+            },
+            onEditar: (id) => {
+              const caminhao = caminhoes.find((c) => c.id === id);
+              if (!caminhao) return;
               setSelectedCaminhao(caminhao);
               setCaminhaoForm(caminhao);
               setShowCaminhaoModal(true);
-            }}
-            onRecarregar={loadData}
-            user={user}
-          />
+            },
+          })}
         </TabsContent>
 
         {/* Aba Documentação da Empresa */}
@@ -2714,7 +2720,15 @@ export default function SegurancaTrabalho() {
                   return;
                 }
                 try {
-                  const data = { ...caminhaoForm, empresa_id: empresaAtiva.id };
+                  const { km_atual, ...resto } = caminhaoForm;
+                  const data = {
+                    ...resto,
+                    ano: caminhaoForm.ano || null,
+                    motorista_padrao_id: caminhaoForm.motorista_padrao_id || null,
+                    empresa_id: empresaAtiva.id,
+                  };
+                  // o checklist também grava a KM: a da tela só vai se a pessoa mexeu nela
+                  if (km_atual !== selectedCaminhao?.km_atual) data.km_atual = km_atual || null;
                   if (selectedCaminhao) {
                     await sigo.entities.Caminhao.update(selectedCaminhao.id, data);
                     toast.success("Caminhão atualizado");
@@ -2723,6 +2737,7 @@ export default function SegurancaTrabalho() {
                     toast.success("Caminhão cadastrado");
                   }
                   setShowCaminhaoModal(false);
+                  setVersaoCaminhoes((v) => v + 1);
                   loadData();
                 } catch {
                   toast.error("Erro ao salvar caminhão");
