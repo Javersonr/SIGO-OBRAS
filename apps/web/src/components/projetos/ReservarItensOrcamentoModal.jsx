@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { X, Package, AlertCircle } from "lucide-react";
 import { useState, useEffect } from "react";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { avisoDaReserva, reservasDoOrcamento } from "@/lib/reservas-do-orcamento";
 
 export default function ReservarItensOrcamentoModal({
   open,
@@ -68,7 +69,7 @@ export default function ReservarItensOrcamentoModal({
     .sort((a, b) => b.faltam - a.faltam);
 
   const comEstoque = itensComEstoque.filter((i) => i.disponivel > 0);
-  const semEstoque = itensComEstoque.filter((i) => i.disponivel === 0);
+  const faltantes = itensComEstoque.filter((i) => i.faltam > 0);
 
   const handleSave = async () => {
     if (comEstoque.length === 0) {
@@ -86,30 +87,17 @@ export default function ReservarItensOrcamentoModal({
       const numeroReserva = `RES-${String(proximoNum).padStart(4, "0")}`;
 
       // 1. Criar reservas para TODOS os itens do orçamento (quantidade necessária)
-      const reservasParaCriar = orcamentoItens.map((item) => {
-        const saldo = saldos.find((s) => s.material_id === item.material_id);
-        console.log("Item orçamento:", item, "Saldo encontrado:", saldo);
-        return {
-          numero: numeroReserva,
-          empresa_id: empresaAtiva.id,
-          material_id: item.material_id,
-          material_codigo: item.material_codigo || item.codigo || "",
-          material_descricao: item.material_descricao || item.descricao || "",
-          almoxarifado_id: saldo?.almoxarifado_id || "",
-          almoxarifado_nome: saldo?.almoxarifado_nome || "",
-          projeto_id: projeto.id,
-          projeto_nome: projeto.nome,
-          quantidade_reservada: item.quantidade || 0,
-          unidade: item.unidade,
-          data_reserva: hojeLocalISO(),
-          data_necessidade: dataNecessidade || null,
-          solicitante_id: user?.id,
-          solicitante_nome: user?.full_name,
-          status: "Ativa",
-          observacoes,
-        };
+      const reservasParaCriar = reservasDoOrcamento(orcamentoItens, saldos, {
+        numero: numeroReserva,
+        empresa_id: empresaAtiva.id,
+        projeto_id: projeto.id,
+        projeto_nome: projeto.nome,
+        data_reserva: hojeLocalISO(),
+        data_necessidade: dataNecessidade,
+        solicitante_id: user?.id,
+        solicitante_nome: user?.full_name,
+        observacoes,
       });
-      console.log("Reservas a criar:", reservasParaCriar);
 
       await sigo.entities.ReservaMaterial.bulkCreate(reservasParaCriar);
 
@@ -129,7 +117,7 @@ export default function ReservarItensOrcamentoModal({
       await sigo.entities.EstoqueMovimento.bulkCreate(movimentos);
 
       // 3. Criar solicitação de compra para itens faltantes
-      if (semEstoque.length > 0 || itensComEstoque.some((i) => i.faltam > 0)) {
+      if (faltantes.length > 0) {
         const numeroSolicitacao = `SC-${Date.now()}`;
         const solicitacao = await sigo.entities.SolicitacaoCompra.create({
           empresa_id: empresaAtiva.id,
@@ -146,22 +134,17 @@ export default function ReservarItensOrcamentoModal({
         });
 
         // Criar itens da solicitação para faltantes
-        const itensSolicitacao = itensComEstoque
-          .filter((i) => i.faltam > 0)
-          .map((item) => ({
-            empresa_id: empresaAtiva.id,
-            solicitacao_id: solicitacao.id,
-            material_id: item.orcamento_item.material_id,
-            material_codigo: item.orcamento_item.codigo,
-            descricao: item.orcamento_item.descricao,
-            quantidade: item.faltam,
-            unidade: item.orcamento_item.unidade,
-            observacoes: `Faltam ${item.faltam} un. (reservado: ${item.disponivel})`,
-          }));
-
-        if (itensSolicitacao.length > 0) {
-          await sigo.entities.SolicitacaoCompraItem.bulkCreate(itensSolicitacao);
-        }
+        const itensSolicitacao = faltantes.map((item) => ({
+          empresa_id: empresaAtiva.id,
+          solicitacao_id: solicitacao.id,
+          material_id: item.orcamento_item.material_id,
+          material_codigo: item.orcamento_item.codigo,
+          descricao: item.orcamento_item.descricao,
+          quantidade: item.faltam,
+          unidade: item.orcamento_item.unidade,
+          observacoes: `Faltam ${item.faltam} un. (reservado: ${item.disponivel})`,
+        }));
+        await sigo.entities.SolicitacaoCompraItem.bulkCreate(itensSolicitacao);
       }
 
       setOrcamentoItens([]);
@@ -170,14 +153,7 @@ export default function ReservarItensOrcamentoModal({
       onSave?.();
       onOpenChange(false);
 
-      const msg = `✅ Reserva ${numeroReserva} criada com ${comEstoque.length} item(ns)!`;
-      if (semEstoque.length > 0 || itensComEstoque.some((i) => i.faltam > 0)) {
-        alert(
-          `${msg}\n\n📋 Solicitação de Compra para ${semEstoque.length + itensComEstoque.filter((i) => i.faltam > 0).length} item(ns) faltante(s) criada!`
-        );
-      } else {
-        alert(msg);
-      }
+      alert(avisoDaReserva(numeroReserva, orcamentoItens.length, faltantes.length));
     } catch (error) {
       console.error("Erro ao criar reserva/solicitação:", error);
       alert("Erro ao criar reserva/solicitação");

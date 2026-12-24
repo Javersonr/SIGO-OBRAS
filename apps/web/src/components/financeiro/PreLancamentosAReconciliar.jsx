@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { sigo, supabase } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
+import { obrasAbertas } from "@/lib/projetos-da-empresa";
 import { mensagemErroFechamento, valorDoPreLancamento } from "@/lib/fechamento-caixa";
 import { ehBase44, ehImagem, ehPdf, extensaoDoArquivo, nomeDoArquivo } from "@/lib/anexo-ref";
 import AnexoViewer from "@/components/shared/AnexoViewer";
@@ -301,24 +302,10 @@ export default function PreLancamentosAReconciliar({
 
   const carregarProjetos = async () => {
     try {
-      // Limita ao status ativo: empresas com 200+ projetos antigos travavam
-      // a lista no select. Mantém ordenação por nome.
-      const data = await sigo.entities.Projeto.filter(
-        { empresa_id: empresaId, status: ["Planejamento", "Em Andamento"] },
-        "nome",
-        500
-      );
-      setProjetos(data || []);
+      setProjetos(await obrasAbertas(sigo, empresaId));
     } catch (err) {
-      // Fallback: sem filtro de status (alguns clientes não usam status)
-      console.warn("[PreLancamentos] falha carregando projetos com filtro:", err);
-      try {
-        const fallback = await sigo.entities.Projeto.filter({ empresa_id: empresaId }, "nome", 500);
-        setProjetos(fallback || []);
-      } catch (err2) {
-        console.warn("[PreLancamentos] fallback também falhou:", err2);
-        setProjetos([]);
-      }
+      console.warn("[PreLancamentos] falha carregando obras:", err);
+      setProjetos([]);
     }
   };
 

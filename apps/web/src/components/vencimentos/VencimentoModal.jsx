@@ -14,6 +14,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { sigo } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
+import { registroDoVencimento } from "@/lib/vencimento-registro";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { toast } from "sonner";
 import { Upload, X } from "lucide-react";
@@ -104,14 +105,6 @@ export default function VencimentoModal({
     }
   };
 
-  const calcularStatus = (dataVenc, alertaDias) => {
-    if (!dataVenc) return "OK";
-    const diff = Math.ceil((new Date(dataVenc + "T00:00:00") - new Date()) / (1000 * 60 * 60 * 24));
-    if (diff < 0) return "Vencido";
-    if (diff <= alertaDias) return "A Vencer";
-    return "OK";
-  };
-
   const handleSave = async () => {
     if (!form.titulo || !form.data_vencimento || !form.tipo) {
       toast.error("Preencha título, tipo e data de vencimento");
@@ -119,14 +112,7 @@ export default function VencimentoModal({
     }
     setSaving(true);
     try {
-      const status = calcularStatus(form.data_vencimento, form.alerta_dias);
-      const data = {
-        ...form,
-        status,
-        empresa_id: empresaAtiva.id,
-        empresa_nome: empresaAtiva.razao_social || empresaAtiva.nome_fantasia || empresaAtiva.nome,
-        grupo_id: empresaAtiva.grupo_id || null,
-      };
+      const data = registroDoVencimento(form, empresaAtiva);
       if (vencimento?.id) {
         await sigo.entities.Vencimento.update(vencimento.id, data);
         toast.success("Vencimento atualizado");

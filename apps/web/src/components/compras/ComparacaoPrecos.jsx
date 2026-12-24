@@ -1,6 +1,23 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { toast } from "sonner";
 import { sigo } from "@/api/sigoClient";
-import { conferirSolicitacaoAprovada } from "@/lib/solicitacao-status";
+import { useEmpresa } from "@/Layout";
+import {
+  aguardaRespostas,
+  aprovarPorItem,
+  chaveDoPreco,
+  escolhasGravadas,
+  filaDePrecos,
+  lerPlanilhaDePrecos,
+  lerPreco,
+  marcarRespostasRecebidas,
+  modeloDePrecos,
+  mostrarPreco,
+  precosDasRespostas,
+  resumoDaAprovacao,
+  vencedoresPorItem,
+} from "@/lib/cotacao-precos";
+import { decodificarArquivoExtrato } from "@/lib/extrato-importado";
 import { baixarAnexo } from "@/lib/baixar-anexo";
 import { anexosDoOrcamento } from "@/lib/orcamento-fornecedor";
 import { Button } from "@/components/ui/button";
@@ -31,6 +48,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import VisualizarMaterialModal from "./VisualizarMaterialModal";
+
+const filaPrecos = filaDePrecos(sigo);
 
 function TotalRow({ itens, fornecedores, precos, totais, collapsedCols, formatMoeda }) {
   const totalMenoresPrecos = itens.reduce((acc, item) => {
@@ -83,6 +102,8 @@ export default function ComparacaoPrecos({
   onAprovar,
   onSave,
 }) {
+  const { temPermissao } = useEmpresa();
+  const podeEditar = temPermissao("Compras", "Cotações", "editar");
   const [fornecedores, setFornecedores] = useState([]);
   const [itens, setItens] = useState([]);
   const [precos, setPrecos] = useState({}); // { [itemId_fornecedorId]: valor }
@@ -98,10 +119,10 @@ export default function ComparacaoPrecos({
   const [importando, setImportando] = useState(false);
   const [valoresDigitando, setValoresDigitando] = useState({}); // valor bruto enquanto edita
   const fileInputRef = useRef(null);
+  const listaAtualizada = useRef(false);
 
   useEffect(() => {
     if (open && cotacao?.id) {
-      console.log("🔄 Carregando dados da cotação:", cotacao.numero);
       carregarDados();
     }
   }, [open, cotacao?.id]);
@@ -109,6 +130,7 @@ export default function ComparacaoPrecos({
   const carregarDados = async () => {
     setLoading(true);
     try {
+      await filaPrecos.descarregar(); // o último preço digitado pode ainda estar gravando
       // Buscar fornecedores e itens da cotação
       const [cotFornecedores, cotItens, respostas] = await Promise.all([
         sigo.entities.CotacaoFornecedor.filter({ cotacao_id: cotacao.id }),
@@ -149,25 +171,10 @@ export default function ComparacaoPrecos({
 
       setMateriais({ byId: materiaisMap, byCode: materiaisByCode, solItens: solItensMap });
 
-      // Mapear preços existentes
-      const precosMap = {};
-      respostas.forEach((resp) => {
-        // Usar cotacao_item_id (que é o id do CotacaoItem) e cotacao_fornecedor_id (id do CotacaoFornecedor)
-        const itemId = resp.cotacao_item_id || resp.item_id;
-        const fornecedorCotId = resp.cotacao_fornecedor_id;
-
-        if (itemId && fornecedorCotId) {
-          const chave = `${itemId}_${fornecedorCotId}`;
-          const valorUnit = parseFloat(resp.valor_unitario);
-          // Só adicionar se for um valor válido > 0
-          if (valorUnit > 0) {
-            precosMap[chave] = valorUnit;
-          }
-        }
-      });
-      console.log("📊 Preços carregados do banco:", precosMap);
-      setPrecos(precosMap);
-      setPrecosOriginais(precosMap);
+      const gravados = precosDasRespostas(respostas);
+      setPrecos(gravados);
+      setPrecosOriginais(gravados);
+      setEscolhas((aMao) => ({ ...escolhasGravadas(respostas), ...aMao }));
     } catch (error) {
       console.error("Erro ao carregar dados:", error);
     } finally {
@@ -175,81 +182,54 @@ export default function ComparacaoPrecos({
     }
   };
 
-  const salvarPreco = async (itemId, fornecedorCotacaoId, valor) => {
-    if (!valor || valor === "" || isNaN(parseFloat(valor))) {
-      console.log("❌ salvarPreco: valor inválido", { valor });
-      return false;
+  // O primeiro preço muda a situação da cotação na lista de Compras. Uma vez só: o onSave recarrega a página toda.
+  const atualizarLista = () => {
+    if (listaAtualizada.current || !aguardaRespostas(cotacao)) return;
+    listaAtualizada.current = true;
+    onSave?.();
+  };
+
+  // Grava só o preço que mudou. Devolve false se o banco não aceitou.
+  const salvarPreco = async (item, fornecedor, valor) => {
+    const chave = chaveDoPreco(item.id, fornecedor.id);
+    const mudou = valor !== (precosOriginais[chave] ?? 0);
+    if (!mudou && !filaPrecos.valorPendente(chave)) return true;
+    const gravou = await filaPrecos.gravarJa(chave, {
+      empresaId: empresaAtiva.id,
+      cotacaoId: cotacao.id,
+      item,
+      fornecedor,
+      valor,
+    });
+    if (gravou) {
+      setPrecosOriginais((prev) => ({ ...prev, [chave]: valor }));
+      atualizarLista();
     }
+    return gravou;
+  };
 
-    const valorNum = parseFloat(valor);
-
-    console.log("💾 Salvando preço no banco:", { itemId, fornecedorCotacaoId, valorNum });
-
-    try {
-      const item = itens.find((i) => i.id === itemId);
-      const cotacaoFornecedor = fornecedores.find((f) => f.id === fornecedorCotacaoId);
-
-      if (!item || !cotacaoFornecedor) {
-        console.log("❌ Item ou fornecedor não encontrado");
-        return false;
-      }
-
-      // Buscar resposta existente usando cotacao_item_id e cotacao_fornecedor_id
-      const respostasExistentes = await sigo.entities.CotacaoResposta.filter({
-        cotacao_id: cotacao.id,
-        cotacao_item_id: itemId,
-        cotacao_fornecedor_id: fornecedorCotacaoId,
-      });
-
-      if (respostasExistentes.length > 0) {
-        // Atualizar
-        console.log("🔄 Atualizando resposta existente:", respostasExistentes[0].id);
-        await sigo.entities.CotacaoResposta.update(respostasExistentes[0].id, {
-          valor_unitario: valorNum,
-          valor_total: valorNum * (item.quantidade || 1),
-        });
-      } else {
-        // Criar novo
-        console.log("➕ Criando nova resposta");
-        await sigo.entities.CotacaoResposta.create({
-          empresa_id: empresaAtiva.id,
-          cotacao_id: cotacao.id,
-          cotacao_item_id: itemId,
-          cotacao_fornecedor_id: fornecedorCotacaoId,
-          fornecedor_id: cotacaoFornecedor.fornecedor_id,
-          item_descricao: item.descricao,
-          valor_unitario: valorNum,
-          valor_total: valorNum * (item.quantidade || 1),
-          prazo_entrega_dias: 0,
-        });
-      }
-
-      console.log("✅ Preço salvo com sucesso!");
-
-      // Atualizar precosOriginais após salvar
-      const chave = `${itemId}_${fornecedorCotacaoId}`;
-      setPrecosOriginais((prev) => ({ ...prev, [chave]: valorNum }));
-
-      // Atualizar status da cotação se estiver "Enviada aos Fornecedores"
-      if (
-        cotacao.status === "Enviada aos Fornecedores" ||
-        cotacao.status === "Aguardando Respostas"
-      ) {
-        await sigo.entities.Cotacao.update(cotacao.id, {
-          status: "Respostas Recebidas",
-        });
-
-        // Notificar página pai para recarregar dados
-        if (onSave) {
-          onSave();
-        }
-      }
-
-      return true;
-    } catch (error) {
-      console.error("❌ Erro ao salvar preço:", error);
-      return false;
+  // O Enter conclui e, ao pular para o próximo campo, a saída do campo conclui de novo: o id do aviso é o da
+  // célula para ele não aparecer em dobro.
+  const concluirDigitacao = async (item, fornecedor) => {
+    const chave = chaveDoPreco(item.id, fornecedor.id);
+    const digitado = valoresDigitando[chave];
+    setValoresDigitando((prev) => {
+      const n = { ...prev };
+      delete n[chave];
+      return n;
+    });
+    if (!digitado?.trim()) return;
+    const valor = lerPreco(digitado);
+    if (valor === null) {
+      toast.error(`Não entendi o preço "${digitado}". Digite como 1234,56.`, { id: chave });
+      return;
     }
+    setPrecos((prev) => (prev[chave] === valor ? prev : { ...prev, [chave]: valor }));
+    if (!(await salvarPreco(item, fornecedor, valor)))
+      toast.error(
+        `O preço de ${item.descricao} (${fornecedor.fornecedor_nome}) não foi gravado. Tente de novo.`,
+        { id: chave }
+      );
   };
 
   const navegarProximoCampo = (itemAtual, fornecedorId) => {
@@ -343,97 +323,36 @@ export default function ComparacaoPrecos({
     return { totaisPorFornecedor, menorFornecedor };
   }, [fornecedores, itens, precos]);
 
-  // itensSelecionados: { [itemId]: fornecedorCotId }
-  const [itensSelecionados, setItensSelecionados] = useState({});
+  // { [itemId]: fornecedorCotId }: o que a pessoa escolheu, e o vencedor de cada item (sem escolha, o menor preço)
+  const [escolhas, setEscolhas] = useState({});
+  const itensSelecionados = useMemo(
+    () => vencedoresPorItem({ itens, fornecedores, precos, escolhas }),
+    [itens, fornecedores, precos, escolhas]
+  );
   const [aprovando, setAprovando] = useState(false);
 
-  // Pré-seleciona o menor preço por item ao abrir
-  useEffect(() => {
-    if (!loading && itens.length > 0 && fornecedores.length > 0) {
-      const selecionados = {};
-      itens.forEach((item) => {
-        let menorPreco = Infinity;
-        let menorFornId = null;
-        fornecedores.forEach((f) => {
-          const p = precos[`${item.id}_${f.id}`];
-          if (p > 0 && p < menorPreco) {
-            menorPreco = p;
-            menorFornId = f.id;
-          }
-        });
-        if (menorFornId) selecionados[item.id] = menorFornId;
-      });
-      setItensSelecionados(selecionados);
-    }
-  }, [loading, itens, fornecedores, precos]);
-
   const handleAprovarPorItem = async () => {
-    const totalAprovado = Object.entries(itensSelecionados).reduce((acc, [itemId, fornId]) => {
-      const item = itens.find((i) => i.id === itemId);
-      const preco = precos[`${itemId}_${fornId}`] || 0;
-      return acc + preco * (item?.quantidade || 1);
-    }, 0);
-
-    // Fornecedores vencedores (aqueles que têm pelo menos 1 item)
-    const fornecedoresVencedores = [...new Set(Object.values(itensSelecionados))];
-    const nomesVencedores = fornecedoresVencedores
-      .map((fId) => fornecedores.find((f) => f.id === fId)?.fornecedor_nome)
-      .filter(Boolean)
-      .join(", ");
+    const escolha = { cotacao, itens, fornecedores, precos, selecionados: itensSelecionados };
+    const { total, nomes, semPreco } = resumoDaAprovacao(escolha);
+    const deFora = semPreco.length
+      ? `\n\n⚠️ Sem preço, ficam fora da aprovação e do pedido: ${semPreco.join(", ")}`
+      : "";
 
     if (
       !confirm(
-        `Confirmar aprovação por item?\n\nFornecedores selecionados: ${nomesVencedores}\nTotal: ${formatMoeda(totalAprovado)}`
+        `Confirmar aprovação por item?\n\nFornecedores selecionados: ${nomes}\nTotal: ${formatMoeda(total)}${deFora}`
       )
     )
       return;
 
     setAprovando(true);
     try {
-      // a solicitação pode ter voltado para aprovação (item alterado, 0178): conferir no banco
-      // ANTES de gravar qualquer coisa, para não deixar a cotação aprovada pela metade
-      if (cotacao.solicitacao_id) {
-        const conferencia = await conferirSolicitacaoAprovada(sigo, cotacao.solicitacao_id);
-        if (!conferencia.ok) {
-          alert(conferencia.mensagem);
-          return;
-        }
-      }
-
-      // Marcar cada CotacaoResposta selecionada como aprovada
-      for (const [itemId, fornId] of Object.entries(itensSelecionados)) {
-        const respostas = await sigo.entities.CotacaoResposta.filter({
-          cotacao_id: cotacao.id,
-          cotacao_item_id: itemId,
-          cotacao_fornecedor_id: fornId,
-        });
-        if (respostas.length > 0) {
-          await sigo.entities.CotacaoResposta.update(respostas[0].id, { aprovado: true });
-        }
-      }
-
-      // Atualizar a cotação (vencedor principal = quem tem mais itens)
-      const contagem = {};
-      Object.values(itensSelecionados).forEach((fId) => {
-        contagem[fId] = (contagem[fId] || 0) + 1;
-      });
-      const principalId = Object.entries(contagem).sort((a, b) => b[1] - a[1])[0]?.[0];
-      const principal = fornecedores.find((f) => f.id === principalId);
-
-      await sigo.entities.Cotacao.update(cotacao.id, {
-        status: "Aprovada",
-        fornecedor_vencedor_id: principal?.fornecedor_id || "",
-        fornecedor_vencedor_nome:
-          fornecedoresVencedores.length > 1
-            ? `Split: ${nomesVencedores}`
-            : principal?.fornecedor_nome || "",
-        valor_aprovado: totalAprovado,
-      });
-
-      if (cotacao.solicitacao_id) {
-        await sigo.entities.SolicitacaoCompra.update(cotacao.solicitacao_id, {
-          status: "Cotação Aprovada",
-        });
+      await filaPrecos.descarregar(); // o último preço digitado pode ainda estar gravando
+      const aprovacao = await aprovarPorItem(sigo, escolha);
+      if (!aprovacao.ok) {
+        alert(aprovacao.mensagem);
+        await carregarDados();
+        return;
       }
 
       alert("✅ Cotação aprovada com sucesso!");
@@ -455,50 +374,28 @@ export default function ComparacaoPrecos({
   };
 
   const handleSalvarTodos = async () => {
+    if (!Object.values(precos).some((preco) => preco > 0)) {
+      alert("Nenhum preço digitado ainda.");
+      return;
+    }
     setSalvando(true);
     try {
-      const precosPendentes = [];
-
-      Object.keys(precos).forEach((chave) => {
-        const valorAtual = precos[chave];
-
-        if (
-          valorAtual !== "" &&
-          valorAtual !== null &&
-          valorAtual !== undefined &&
-          valorAtual > 0
-        ) {
-          const [itemId, fornecedorCotacaoId] = chave.split("_");
-          precosPendentes.push({ itemId, fornecedorCotacaoId, valor: valorAtual });
-        }
-      });
-
-      for (const { itemId, fornecedorCotacaoId, valor } of precosPendentes) {
-        const valorNum = parseFloat(valor);
-        if (!isNaN(valorNum)) {
-          await salvarPreco(itemId, fornecedorCotacaoId, valorNum.toString());
+      let falhas = 0;
+      for (const item of itens) {
+        for (const f of fornecedores) {
+          if (!(await salvarPreco(item, f, precos[chaveDoPreco(item.id, f.id)] ?? 0))) falhas++;
         }
       }
-
-      // Atualizar status da cotação
-      if (
-        cotacao.status === "Enviada aos Fornecedores" ||
-        cotacao.status === "Aguardando Respostas"
-      ) {
-        await sigo.entities.Cotacao.update(cotacao.id, {
-          status: "Respostas Recebidas",
-        });
-
-        if (onSave) {
-          onSave();
-        }
-      }
-
-      setPrecosOriginais({ ...precos });
-      alert("✅ Todos os preços foram salvos com sucesso!");
+      await marcarRespostasRecebidas(sigo, cotacao.id);
+      atualizarLista();
+      alert(
+        falhas > 0
+          ? `❌ ${falhas} preço(s) não foram gravados. Tente novamente.`
+          : "✅ Todos os preços foram salvos com sucesso!"
+      );
     } catch (error) {
-      console.error("Erro ao salvar:", error);
-      alert("❌ Erro ao salvar alguns preços. Tente novamente.");
+      console.error("Erro ao salvar os preços:", error);
+      alert("❌ Erro ao salvar os preços. Tente novamente.");
     } finally {
       setSalvando(false);
     }
@@ -513,22 +410,7 @@ export default function ComparacaoPrecos({
       (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
     );
 
-    const colunas = [
-      "Código",
-      "Descrição",
-      "Quantidade",
-      "Unidade",
-      ...fornecedores.map((f) => f.fornecedor_nome),
-    ];
-    const linhas = itensOrdenados.map((item) => [
-      item.material_codigo || "",
-      item.descricao,
-      item.quantidade,
-      item.unidade,
-      ...fornecedores.map(() => ""),
-    ]);
-
-    const csv = [colunas, ...linhas].map((r) => r.map((c) => `"${c}"`).join(";")).join("\n");
+    const csv = modeloDePrecos(itensOrdenados, fornecedores);
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -539,55 +421,24 @@ export default function ComparacaoPrecos({
   const importarExcel = async (arquivo) => {
     setImportando(true);
     try {
-      const reader = new FileReader();
+      // o Excel costuma salvar CSV em Windows-1252: lido como UTF-8, nenhum item com acento era achado
+      const texto = decodificarArquivoExtrato(await arquivo.arrayBuffer());
+      const planilha = lerPlanilhaDePrecos(texto, itens, fornecedores);
+      let importados = 0;
+      let erros = planilha.erros;
+      for (const { item, fornecedor, valor } of planilha.precos) {
+        if (await salvarPreco(item, fornecedor, valor)) importados++;
+        else erros++;
+      }
 
-      reader.onload = async (e) => {
-        try {
-          const csv = e.target.result;
-          const linhas = csv
-            .split("\n")
-            .slice(1)
-            .filter((l) => l.trim());
-
-          let importados = 0;
-          let erros = 0;
-
-          for (const linhaStr of linhas) {
-            const colunas = linhaStr.split(";").map((c) => c.replace(/^"/, "").replace(/"$/, ""));
-            const descricao = colunas[1];
-            const item = itens.find((i) => i.descricao === descricao);
-
-            if (!item) {
-              erros++;
-              continue;
-            }
-
-            for (let i = 0; i < fornecedores.length; i++) {
-              const valorStr = colunas[4 + i];
-              if (valorStr && !isNaN(parseFloat(valorStr))) {
-                const valor = parseFloat(valorStr);
-                await salvarPreco(item.id, fornecedores[i].id, valor.toString());
-                importados++;
-              }
-            }
-          }
-
-          alert(
-            `Importação concluída!\n${importados} preços importados${erros > 0 ? `\n${erros} erros encontrados` : ""}`
-          );
-          await carregarDados();
-        } catch (error) {
-          console.error("Erro ao processar arquivo:", error);
-          alert("Erro ao processar arquivo");
-        } finally {
-          setImportando(false);
-        }
-      };
-
-      reader.readAsText(arquivo);
+      alert(
+        `Importação concluída!\n${importados} preços importados${erros > 0 ? `\n${erros} erros encontrados` : ""}`
+      );
+      await carregarDados();
     } catch (error) {
       console.error("Erro ao importar:", error);
       alert("Erro ao importar arquivo");
+    } finally {
       setImportando(false);
     }
   };
@@ -698,7 +549,7 @@ export default function ComparacaoPrecos({
                 <TabsTrigger value="manual" className="text-xs py-0">
                   Digitação Manual
                 </TabsTrigger>
-                <TabsTrigger value="excel" className="text-xs py-0">
+                <TabsTrigger value="excel" disabled={!podeEditar} className="text-xs py-0">
                   <Upload className="w-3 h-3 mr-1" />
                   Importar Excel
                 </TabsTrigger>
@@ -1046,11 +897,9 @@ export default function ComparacaoPrecos({
                                           value={
                                             chave in valoresDigitando
                                               ? valoresDigitando[chave]
-                                              : preco > 0
-                                                ? preco.toFixed(2).replace(".", ",")
-                                                : ""
+                                              : mostrarPreco(preco)
                                           }
-                                          disabled={salvando}
+                                          disabled={salvando || !podeEditar}
                                           data-campo={chave}
                                           style={{
                                             fontSize: 10,
@@ -1062,8 +911,7 @@ export default function ComparacaoPrecos({
                                           onFocus={() => {
                                             setValoresDigitando((prev) => ({
                                               ...prev,
-                                              [chave]:
-                                                preco > 0 ? preco.toFixed(2).replace(".", ",") : "",
+                                              [chave]: mostrarPreco(preco),
                                             }));
                                           }}
                                           onChange={(e) => {
@@ -1072,45 +920,14 @@ export default function ComparacaoPrecos({
                                               [chave]: e.target.value,
                                             }));
                                           }}
-                                          onKeyDown={async (e) => {
+                                          onKeyDown={(e) => {
                                             if (e.key === "Tab" || e.key === "Enter") {
                                               e.preventDefault();
-                                              const raw = (valoresDigitando[chave] || "")
-                                                .replace("R$", "")
-                                                .replace(/\s/g, "")
-                                                .replace(",", ".");
-                                              if (raw && !isNaN(parseFloat(raw))) {
-                                                const valorNum = parseFloat(raw);
-                                                setPrecos((prev) => ({
-                                                  ...prev,
-                                                  [chave]: valorNum,
-                                                }));
-                                                await salvarPreco(item.id, f.id, raw);
-                                              }
-                                              setValoresDigitando((prev) => {
-                                                const n = { ...prev };
-                                                delete n[chave];
-                                                return n;
-                                              });
+                                              concluirDigitacao(item, f);
                                               navegarProximoCampo(item, f.id);
                                             }
                                           }}
-                                          onBlur={async (e) => {
-                                            const raw = (valoresDigitando[chave] || "")
-                                              .replace("R$", "")
-                                              .replace(/\s/g, "")
-                                              .replace(",", ".");
-                                            if (raw && !isNaN(parseFloat(raw))) {
-                                              const valorNum = parseFloat(raw);
-                                              setPrecos((prev) => ({ ...prev, [chave]: valorNum }));
-                                              await salvarPreco(item.id, f.id, raw);
-                                            }
-                                            setValoresDigitando((prev) => {
-                                              const n = { ...prev };
-                                              delete n[chave];
-                                              return n;
-                                            });
-                                          }}
+                                          onBlur={() => concluirDigitacao(item, f)}
                                         />
                                         {preco > 0 && (
                                           <p
@@ -1118,7 +935,7 @@ export default function ComparacaoPrecos({
                                             style={{ fontSize: 9 }}
                                             onClick={() =>
                                               preco > 0 &&
-                                              setItensSelecionados((prev) => ({
+                                              setEscolhas((prev) => ({
                                                 ...prev,
                                                 [item.id]: f.id,
                                               }))
@@ -1164,7 +981,7 @@ export default function ComparacaoPrecos({
                                           <DropdownMenuItem
                                             key={f.id}
                                             onClick={() =>
-                                              setItensSelecionados((prev) => ({
+                                              setEscolhas((prev) => ({
                                                 ...prev,
                                                 [item.id]: f.id,
                                               }))
@@ -1207,15 +1024,29 @@ export default function ComparacaoPrecos({
                 </Card>
 
                 {/* Botão Aprovar */}
-                <div className="flex justify-end">
-                  <Button
-                    onClick={handleAprovarPorItem}
-                    disabled={aprovando || Object.keys(itensSelecionados).length === 0}
-                    className="bg-green-600 hover:bg-green-700"
-                  >
-                    <Check className="w-4 h-4 mr-1" />
-                    {aprovando ? "Aprovando..." : "Confirmar Aprovação por Item"}
-                  </Button>
+                <div className="flex justify-end items-center gap-3">
+                  {!podeEditar && (
+                    <p className="text-xs text-slate-500">
+                      Para digitar preços ou aprovar, você precisa da permissão de editar cotações.
+                    </p>
+                  )}
+                  {podeEditar && cotacao.status === "Aprovada" && (
+                    <p className="text-xs text-slate-500">
+                      Cotação já aprovada. Se mudar um preço ou um vencedor, aprove de novo.
+                    </p>
+                  )}
+                  {podeEditar && (
+                    <Button
+                      onClick={handleAprovarPorItem}
+                      disabled={
+                        aprovando || salvando || Object.keys(itensSelecionados).length === 0
+                      }
+                      className="bg-green-600 hover:bg-green-700"
+                    >
+                      <Check className="w-4 h-4 mr-1" />
+                      {aprovando ? "Aprovando..." : "Confirmar Aprovação por Item"}
+                    </Button>
+                  )}
                 </div>
               </TabsContent>
 
@@ -1269,12 +1100,13 @@ export default function ComparacaoPrecos({
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept=".csv,.xlsx,.xls"
+                          accept=".csv"
                           className="hidden"
                           onChange={(e) => {
                             if (e.target.files?.[0]) {
                               importarExcel(e.target.files[0]);
                             }
+                            e.target.value = ""; // escolher de novo o mesmo arquivo, já corrigido
                           }}
                         />
                         <Button
@@ -1298,7 +1130,8 @@ export default function ComparacaoPrecos({
                       <ul className="text-sm text-slate-600 space-y-1 list-disc list-inside">
                         <li>Não altere os nomes das colunas (Descrição, fornecedores, etc)</li>
                         <li>Preencha apenas os valores unitários</li>
-                        <li>Use ponto (.) como separador decimal</li>
+                        <li>Use vírgula nos centavos (12,50)</li>
+                        <li>Salve no mesmo formato em que baixou (CSV)</li>
                         <li>Células vazias serão ignoradas</li>
                       </ul>
                     </div>
@@ -1318,13 +1151,15 @@ export default function ComparacaoPrecos({
             </Tabs>
           </div>
           <div className="sticky bottom-0 bg-white border-t p-6 flex-shrink-0 flex justify-end gap-3">
-            <Button
-              onClick={handleSalvarTodos}
-              disabled={salvando}
-              className="bg-green-600 hover:bg-green-700"
-            >
-              {salvando ? "Salvando..." : "💾 Salvar Tudo"}
-            </Button>
+            {podeEditar && (
+              <Button
+                onClick={handleSalvarTodos}
+                disabled={salvando}
+                className="bg-green-600 hover:bg-green-700"
+              >
+                {salvando ? "Salvando..." : "💾 Salvar Tudo"}
+              </Button>
+            )}
             <Button variant="outline" onClick={handleFecharModal} disabled={salvando}>
               Fechar
             </Button>

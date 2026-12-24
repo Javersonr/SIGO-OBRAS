@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
 import { useEmpresa } from "../Layout";
 import { consumirDraftSC } from "@/lib/sc-draft";
-import { conferirSolicitacaoAprovada } from "@/lib/solicitacao-status";
+import { gerarPedidosDaCotacao, temPedidoAGerar } from "@/lib/pedido-da-cotacao";
 import {
   ShoppingCart,
   Plus,
@@ -66,7 +66,6 @@ import AdicionarItensCotacaoModal from "../components/compras/AdicionarItensCota
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import ComprasHeader from "../components/compras/ComprasHeader";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { hojeLocalISO } from "@/lib/data-calendario";
 
 const statusColors = {
   "Pendente Aprovação": "bg-yellow-100 text-yellow-700",
@@ -90,6 +89,7 @@ export default function Compras() {
   const { empresaAtiva, perfil, user, temPermissao } = useEmpresa();
   const [activeTab, setActiveTab] = useState("solicitacoes");
   const [loading, setLoading] = useState(true);
+  const [gerandoPedido, setGerandoPedido] = useState(false);
 
   // Dados
   const [solicitacoes, setSolicitacoes] = useState([]);
@@ -515,98 +515,16 @@ export default function Compras() {
   const handleGerarPedido = async (cotacao) => {
     if (!confirm("Gerar pedido de compra a partir desta cotação?")) return;
 
+    setGerandoPedido(true); // dois cliques seguidos não veriam o pedido um do outro
     try {
-      // a solicitação pode ter voltado para aprovação (item alterado, 0178): conferir no banco
-      // ANTES de gravar qualquer coisa, para não deixar o pedido pela metade
-      if (cotacao.solicitacao_id) {
-        const conferencia = await conferirSolicitacaoAprovada(sigo, cotacao.solicitacao_id);
-        if (!conferencia.ok) {
-          alert(conferencia.mensagem);
-          return;
-        }
-      }
-
-      const fornecedor = await sigo.entities.Fornecedor.filter({
-        id: cotacao.fornecedor_vencedor_id,
-      });
-      const respostas = await sigo.entities.CotacaoResposta.filter({ cotacao_id: cotacao.id });
-      const cotacaoFornecedor = await sigo.entities.CotacaoFornecedor.filter({
-        cotacao_id: cotacao.id,
-        fornecedor_id: cotacao.fornecedor_vencedor_id,
-      });
-      const respostasFornecedor = respostas.filter(
-        (r) => r.cotacao_fornecedor_id === cotacaoFornecedor[0]?.id
-      );
-
-      const numeroPedido = gerarNumero("PC");
-      const total = respostasFornecedor.reduce(
-        (sum, r) => sum + r.quantidade * r.valor_unitario,
-        0
-      );
-
-      const novoPedido = await sigo.entities.PedidoCompra.create({
-        empresa_id: empresaAtiva.id,
-        numero: numeroPedido,
-        fornecedor_id: cotacao.fornecedor_vencedor_id,
-        fornecedor_nome: cotacao.fornecedor_vencedor_nome,
-        solicitacao_id: cotacao.solicitacao_id,
-        cotacao_id: cotacao.id,
-        projeto_id: cotacao.projeto_id,
-        projeto_nome: cotacao.projeto_nome,
-        status: "Emitido",
-        data_emissao: hojeLocalISO(),
-        total,
-        observacoes: cotacao.observacoes,
-      });
-
-      // Criar itens do pedido
-      for (const resp of respostasFornecedor) {
-        await sigo.entities.PedidoCompraItem.create({
-          empresa_id: empresaAtiva.id,
-          pedido_id: novoPedido.id,
-          descricao: resp.descricao,
-          quantidade: resp.quantidade,
-          unidade: resp.unidade,
-          valor_unitario: resp.valor_unitario,
-          valor_total: resp.quantidade * resp.valor_unitario,
-        });
-      }
-
-      // Atualizar status da cotação
-      await sigo.entities.Cotacao.update(cotacao.id, { status: "Pedido Gerado" });
-
-      // Atualizar solicitação
-      await sigo.entities.SolicitacaoCompra.update(cotacao.solicitacao_id, {
-        status: "Pedido Gerado",
-      });
-
-      // Enviar email de aprovação ao fornecedor
-      if (fornecedor[0]?.email) {
-        await sigo.functions.invoke("enviarEmailSMTP", {
-          to: fornecedor[0].email,
-          subject: `Pedido de Compra ${numeroPedido} - ${empresaAtiva.nome}`,
-          body: `
-      Olá ${cotacao.fornecedor_vencedor_nome},
-
-      Seu pedido de compra foi APROVADO e gerado!
-
-      Número do Pedido: ${numeroPedido}
-      Valor Total: R$ ${total.toFixed(2)}
-      Data de Emissão: ${new Date().toLocaleDateString("pt-BR")}
-
-      Por favor, confirme o recebimento deste pedido.
-
-      Atenciosamente,
-      ${empresaAtiva.nome}
-          `,
-        });
-      }
-
-      alert("Pedido de compra gerado e enviado com sucesso!");
-      loadData();
+      const { mensagem } = await gerarPedidosDaCotacao(sigo, cotacao);
+      alert(mensagem);
     } catch (error) {
       console.error("Erro:", error);
-      alert("Erro ao gerar pedido");
+      alert("Erro ao gerar pedido. Tente de novo.");
+    } finally {
+      setGerandoPedido(false);
+      loadData();
     }
   };
 
@@ -1340,11 +1258,11 @@ export default function Compras() {
                           <DropdownMenuItem onClick={() => handleAbrirComparacao(cot)}>
                             <Award className="w-4 h-4 mr-2" /> Ver Comparação
                           </DropdownMenuItem>
-                          {cot.status === "Aprovada" &&
-                            !cot.pedido_gerado &&
+                          {temPedidoAGerar(cot, pedidos, solicitacoes) &&
                             temPermissao("Compras", "Pedidos", "criar") && (
                               <DropdownMenuItem
                                 onClick={() => handleGerarPedido(cot)}
+                                disabled={gerandoPedido}
                                 className="text-green-600"
                               >
                                 <ShoppingCart className="w-4 h-4 mr-2" /> Gerar Pedido

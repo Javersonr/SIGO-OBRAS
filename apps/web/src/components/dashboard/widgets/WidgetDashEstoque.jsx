@@ -1,6 +1,6 @@
-import { normalizarTexto } from "@/lib/busca";
 import React, { useEffect, useState, useMemo } from "react";
 import { sigo } from "@/api/sigoClient";
+import { carregarPainelEstoque } from "@/lib/painel-estoque";
 import { useEmpresa } from "../../../Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -30,10 +30,6 @@ export default function WidgetDashEstoque({ onDadosCarregados }) {
   const [loading, setLoading] = useState(true);
   const [filtroProjeto, setFiltroProjeto] = useState("todos");
 
-  const hoje = new Date();
-  const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-  const fimMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0);
-
   useEffect(() => {
     if (!empresaAtiva?.id) return;
     load();
@@ -41,163 +37,7 @@ export default function WidgetDashEstoque({ onDadosCarregados }) {
 
   const load = async () => {
     try {
-      const [materiais, reservas, movimentos, retiradas, retiradaItens, projetos] =
-        await Promise.all([
-          sigo.entities.Material.filter({ empresa_id: empresaAtiva.id }),
-          sigo.entities.ReservaMaterial.filter({ empresa_id: empresaAtiva.id }),
-          sigo.entities.EstoqueMovimento.filter({ empresa_id: empresaAtiva.id }),
-          sigo.entities.RetiradaEstoque.filter({ empresa_id: empresaAtiva.id }),
-          sigo.entities.RetiradaEstoqueItem.filter({ empresa_id: empresaAtiva.id }),
-          sigo.entities.Projeto.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        ]);
-
-      // --- MATERIAIS ---
-      const ativos = materiais.filter((m) => m.ativo !== false);
-      const emBaixa = ativos.filter(
-        (m) => (m.estoque || 0) <= (m.estoque_minimo || 0) && (m.estoque_minimo || 0) > 0
-      );
-      const semEstoque = ativos.filter((m) => (m.estoque || 0) <= 0);
-      const valorTotal = ativos.reduce(
-        (acc, m) => acc + (m.estoque || 0) * (m.preco_medio || m.preco || 0),
-        0
-      );
-
-      // --- MOVIMENTOS DO MÊS ---
-      const movMes = movimentos.filter((m) => {
-        const d = new Date(m.created_date);
-        return d >= inicioMes && d <= fimMes;
-      });
-
-      // Itens que movimentaram no mês (únicos)
-      const itensMovimentados = [...new Set(movMes.map((m) => m.material_id).filter(Boolean))].map(
-        (id) => {
-          const mat = materiais.find((m) => m.id === id);
-          const movItem = movMes.filter((m) => m.material_id === id);
-          const entradas = movItem
-            .filter((m) => m.tipo === "Entrada" || m.tipo === "entrada")
-            .reduce((a, m) => a + (m.quantidade || 0), 0);
-          const saidas = movItem
-            .filter((m) => m.tipo === "Saída" || m.tipo === "saida")
-            .reduce((a, m) => a + (m.quantidade || 0), 0);
-          const devolucoes = movItem
-            .filter(
-              (m) =>
-                m.tipo === "Devolução" ||
-                m.tipo === "devolucao" ||
-                normalizarTexto(m.motivo).includes(normalizarTexto("devol"))
-            )
-            .reduce((a, m) => a + (m.quantidade || 0), 0);
-          // movItem pode ser array vazio se filter não casar (improvável aqui mas defensivo)
-          const primeiroMov = movItem?.[0] ?? null;
-          return {
-            id,
-            nome: mat?.nome || "Desconhecido",
-            codigo: mat?.codigo || "",
-            projeto_id: primeiroMov?.projeto_id ?? "",
-            projeto_nome: primeiroMov?.projeto_nome ?? "",
-            entradas,
-            saidas,
-            devolucoes,
-            totalMov: entradas + saidas + devolucoes,
-          };
-        }
-      );
-
-      // Devoluções do mês
-      const devolucoesMes = movMes.filter(
-        (m) =>
-          m.tipo === "Devolução" ||
-          m.tipo === "devolucao" ||
-          normalizarTexto(m.motivo).includes(normalizarTexto("devol"))
-      );
-      const itensDevolvidos = [
-        ...new Set(devolucoesMes.map((m) => m.material_id).filter(Boolean)),
-      ].map((id) => {
-        const mat = materiais.find((m) => m.id === id);
-        const qty = devolucoesMes
-          .filter((m) => m.material_id === id)
-          .reduce((a, m) => a + (m.quantidade || 0), 0);
-        return { nome: mat?.nome || "Desconhecido", qty };
-      });
-
-      // --- RESERVAS ATIVAS ---
-      const reservasAtivas = reservas.filter((r) => r.status === "Ativa");
-
-      // Reservas por projeto
-      const reservasPorProjeto = {};
-      reservasAtivas.forEach((r) => {
-        const key = r.projeto_nome || r.caminhao_placa || "Sem vínculo";
-        reservasPorProjeto[key] = (reservasPorProjeto[key] || 0) + 1;
-      });
-
-      // --- INVENTÁRIOS DO MÊS ---
-      const inventarioHistoricoMes = movimentos.filter((m) => {
-        const d = new Date(m.created_date);
-        return (
-          d >= inicioMes &&
-          d <= fimMes &&
-          (m.tipo === "Inventário" ||
-            normalizarTexto(m.motivo).includes(normalizarTexto("inventário")) ||
-            normalizarTexto(m.motivo).includes(normalizarTexto("inventario")))
-        );
-      });
-
-      // Semanas do mês
-      const semanasDoMes = [];
-      let dataIter = new Date(inicioMes);
-      while (dataIter <= fimMes) {
-        const fimSemana = new Date(dataIter);
-        fimSemana.setDate(fimSemana.getDate() + 6);
-        semanasDoMes.push({
-          inicio: new Date(dataIter),
-          fim: new Date(Math.min(fimSemana, fimMes)),
-        });
-        dataIter.setDate(dataIter.getDate() + 7);
-      }
-
-      const inventariosPorSemana = semanasDoMes.map((sem, i) => {
-        const feito = inventarioHistoricoMes.some((m) => {
-          const d = new Date(m.created_date);
-          return d >= sem.inicio && d <= sem.fim;
-        });
-        return { semana: `Sem ${i + 1}`, feito };
-      });
-
-      // Inventário mensal (pelo menos um no mês)
-      const inventarioMensalFeito = inventarioHistoricoMes.length > 0;
-
-      // --- PEDIDOS DE MATERIAIS (RETIRADAS) ---
-      const retiradaMes = retiradas.filter((r) => {
-        const d = new Date(r.created_date);
-        return d >= inicioMes && d <= fimMes;
-      });
-
-      const retiradaPendente = retiradaMes.filter(
-        (r) => r.status !== "Concluída" && r.status !== "Concluido" && r.status !== "Cancelada"
-      );
-      const retiradaConcluida = retiradaMes.filter(
-        (r) => r.status === "Concluída" || r.status === "Concluido"
-      );
-      const totalRetiradas = retiradaMes.length;
-
-      const d = {
-        totalAtivos: ativos.length,
-        emBaixa: emBaixa.length,
-        semEstoque: semEstoque.length,
-        valorTotal,
-        reservasAtivas: reservasAtivas.length,
-        reservasPorProjeto,
-        itensMovimentados,
-        itensDevolvidos,
-        devolucoesMes: devolucoesMes.length,
-        inventariosPorSemana,
-        inventarioMensalFeito,
-        retiradaMes: totalRetiradas,
-        retiradaConcluida: retiradaConcluida.length,
-        retiradaPendente: retiradaPendente.length,
-        projetos,
-      };
-
+      const d = await carregarPainelEstoque(sigo, empresaAtiva.id);
       setData(d);
       onDadosCarregados?.(d);
     } catch (e) {
@@ -301,7 +141,7 @@ export default function WidgetDashEstoque({ onDadosCarregados }) {
           <div className="flex items-center justify-between flex-wrap gap-2">
             <CardTitle className="text-sm flex items-center gap-2">
               <ArrowUpCircle className="w-4 h-4 text-blue-500" />
-              Itens Movimentados no Mês ({data.itensMovimentados.length})
+              Itens Movimentados no Mês ({new Set(itensFiltrados.map((i) => i.id)).size})
             </CardTitle>
             <div className="flex items-center gap-2">
               <Filter className="w-3 h-3 text-slate-400" />

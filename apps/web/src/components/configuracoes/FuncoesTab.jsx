@@ -1,7 +1,7 @@
 import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
-import { safeParseJSON } from "@/lib/json-utils";
+import { duplicarFuncao } from "@/lib/duplicar-funcao";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -126,69 +126,7 @@ export default function FuncoesTab({ empresaAtiva }) {
 
   const handleDuplicate = async (funcao) => {
     try {
-      // Criar nova função
-      const novaFuncao = {
-        empresa_id: empresaAtiva.id,
-        nome: `${funcao.nome} (cópia)`,
-        descricao: funcao.descricao,
-        categoria: funcao.categoria,
-        salario: funcao.salario,
-        ativo: funcao.ativo,
-        modelo_epi: funcao.modelo_epi,
-        modelo_ferramentas: funcao.modelo_ferramentas,
-        modelo_autorizacao_formal: funcao.modelo_autorizacao_formal,
-        modelo_direito_recusa: funcao.modelo_direito_recusa,
-        modelo_ordem_servicos: funcao.modelo_ordem_servicos,
-      };
-      const [funcaoCriada, treinamentos] = await Promise.all([
-        sigo.entities.Funcao.create(novaFuncao),
-        sigo.entities.Treinamento.filter({ empresa_id: empresaAtiva.id, funcao_id: funcao.id }),
-      ]);
-
-      // Duplicar treinamentos para a nova função
-      if (treinamentos.length > 0) {
-        const treinamentosDuplicados = treinamentos.map((t) => {
-          // Garantir que a assinatura do instrutor seja propagada corretamente
-          let instrutorAssinaturaUrl = t.instrutor_assinatura_url || "";
-          const instrutoresParsed = safeParseJSON(t.instrutor_nome, null);
-          if (Array.isArray(instrutoresParsed)) {
-            const assinaturas = instrutoresParsed.map((i) => i.assinatura_url).filter(Boolean);
-            if (assinaturas.length > 0 && !instrutorAssinaturaUrl) {
-              instrutorAssinaturaUrl = assinaturas.join("|");
-            }
-          }
-          return {
-            empresa_id: empresaAtiva.id,
-            funcao_id: funcaoCriada.id,
-            nome: t.nome,
-            codigo: t.codigo,
-            descricao: t.descricao,
-            carga_horaria: t.carga_horaria,
-            validade_meses: t.validade_meses,
-            data_inicio: t.data_inicio,
-            data_fim: t.data_fim,
-            obrigatorio: t.obrigatorio,
-            // Instrutor
-            instrutor_nome: t.instrutor_nome,
-            instrutor_cpf: t.instrutor_cpf,
-            instrutor_assinatura_url: instrutorAssinaturaUrl,
-            // Responsável Técnico
-            responsavel_tecnico_nome: t.responsavel_tecnico_nome,
-            responsavel_tecnico_criacao: t.responsavel_tecnico_criacao,
-            responsavel_tecnico_assinatura_url: t.responsavel_tecnico_assinatura_url,
-            // Campos legados
-            engenheiro_responsavel_nome: t.engenheiro_responsavel_nome,
-            engenheiro_responsavel_crea: t.engenheiro_responsavel_crea,
-            engenheiro_responsavel_assinatura_url: t.engenheiro_responsavel_assinatura_url,
-            conteudo_programatico: t.conteudo_programatico,
-            aproveitamento: t.aproveitamento,
-            local: t.local,
-            ativo: t.ativo,
-          };
-        });
-        await sigo.entities.Treinamento.bulkCreate(treinamentosDuplicados);
-      }
-
+      await duplicarFuncao(sigo, funcao, empresaAtiva.id);
       toast.success("Função duplicada com tudo!");
       loadFuncoes();
     } catch (error) {

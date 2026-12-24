@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Shield, AlertTriangle, Clock, UserCheck, FileWarning, Calendar } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { diasAte, lerData } from "@/lib/data-calendario";
+import { contarAso, contarCursos } from "@/lib/painel-seguranca";
 
 export default function WidgetDashSeguranca({ onDadosCarregados }) {
   const { empresaAtiva } = useEmpresa();
@@ -25,24 +26,10 @@ export default function WidgetDashSeguranca({ onDadosCarregados }) {
 
       const hoje = new Date();
 
-      // Treinamentos/cursos próximos de vencer (data_vencimento nos próximos 30 dias)
-      let cursosVencendo = 0,
-        cursosVencidos = 0;
-      let asoVencendo = 0,
-        asoVencido = 0;
+      const aso = contarAso(funcionarios);
       let contratoVencendo90 = 0; // contratados nos últimos 90 dias (período de experiência)
 
       funcionarios.forEach((f) => {
-        // ASO (data_aso ou data_exame_admissional)
-        const dataAso = f.data_aso || f.data_exame_medico;
-        if (dataAso) {
-          const venc = lerData(dataAso);
-          venc.setFullYear(venc.getFullYear() + 1); // ASO anual
-          const dias = diasAte(venc);
-          if (dias < 0) asoVencido++;
-          else if (dias <= 30) asoVencendo++;
-        }
-
         // Contrato de experiência (90 dias após admissão)
         const dataAdmissao = f.data_admissao;
         if (dataAdmissao) {
@@ -54,15 +41,11 @@ export default function WidgetDashSeguranca({ onDadosCarregados }) {
       });
 
       // Treinamentos
-      let treinamentos = [];
+      let cursos = { vencidos: 0, vencendo: 0 };
       try {
-        treinamentos = await sigo.entities.Treinamento.filter({ empresa_id: empresaAtiva.id });
-        treinamentos.forEach((t) => {
-          if (!t.data_vencimento) return;
-          const dias = diasAte(t.data_vencimento);
-          if (dias < 0) cursosVencidos++;
-          else if (dias <= 30) cursosVencendo++;
-        });
+        cursos = contarCursos(
+          await sigo.entities.Treinamento.filter({ empresa_id: empresaAtiva.id, ativo: true })
+        );
       } catch {}
 
       // Inspeções (InspecaoCampo do mês atual)
@@ -79,10 +62,10 @@ export default function WidgetDashSeguranca({ onDadosCarregados }) {
 
       const d = {
         totalFuncionarios: funcionarios.length,
-        cursosVencendo,
-        cursosVencidos,
-        asoVencendo,
-        asoVencido,
+        cursosVencendo: cursos.vencendo,
+        cursosVencidos: cursos.vencidos,
+        asoVencendo: aso.vencendo,
+        asoVencido: aso.vencidos,
         contratoVencendo90,
         inspecoesMes,
       };

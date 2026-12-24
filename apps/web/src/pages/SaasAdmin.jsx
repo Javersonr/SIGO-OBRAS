@@ -33,6 +33,14 @@ import ExportacaoDadosTab from "@/components/saas/ExportacaoDadosTab";
 import IntegracoesTab from "@/components/saas/IntegracoesTab";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { vazioENulo } from "@/lib/campos-vazios";
+import {
+  assinaturaDaEmpresa,
+  camposDaEmpresa,
+  registroDaAssinatura,
+  registroDoBoleto,
+  registroDoPagamento,
+} from "@/lib/saas-registros";
 
 const statusColors = {
   Ativa: "bg-green-100 text-green-700",
@@ -119,14 +127,7 @@ export default function SaasAdmin() {
   });
 
   // Form data
-  const [empresaForm, setEmpresaForm] = useState({
-    nome: "",
-    razao_social: "",
-    cnpj: "",
-    email: "",
-    telefone: "",
-    is_super_admin_empresa: false,
-  });
+  const [empresaForm, setEmpresaForm] = useState(camposDaEmpresa());
   const [planoForm, setPlanoForm] = useState({
     nome: "",
     descricao: "",
@@ -175,7 +176,6 @@ export default function SaasAdmin() {
     data_vencimento: "",
     status: "Pendente",
     forma_pagamento: "Boleto",
-    assinatura_id: "",
   });
   const [superAdminForm, setSuperAdminForm] = useState({ nome_completo: "", email: "", senha: "" });
 
@@ -241,26 +241,9 @@ export default function SaasAdmin() {
   };
 
   const handleOpenEmpresaModal = (empresa = null) => {
-    if (empresa) {
-      setSelectedEmpresa(empresa);
-      setEmpresaForm({
-        nome: empresa.nome,
-        razao_social: empresa.razao_social || "",
-        cnpj: empresa.cnpj || "",
-        email: empresa.email || "",
-        telefone: empresa.telefone || "",
-        is_super_admin_empresa: empresa.is_super_admin_empresa || false,
-      });
-    } else {
-      setSelectedEmpresa(null);
-      setEmpresaForm({
-        nome: "",
-        razao_social: "",
-        cnpj: "",
-        email: "",
-        telefone: "",
-        is_super_admin_empresa: false,
-      });
+    setSelectedEmpresa(empresa);
+    setEmpresaForm(camposDaEmpresa(empresa));
+    if (!empresa) {
       setDuplicarEmpresaOrigemId("");
       setDuplicarCategorias({
         treinamentos: false,
@@ -429,12 +412,7 @@ export default function SaasAdmin() {
       const empresa = empresas.find((e) => e.id === assinaturaForm.empresa_id);
       const plano = planos.find((p) => p.id === assinaturaForm.plano_id);
 
-      const data = {
-        ...assinaturaForm,
-        empresa_nome: empresa?.nome || "",
-        plano_nome: plano?.nome || "",
-        valor_mensal: plano?.valor_mensal || 0,
-      };
+      const data = registroDaAssinatura(assinaturaForm, empresa, plano);
 
       if (selectedAssinatura) {
         await sigo.entities.Assinatura.update(selectedAssinatura.id, data);
@@ -503,13 +481,13 @@ export default function SaasAdmin() {
       const desconto = (valorBase * propostaForm.desconto_percentual) / 100;
       const valorFinal = valorBase - desconto;
 
-      const data = {
+      const data = vazioENulo({
         ...propostaForm,
         plano_nome: plano?.nome || "",
         valor_mensal: valorBase,
         valor_final: valorFinal,
         status: selectedProposta?.status || "Rascunho",
-      };
+      });
 
       if (selectedProposta) {
         await sigo.entities.PropostaComercial.update(selectedProposta.id, data);
@@ -563,11 +541,7 @@ export default function SaasAdmin() {
 
     try {
       const empresa = empresas.find((e) => e.id === boletoForm.empresa_id);
-      const data = {
-        ...boletoForm,
-        empresa_nome: empresa?.nome || "",
-        status: selectedBoleto?.status || "Emitido",
-      };
+      const data = registroDoBoleto(boletoForm, empresa, selectedBoleto);
 
       if (selectedBoleto) {
         await sigo.entities.BoletoBancario.update(selectedBoleto.id, data);
@@ -606,25 +580,24 @@ export default function SaasAdmin() {
       data_vencimento: "",
       status: "Pendente",
       forma_pagamento: "Boleto",
-      assinatura_id: "",
     });
     setShowPagamentoModal(true);
   };
 
   const handleSavePagamento = async () => {
-    if (!pagamentoForm.empresa_id) {
-      toast.error("Selecione uma empresa");
+    if (!pagamentoForm.empresa_id || !pagamentoForm.valor || !pagamentoForm.data_vencimento) {
+      toast.error("Preencha todos os campos");
+      return;
+    }
+    const assinatura = assinaturaDaEmpresa(assinaturas, pagamentoForm.empresa_id);
+    if (!assinatura) {
+      toast.error("Esta empresa ainda não tem assinatura. Crie a assinatura antes do pagamento.");
       return;
     }
 
     try {
       const empresa = empresas.find((e) => e.id === pagamentoForm.empresa_id);
-      const data = {
-        ...pagamentoForm,
-        empresa_nome: empresa?.nome || "",
-      };
-
-      await sigo.entities.Pagamento.create(data);
+      await sigo.entities.Pagamento.create(registroDoPagamento(pagamentoForm, empresa, assinatura));
       toast.success("Pagamento registrado");
       setShowPagamentoModal(false);
       loadData();
@@ -1532,6 +1505,17 @@ export default function SaasAdmin() {
                 setPagamentoForm({ ...pagamentoForm, valor: parseFloat(e.target.value) })
               }
             />
+            <div>
+              <Label>Vencimento *</Label>
+              <Input
+                type="date"
+                value={pagamentoForm.data_vencimento}
+                onChange={(e) =>
+                  setPagamentoForm({ ...pagamentoForm, data_vencimento: e.target.value })
+                }
+                className="mt-1.5"
+              />
+            </div>
           </div>
           <div className="flex justify-end gap-3">
             <Button variant="outline" onClick={() => setShowPagamentoModal(false)}>
