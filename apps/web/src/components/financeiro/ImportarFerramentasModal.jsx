@@ -8,6 +8,13 @@ import { sigo } from "@/api/sigoClient";
 import { Wrench, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import {
+  almoxarifadoDe,
+  gravar,
+  porQueNaoGravou,
+  proximoCodigo,
+} from "@/lib/ferramental-movimento";
+import { codigoRepetido, estaLivre } from "@/lib/ferramental-peca";
 
 export default function ImportarFerramentasModal({ open, onOpenChange, itensNota, empresaAtiva }) {
   const [selecionados, setSelecionados] = useState({});
@@ -17,17 +24,24 @@ export default function ImportarFerramentasModal({ open, onOpenChange, itensNota
 
   React.useEffect(() => {
     if (open && empresaAtiva?.id) {
+      // o que ficou marcado de outra nota não vale para esta
+      setSelecionados({});
+      setAssociacoes({});
       loadFerramentasBanco();
     }
   }, [open, empresaAtiva?.id]);
 
+  const lerCaminhoes = () =>
+    sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true });
+
   const loadFerramentasBanco = async () => {
     try {
-      const ferramentas = await sigo.entities.Ferramenta.filter({
-        empresa_id: empresaAtiva.id,
-        ativo: true,
-      });
-      setFerramentasBanco(ferramentas);
+      const [ferramentas, caminhoes] = await Promise.all([
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        lerCaminhoes(),
+      ]);
+      // a compra fica no almoxarifado: não entra na que está com alguém, no caminhão ou no conserto
+      setFerramentasBanco(ferramentas.filter((f) => estaLivre(f, caminhoes)));
     } catch (error) {
       console.error("Erro ao carregar ferramentas:", error);
     }
@@ -59,57 +73,70 @@ export default function ImportarFerramentasModal({ open, onOpenChange, itensNota
 
     setSalvando(true);
     try {
-      const ferramentasParaCriar = [];
-      const ferramentasParaAtualizar = [];
+      const [cadastro, caminhoes, localizacao] = await Promise.all([
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id }),
+        lerCaminhoes(),
+        almoxarifadoDe(sigo.entities, empresaAtiva.id),
+      ]);
+      const lista = [];
 
-      itemsSelecionados.forEach(({ item, index }) => {
-        const ferramentaAssociada = associacoes[index];
+      for (const { item, index } of itemsSelecionados) {
+        const compra = {
+          quantidade_estoque: Math.round(item.quantidade) || 1,
+          valor_aquisicao: parseFloat(item.valor_unitario) || 0,
+          data_aquisicao: hojeLocalISO(),
+        };
 
-        if (ferramentaAssociada) {
-          // Atualizar ferramenta existente
-          ferramentasParaAtualizar.push({
-            id: ferramentaAssociada,
-            quantidade_estoque: Math.round(item.quantidade) || 1,
-            valor_aquisicao: parseFloat(item.valor_unitario) || 0,
-            data_aquisicao: hojeLocalISO(),
+        if (associacoes[index]) {
+          const ferramenta = cadastro.find((f) => f.id === associacoes[index]);
+          if (!ferramenta || !estaLivre(ferramenta, caminhoes)) {
+            handleAssociar(index, "");
+            loadFerramentasBanco();
+            toast.error(
+              `A ferramenta ligada a "${item.descricao}" não está mais no almoxarifado. Escolha outra ou deixe como nova.`
+            );
+            return;
+          }
+          const { id, quantidade_estoque, status, funcionario_id, localizacao: local } = ferramenta;
+          // fica na lista lida: outro item da nota pode ser da mesma ferramenta
+          ferramenta.quantidade_estoque = (quantidade_estoque ?? 1) + compra.quantidade_estoque;
+          lista.push({
+            tabela: "ferramenta",
+            id,
+            antes: { quantidade_estoque, status, funcionario_id, localizacao: local },
+            dados: { ...compra, quantidade_estoque: ferramenta.quantidade_estoque },
           });
         } else {
-          // Criar nova ferramenta
-          ferramentasParaCriar.push({
+          const { descricao } = item;
+          const codigo =
+            item.codigo && !codigoRepetido(cadastro, item.codigo)
+              ? item.codigo
+              : proximoCodigo(cadastro, "Ferramenta", descricao);
+          const nova = {
+            ...compra,
             empresa_id: empresaAtiva.id,
-            codigo: item.codigo || `FER-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-            descricao: item.descricao,
-            marca: "",
-            modelo: "",
-            numero_serie: "",
+            codigo,
+            qrcode_data: codigo,
+            descricao,
             status: "Disponível",
-            localizacao: "Almoxarifado Central",
-            quantidade_estoque: Math.round(item.quantidade) || 1,
-            valor_aquisicao: parseFloat(item.valor_unitario) || 0,
-            data_aquisicao: hojeLocalISO(),
+            localizacao,
+            valor_unitario: compra.valor_aquisicao,
             ativo: true,
-            observacoes: `Importada da NF - ${item.descricao}`,
-          });
+            observacoes: `Importada da NF - ${descricao}`,
+          };
+          cadastro.push(nova);
+          lista.push({ tabela: "ferramenta", dados: nova });
         }
-      });
-
-      if (ferramentasParaCriar.length > 0) {
-        await sigo.entities.Ferramenta.bulkCreate(ferramentasParaCriar);
       }
 
-      for (const ferr of ferramentasParaAtualizar) {
-        await sigo.entities.Ferramenta.update(ferr.id, ferr);
-      }
+      await gravar(lista);
 
-      toast.success(
-        `${ferramentasParaCriar.length} criada(s), ${ferramentasParaAtualizar.length} atualizada(s)`
-      );
-      setSelecionados({});
-      setAssociacoes({});
+      const criadas = lista.filter(({ id }) => !id).length;
+      toast.success(`${criadas} criada(s), ${lista.length - criadas} atualizada(s)`);
       onOpenChange(false);
     } catch (error) {
       console.error("Erro ao salvar ferramentas:", error);
-      toast.error("Erro ao salvar ferramentas");
+      toast.error(porQueNaoGravou(error));
     } finally {
       setSalvando(false);
     }

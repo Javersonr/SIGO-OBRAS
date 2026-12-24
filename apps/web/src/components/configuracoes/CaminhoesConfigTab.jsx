@@ -1,13 +1,48 @@
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
+import { useEmpresa } from "@/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Truck, Wrench, Search, Check, ChevronDown, ChevronUp, Upload } from "lucide-react";
+import { Truck, Wrench, Search, Check, ChevronDown, ChevronUp } from "lucide-react";
 import { toast } from "sonner";
+import { hojeLocalISO } from "@/lib/data-calendario";
+import { matchBusca } from "@/lib/busca";
+import {
+  estaLivre,
+  estaNoCaminhao,
+  somarUnidades,
+  somarValor,
+  unidades,
+} from "@/lib/ferramental-peca";
+import { movimentar, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import CampoQuantidade from "@/components/ferramental/CampoQuantidade";
+
+function BotaoMover({ ferramenta, onMover, children, ...props }) {
+  const [quantidade, setQuantidade] = useState(1);
+  const tem = unidades(ferramenta);
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      {tem > 1 && (
+        <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-500">
+          Quantas
+          <CampoQuantidade
+            campo={Input}
+            max={tem}
+            valor={quantidade}
+            onChange={setQuantidade}
+            className="h-8 w-16 text-center"
+          />
+          de {tem}
+        </label>
+      )}
+      <Button size="sm" onClick={() => onMover(quantidade)} {...props}>
+        {children}
+      </Button>
+    </div>
+  );
+}
 
 export default function CaminhoesConfigTab({ empresaAtiva }) {
   const [caminhoes, setCaminhoes] = useState([]);
@@ -16,9 +51,7 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
   const [expandedCaminhaoId, setExpandedCaminhaoId] = useState(null);
   const [searchFerramentas, setSearchFerramentas] = useState("");
   const [saving, setSaving] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [ferramentasObrigatorias, setFerramentasObrigatorias] = useState([]);
-  const [ferramentasSelecionadas, setFerramentasSelecionadas] = useState([]);
+  const { user } = useEmpresa();
 
   const loadData = async () => {
     if (!empresaAtiva?.id) return;
@@ -26,7 +59,7 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
     try {
       const [cam, ferr] = await Promise.all([
         sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }, "", 1000),
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
       setCaminhoes(cam.sort((a, b) => (a.placa || "").localeCompare(b.placa || "")));
       setFerramentas(ferr);
@@ -41,79 +74,38 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
     loadData();
   }, [empresaAtiva?.id]);
 
-  const carregarFerramentasObrigatorias = async () => {
-    if (!empresaAtiva?.id) return;
-    try {
-      const obrigatorias = await sigo.entities.Ferramenta.filter({
-        empresa_id: empresaAtiva.id,
-        obrigatoria_caminhao: true,
-        ativo: true,
-      });
-      setFerramentasObrigatorias(obrigatorias);
-      setFerramentasSelecionadas(obrigatorias.map((f) => f.id));
-    } catch {
-      toast.error("Erro ao carregar ferramentas obrigatórias");
-    }
-  };
-
-  const aplicarFerramentasObrigatorias = async () => {
-    if (ferramentasSelecionadas.length === 0) {
-      toast.error("Selecione ao menos uma ferramenta");
-      return;
-    }
-
-    setSaving(true);
-    try {
-      for (const caminhao of caminhoes) {
-        for (const ferramentaId of ferramentasSelecionadas) {
-          const ferramenta = ferramentas.find((f) => f.id === ferramentaId);
-          if (ferramenta && ferramenta.caminhao_id !== caminhao.id) {
-            await sigo.entities.Ferramenta.update(ferramentaId, {
-              caminhao_id: caminhao.id,
-              localizacao: caminhao.placa,
-              obrigatoria_caminhao: true,
-            });
-          }
-        }
-      }
-      await loadData();
-      setShowImportModal(false);
-      toast.success("Ferramentas obrigatórias definidas em todos os caminhões");
-    } catch {
-      toast.error("Erro ao aplicar ferramentas obrigatórias");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const getFerramentasCaminhao = (caminhaoId) => {
-    return ferramentas.filter((f) => f.caminhao_id === caminhaoId);
-  };
+  const getFerramentasCaminhao = (caminhao) =>
+    ferramentas.filter((f) => estaNoCaminhao(f, caminhao));
 
   const toggleCaminhao = (caminhaoId) => {
     setExpandedCaminhaoId(expandedCaminhaoId === caminhaoId ? null : caminhaoId);
     setSearchFerramentas("");
   };
 
-  const handleToggleFerramenta = async (ferramentaId, isAdicionando) => {
+  const moverFerramenta = async (ferramenta, quantidade, caminhao) => {
     setSaving(true);
     try {
-      if (isAdicionando) {
-        await sigo.entities.Ferramenta.update(ferramentaId, {
-          caminhao_id: selectedCaminhao.id,
-          localizacao: selectedCaminhao.placa,
-        });
-        toast.success("Ferramenta vinculada");
-      } else {
-        await sigo.entities.Ferramenta.update(ferramentaId, {
-          caminhao_id: null,
-          localizacao: "",
-        });
-        toast.success("Ferramenta desvinculada");
-      }
+      await movimentar(sigo.entities, empresaAtiva.id, [
+        {
+          peca: ferramenta,
+          quantidade,
+          ...(caminhao
+            ? {
+                tipo_movimentacao: "Movimentação para Caminhão",
+                caminhao_id: caminhao.id,
+                caminhao_placa: caminhao.placa,
+              }
+            : { tipo_movimentacao: "Devolução" }),
+          data_movimentacao: hojeLocalISO(),
+          usuario_id: user?.id,
+          usuario_nome: user?.full_name,
+        },
+      ]);
+      toast.success(caminhao ? "Ferramenta vinculada" : "Ferramenta desvinculada");
       await loadData();
-    } catch {
-      toast.error("Erro ao atualizar ferramenta");
+    } catch (error) {
+      console.error("Erro ao mover ferramenta:", error);
+      toast.error(porQueNaoGravou(error));
     } finally {
       setSaving(false);
     }
@@ -122,28 +114,19 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
   const selectedCaminhao = expandedCaminhaoId
     ? caminhoes.find((c) => c.id === expandedCaminhaoId)
     : null;
-  const ferramentasDoCaminhao = selectedCaminhao ? getFerramentasCaminhao(selectedCaminhao.id) : [];
+  const ferramentasDoCaminhao = selectedCaminhao ? getFerramentasCaminhao(selectedCaminhao) : [];
+  const paraAdicionar = ferramentas
+    .filter((f) => estaLivre(f, caminhoes) && matchBusca(searchFerramentas, f.codigo, f.descricao))
+    .sort((a, b) => (a.descricao || "").localeCompare(b.descricao || ""));
 
   return (
     <>
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <Truck className="w-5 h-5 text-slate-600" />
-              Caminhões ({caminhoes.length})
-            </CardTitle>
-            <Button
-              onClick={() => {
-                carregarFerramentasObrigatorias();
-                setShowImportModal(true);
-              }}
-              className="bg-blue-600 hover:bg-blue-700 gap-2"
-            >
-              <Upload className="w-4 h-4" />
-              Ferramentas Obrigatórias
-            </Button>
-          </div>
+          <CardTitle className="flex items-center gap-2">
+            <Truck className="w-5 h-5 text-slate-600" />
+            Caminhões ({caminhoes.length})
+          </CardTitle>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -156,8 +139,8 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
           ) : (
             <div className="space-y-3">
               {caminhoes.map((c) => {
-                const ferrs = getFerramentasCaminhao(c.id);
-                const valorTotal = ferrs.reduce((s, f) => s + (f.valor_unitario || 0), 0);
+                const ferrs = getFerramentasCaminhao(c);
+                const valorTotal = somarValor(ferrs);
 
                 return (
                   <Card key={c.id} className="border border-slate-200">
@@ -172,7 +155,7 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
                           <div className="flex items-center gap-3 flex-wrap">
                             <Badge variant="outline" className="text-xs">
                               <Wrench className="w-3 h-3 mr-1" />
-                              {ferrs.length} ferramentas
+                              {somarUnidades(ferrs)} ferramentas
                             </Badge>
                             {valorTotal > 0 && (
                               <span className="text-xs text-slate-600">
@@ -203,7 +186,7 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
                           <div>
                             <h4 className="font-semibold text-sm mb-2 flex items-center gap-2 text-green-700">
                               <Check className="w-4 h-4" />
-                              Ferramentas Vinculadas ({ferramentasDoCaminhao.length})
+                              Ferramentas Vinculadas ({somarUnidades(ferramentasDoCaminhao)})
                             </h4>
                             <div className="space-y-2">
                               {ferramentasDoCaminhao.map((f) => {
@@ -226,15 +209,15 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
                                       </div>
                                       <p className="text-sm text-slate-800">{f.descricao}</p>
                                     </div>
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => handleToggleFerramenta(f.id, false)}
+                                    <BotaoMover
+                                      ferramenta={f}
+                                      onMover={(quantidade) => moverFerramenta(f, quantidade)}
                                       disabled={saving}
+                                      variant="outline"
                                       className="text-red-600 hover:bg-red-50"
                                     >
                                       Remover
-                                    </Button>
+                                    </BotaoMover>
                                   </div>
                                 );
                               })}
@@ -257,73 +240,40 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
                           </div>
 
                           <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-lg">
-                            {ferramentas.filter(
-                              (f) =>
-                                f.caminhao_id !== c.id &&
-                                (!searchFerramentas ||
-                                  f.codigo
-                                    ?.toLowerCase()
-                                    .includes(searchFerramentas.toLowerCase()) ||
-                                  f.descricao
-                                    ?.toLowerCase()
-                                    .includes(searchFerramentas.toLowerCase()))
-                            ).length === 0 ? (
+                            {paraAdicionar.length === 0 ? (
                               <div className="p-4 text-center text-slate-500">
                                 <p className="text-sm">Nenhuma ferramenta disponível</p>
                               </div>
                             ) : (
                               <div className="space-y-1 p-2">
-                                {ferramentas
-                                  .filter(
-                                    (f) =>
-                                      f.caminhao_id !== c.id &&
-                                      (!searchFerramentas ||
-                                        f.codigo
-                                          ?.toLowerCase()
-                                          .includes(searchFerramentas.toLowerCase()) ||
-                                        f.descricao
-                                          ?.toLowerCase()
-                                          .includes(searchFerramentas.toLowerCase()))
-                                  )
-                                  .sort((a, b) =>
-                                    (a.descricao || "").localeCompare(b.descricao || "")
-                                  )
-                                  .map((f) => {
-                                    const outrosCaminhoes = caminhoes.find(
-                                      (cm) => cm.id === f.caminhao_id
-                                    );
-                                    return (
-                                      <div
-                                        key={f.id}
-                                        className="flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50"
-                                      >
-                                        <div className="flex-1">
-                                          <span className="text-xs font-mono font-semibold text-amber-600">
-                                            {f.codigo}
-                                          </span>
-                                          <p className="text-sm text-slate-800">{f.descricao}</p>
-                                          {outrosCaminhoes && (
-                                            <p className="text-xs text-slate-500">
-                                              Vinculado: {outrosCaminhoes.placa}
-                                            </p>
-                                          )}
-                                          {f.valor_unitario && (
-                                            <p className="text-xs text-slate-600">
-                                              R$ {f.valor_unitario.toFixed(2)}
-                                            </p>
-                                          )}
-                                        </div>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => handleToggleFerramenta(f.id, true)}
-                                          disabled={saving}
-                                          className="bg-green-600 hover:bg-green-700"
-                                        >
-                                          Adicionar
-                                        </Button>
+                                {paraAdicionar.map((f) => {
+                                  return (
+                                    <div
+                                      key={f.id}
+                                      className="flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:bg-slate-50"
+                                    >
+                                      <div className="flex-1">
+                                        <span className="text-xs font-mono font-semibold text-amber-600">
+                                          {f.codigo}
+                                        </span>
+                                        <p className="text-sm text-slate-800">{f.descricao}</p>
+                                        {f.valor_unitario > 0 && (
+                                          <p className="text-xs text-slate-600">
+                                            R$ {f.valor_unitario.toFixed(2)}
+                                          </p>
+                                        )}
                                       </div>
-                                    );
-                                  })}
+                                      <BotaoMover
+                                        ferramenta={f}
+                                        onMover={(quantidade) => moverFerramenta(f, quantidade, c)}
+                                        disabled={saving}
+                                        className="bg-green-600 hover:bg-green-700"
+                                      >
+                                        Adicionar
+                                      </BotaoMover>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -337,61 +287,6 @@ export default function CaminhoesConfigTab({ empresaAtiva }) {
           )}
         </CardContent>
       </Card>
-
-      {/* Modal Ferramentas Obrigatórias */}
-      <Sheet open={showImportModal} onOpenChange={setShowImportModal}>
-        <SheetContent side="right" className="w-full sm:w-96 overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>Ferramentas Obrigatórias para Caminhões</SheetTitle>
-            <p className="text-sm text-slate-600 mt-2">
-              Selecione as ferramentas que serão obrigatórias em todos os caminhões
-            </p>
-          </SheetHeader>
-
-          <div className="mt-6 space-y-3">
-            {ferramentas.length === 0 ? (
-              <p className="text-center text-slate-500 py-4">Nenhuma ferramenta disponível</p>
-            ) : (
-              ferramentas.map((f) => (
-                <div
-                  key={f.id}
-                  className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 hover:bg-slate-50"
-                >
-                  <Checkbox
-                    checked={ferramentasSelecionadas.includes(f.id)}
-                    onCheckedChange={(checked) => {
-                      if (checked) {
-                        setFerramentasSelecionadas([...ferramentasSelecionadas, f.id]);
-                      } else {
-                        setFerramentasSelecionadas(
-                          ferramentasSelecionadas.filter((id) => id !== f.id)
-                        );
-                      }
-                    }}
-                  />
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-slate-800">{f.descricao}</p>
-                    <p className="text-xs text-slate-500">{f.codigo}</p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <div className="mt-6 flex gap-3">
-            <Button variant="outline" onClick={() => setShowImportModal(false)} className="flex-1">
-              Cancelar
-            </Button>
-            <Button
-              onClick={aplicarFerramentasObrigatorias}
-              disabled={saving || ferramentasSelecionadas.length === 0}
-              className="flex-1 bg-blue-600 hover:bg-blue-700"
-            >
-              {saving ? "Aplicando..." : "Aplicar"}
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
     </>
   );
 }

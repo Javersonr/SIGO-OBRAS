@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo } from "react";
+import { sigo } from "@/api/sigoClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +40,7 @@ import RelatorioFuncao from "./RelatorioFuncao";
 import AlertasConformidadeFerramental from "./AlertasConformidadeFerramental";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { diaCalendario, diasAte, hojeLocalISO, noPeriodo } from "@/lib/data-calendario";
+import { daParaUsar, estaLivre, somarUnidades, somarValor, unidades } from "@/lib/ferramental-peca";
 
 const COLORS = [
   "#f59e0b",
@@ -60,16 +62,25 @@ const statusColors = {
   Sucata: "bg-red-100 text-red-700",
 };
 
-export default function RelatorioFerramental({
-  ferramentas,
-  movimentacoes,
-  almoxarifados,
-  empresaAtiva,
-}) {
+export default function RelatorioFerramental({ ferramentas, almoxarifados, empresaAtiva }) {
+  const [movimentacoes, setMovimentacoes] = useState([]);
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
   const [filterTipo, setFilterTipo] = useState("all");
   const [filterLocalizacao, setFilterLocalizacao] = useState("all");
+
+  useEffect(() => {
+    // as mais novas por último: a lista mostra o fim
+    sigo.entities.MovimentacaoFerramenta.filter(
+      { empresa_id: empresaAtiva.id },
+      "data_movimentacao"
+    )
+      .then(setMovimentacoes)
+      .catch((error) => {
+        console.error("Erro ao carregar as movimentações:", error);
+        toast.error("Erro ao carregar as movimentações");
+      });
+  }, [empresaAtiva.id]);
 
   // Filtrar dados
   const dadosFiltrados = useMemo(() => {
@@ -95,12 +106,12 @@ export default function RelatorioFerramental({
     const grupos = {};
     dadosFiltrados.ferrFiltradas.forEach((f) => {
       const local = f.localizacao || "Sem localização";
-      grupos[local] = (grupos[local] || 0) + 1;
+      grupos[local] = (grupos[local] || 0) + unidades(f);
     });
     return Object.entries(grupos).map(([nome, quantidade]) => ({
       nome,
       quantidade,
-      percentual: ((quantidade / dadosFiltrados.ferrFiltradas.length) * 100).toFixed(1),
+      percentual: ((quantidade / somarUnidades(dadosFiltrados.ferrFiltradas)) * 100).toFixed(1),
     }));
   }, [dadosFiltrados]);
 
@@ -109,21 +120,21 @@ export default function RelatorioFerramental({
     const grupos = {};
     dadosFiltrados.ferrFiltradas.forEach((f) => {
       const status = f.status || "Desconhecido";
-      grupos[status] = (grupos[status] || 0) + 1;
+      grupos[status] = (grupos[status] || 0) + unidades(f);
     });
     return Object.entries(grupos).map(([nome, quantidade]) => ({
       nome,
       quantidade,
-      percentual: ((quantidade / dadosFiltrados.ferrFiltradas.length) * 100).toFixed(1),
+      percentual: ((quantidade / somarUnidades(dadosFiltrados.ferrFiltradas)) * 100).toFixed(1),
     }));
   }, [dadosFiltrados]);
 
-  // 3. Ferramentas com vencimento próximo (próximos 30 dias)
+  // 3. Laudos vencidos ou que vencem em até 30 dias, os mais antigos primeiro
   const ferramentasVencimento = useMemo(() => {
     return dadosFiltrados.ferrFiltradas
       .filter((f) => {
         const dias = diasAte(f.data_vencimento_laudo);
-        return dias !== null && dias >= 0 && dias <= 30;
+        return f.status !== "Sucata" && dias !== null && dias <= 30;
       })
       .sort((a, b) => new Date(a.data_vencimento_laudo) - new Date(b.data_vencimento_laudo));
   }, [dadosFiltrados]);
@@ -151,18 +162,16 @@ export default function RelatorioFerramental({
 
   // Estatísticas gerais
   const stats = useMemo(() => {
-    const total = dadosFiltrados.ferrFiltradas.length;
-    const disponivel = dadosFiltrados.ferrFiltradas.filter((f) => f.status === "Disponível").length;
-    const emUso = dadosFiltrados.ferrFiltradas.filter((f) => f.status === "Em Uso").length;
-    const manutencao = dadosFiltrados.ferrFiltradas.filter(
-      (f) => f.status === "Em Manutenção"
-    ).length;
-    const valorTotal = dadosFiltrados.ferrFiltradas.reduce(
-      (sum, f) => sum + (f.valor_unitario || 0),
-      0
-    );
-
-    return { total, disponivel, emUso, manutencao, valorTotal };
+    // a sucata não é estoque, e a peça de caminhão não está livre, mesmo marcada como disponível
+    const valem = dadosFiltrados.ferrFiltradas.filter((f) => f.status !== "Sucata");
+    const quantas = (condicao) => somarUnidades(valem.filter(condicao));
+    return {
+      total: somarUnidades(valem),
+      disponivel: quantas((f) => estaLivre(f, [])),
+      emUso: quantas((f) => daParaUsar(f) && !estaLivre(f, [])),
+      manutencao: quantas((f) => f.status === "Em Manutenção"),
+      valorTotal: somarValor(valem),
+    };
   }, [dadosFiltrados]);
 
   const handleExportarCSV = (dados, nomeArquivo) => {
@@ -288,7 +297,7 @@ export default function RelatorioFerramental({
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold text-blue-600">{stats.emUso}</div>
-            <p className="text-xs text-slate-500 mt-1">com funcionários</p>
+            <p className="text-xs text-slate-500 mt-1">com funcionários ou em caminhão</p>
           </CardContent>
         </Card>
 
@@ -466,14 +475,14 @@ export default function RelatorioFerramental({
           </div>
         </TabsContent>
 
-        {/* 3. Ferramentas com Vencimento Próximo */}
+        {/* 3. Laudos vencidos ou perto de vencer */}
         <TabsContent value="vencimento">
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle className="flex items-center gap-2">
                   <AlertTriangle className="w-5 h-5 text-orange-600" />
-                  Laudos com Vencimento nos Próximos 30 Dias ({ferramentasVencimento.length})
+                  Laudos vencidos ou que vencem em 30 dias ({ferramentasVencimento.length})
                 </CardTitle>
                 <Button
                   size="sm"
@@ -498,7 +507,7 @@ export default function RelatorioFerramental({
             <CardContent>
               {ferramentasVencimento.length === 0 ? (
                 <p className="text-center text-slate-500 py-8">
-                  Nenhuma ferramenta com vencimento próximo
+                  Nenhum laudo vencido ou perto de vencer
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -516,10 +525,10 @@ export default function RelatorioFerramental({
                     <TableBody>
                       {ferramentasVencimento.map((f) => {
                         const diasRestantes = diasAte(f.data_vencimento_laudo);
-                        const urgente = diasRestantes <= 7;
+                        const vencido = diasRestantes < 0;
 
                         return (
-                          <TableRow key={f.id} className={urgente ? "bg-red-50" : ""}>
+                          <TableRow key={f.id} className={vencido ? "bg-red-50" : ""}>
                             <TableCell className="font-mono text-sm">{f.codigo}</TableCell>
                             <TableCell className="font-medium">{f.descricao}</TableCell>
                             <TableCell>{f.numero_laudo || "-"}</TableCell>
@@ -529,12 +538,12 @@ export default function RelatorioFerramental({
                                 <span>{formatarDataBR(f.data_vencimento_laudo)}</span>
                                 <Badge
                                   className={
-                                    urgente
+                                    vencido
                                       ? "bg-red-100 text-red-700"
-                                      : "bg-orange-100 text-orange-700"
+                                      : "bg-amber-100 text-amber-800"
                                   }
                                 >
-                                  {diasRestantes}d
+                                  {vencido ? `venceu há ${-diasRestantes}d` : `${diasRestantes}d`}
                                 </Badge>
                               </div>
                             </TableCell>
@@ -607,7 +616,7 @@ export default function RelatorioFerramental({
                           </div>
                           <div className="text-right">
                             <Badge variant="secondary" className="text-xs">
-                              +{mov.quantidade || 1}
+                              {mov.quantidade || 1} un.
                             </Badge>
                             <p className="text-xs text-slate-500 mt-1">
                               {formatarDataBR(mov.data_movimentacao || mov.created_date)}

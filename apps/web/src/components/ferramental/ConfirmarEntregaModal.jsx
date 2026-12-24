@@ -1,15 +1,51 @@
-import { normalizarTexto } from "@/lib/busca";
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { Download, Search, CheckCircle2, Loader2 } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { sigo } from "@/api/sigoClient";
-import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { matchBusca } from "@/lib/busca";
+import { vazioENulo } from "@/lib/campos-vazios";
+import { hojeLocalISO } from "@/lib/data-calendario";
 import { recebimentoDeEPI } from "@/lib/declaracao-epi";
+import { gravar, planejar, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import { estaLivre, semPeca } from "@/lib/ferramental-peca";
+import {
+  caDoItem,
+  entregar,
+  itensDoPedido,
+  jaSaiu,
+  porEntregar,
+  separarPecas,
+  sobras,
+  trocarPeca,
+} from "@/lib/ferramental-pedido";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 import { escaparHtml } from "@/lib/html-seguro";
+import CampoQuantidade from "./CampoQuantidade";
+import { PecaDaLinha } from "./EscolherPeca";
+
+const NUMEROS = ["numero_serie", "numero_laudo", "ca"];
+const ABAS = [
+  {
+    tipo: "Ferramenta",
+    rotulo: "⚙️ Ferramentas",
+    cor: "bg-blue-600 hover:bg-blue-700",
+    numero: ["numero_laudo", "Nº de Laudo"],
+    vazia: "Nenhuma ferramenta",
+  },
+  {
+    tipo: "EPI",
+    rotulo: "🛡️ EPIs",
+    cor: "bg-green-600 hover:bg-green-700",
+    numero: ["ca", "Nº do C.A."],
+    vazia: "Nenhum EPI",
+  },
+];
+const CAMPO =
+  "w-full border border-slate-300 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-400";
 
 export default function ConfirmarEntregaModal({
   open,
@@ -19,168 +55,181 @@ export default function ConfirmarEntregaModal({
   onConfirmed,
   empresaAtiva,
 }) {
-  const [loading, setLoading] = useState(false);
-  const [itensEntrega, setItensEntrega] = useState([]);
-  const [acaoEntregaParcial, setAcaoEntregaParcial] = useState("pendente");
-  const [abaFerramentas, setAbaFerramentas] = useState("pendentes");
-  const [abaEpis, setAbaEpis] = useState("pendentes");
-  const [abaModal, setAbaModal] = useState("ferramentas");
+  const [lido, setLido] = useState(null); // o pedido e o estoque, como estavam na última leitura
+  const [sairam, setSairam] = useState([]);
+  const [faltam, setFaltam] = useState([]);
   const [observacoes, setObservacoes] = useState("");
-  const [buscaForramentas, setBuscaForramentas] = useState("");
-  const [buscaEpis, setBuscaEpis] = useState("");
-  const [ferramentasDisponiveis, setFerramentasDisponiveis] = useState([]);
+  const [aba, setAba] = useState(ABAS[0]);
+  const [vendo, setVendo] = useState("pendentes");
+  const [busca, setBusca] = useState("");
+  const [aoFaltar, setAoFaltar] = useState("pendente");
+  const [salvando, setSalvando] = useState(false);
 
-  const itens = (() => {
-    if (!entrega?.itens) return [];
-    return safeParseJSON(entrega.itens, []);
-  })();
+  const vao = faltam.filter(jaSaiu);
+  const trocarLinha = (linha, novas) =>
+    setFaltam(faltam.flatMap((outra) => (outra === linha ? novas : [outra])));
+
+  const ler = async () => {
+    const { Ferramenta, Caminhao, EntregaFerramental, Funcionario } = sigo.entities;
+    const { id, empresa_id, funcionario_id } = entrega;
+    const [pedido, pecas, caminhoes, funcionario] = await Promise.all([
+      EntregaFerramental.get(id),
+      Ferramenta.filter({ empresa_id }),
+      Caminhao.filter({ empresa_id, ativo: true }),
+      funcionario_id && Funcionario.get(funcionario_id),
+    ]);
+    return {
+      pedido,
+      pecas,
+      livres: pecas.filter((peca) => peca.ativo && estaLivre(peca, caminhoes)),
+      registro: funcionario?.numero_registro || funcionario?.cpf,
+    };
+  };
+
+  const mostrar = (leitura) => {
+    if (leitura.pedido?.status !== "Pendente") {
+      toast.error("Este pedido já foi entregue ou cancelado.");
+      onConfirmed?.();
+      onOpenChange(false);
+      return;
+    }
+    const linhas = separarPecas(itensDoPedido(leitura.pedido), leitura.livres);
+    setLido(leitura);
+    setSairam(linhas.filter(jaSaiu));
+    setFaltam(linhas.filter((linha) => !jaSaiu(linha)));
+    setObservacoes(leitura.pedido.observacoes || "");
+  };
 
   useEffect(() => {
-    if (open && entrega?.id) {
-      const carregarDados = async () => {
-        // Buscar ferramentas disponíveis (sem funcionario vinculado)
-        let ferrsDisp = [];
-        if (entrega.empresa_id) {
-          ferrsDisp = await sigo.entities.Ferramenta.filter({
-            empresa_id: entrega.empresa_id,
-            status: "Disponível",
-          }).catch(() => []);
-          setFerramentasDisponiveis(ferrsDisp.filter((f) => !f.funcionario_id));
-        }
-
-        // Para cada item com ferramenta_id, pré-popular laudo/série do cadastro
-        const dados = itens && itens.length > 0 ? itens : [];
-        const itensComDados = await Promise.all(
-          dados.map(async (i) => {
-            let numero_laudo = i.numero_laudo || "";
-            let numero_serie = i.numero_serie || "";
-            if (i.ferramenta_id) {
-              const ferrs = await sigo.entities.Ferramenta.filter({ id: i.ferramenta_id }).catch(
-                () => []
-              );
-              if (ferrs.length > 0) {
-                numero_laudo = i.numero_laudo || ferrs[0].numero_laudo || "";
-                numero_serie = i.numero_serie || ferrs[0].numero_serie || "";
-              }
-            }
-            return {
-              ...i,
-              quantidade_entregue: i.quantidade_entregue ?? 0,
-              conferido: i.conferido ?? false,
-              numero_laudo,
-              numero_serie,
-            };
-          })
-        );
-
-        setItensEntrega(itensComDados);
-        setObservacoes(entrega.observacoes || "");
-        setAbaFerramentas("pendentes");
-        setAbaEpis("pendentes");
-      };
-      carregarDados();
-    }
+    if (!open || !entrega?.id) return;
+    let aberta = true;
+    setLido(null);
+    setSairam([]);
+    setFaltam([]);
+    setAba(ABAS[0]);
+    setVendo("pendentes");
+    setBusca("");
+    setAoFaltar("pendente");
+    ler()
+      .then((leitura) => {
+        if (!aberta) return;
+        mostrar(leitura);
+        const esperam = itensDoPedido(leitura.pedido ?? {}).filter((item) => !jaSaiu(item));
+        if (esperam.length > 0 && esperam.every(({ tipo }) => tipo === "EPI")) setAba(ABAS[1]);
+      })
+      .catch((erro) => {
+        console.error("Erro ao carregar as ferramentas:", erro);
+        toast.error("Não deu para carregar. Confira a internet, feche e abra de novo.");
+      });
+    return () => {
+      aberta = false;
+    };
   }, [open, entrega?.id]);
 
   const handleConfirmar = async () => {
-    const itensEntreguesConferidos = itensEntrega.filter(
-      (i) => i.conferido && (i.quantidade_entregue ?? 0) > 0
-    );
-    if (itensEntreguesConferidos.length === 0) {
-      toast.error("Você precisa entregar e conferir pelo menos 1 item");
-      return;
-    }
-
-    const itensComQuantidadeEntregada = itensEntrega.filter(
-      (i) => (i.quantidade_entregue ?? 0) > 0
-    );
-    if (
-      itensComQuantidadeEntregada.length > 0 &&
-      itensComQuantidadeEntregada.length !== itensEntreguesConferidos.length
-    ) {
-      const naoConferidos = itensComQuantidadeEntregada.length - itensEntreguesConferidos.length;
-      toast.error(
-        `${naoConferidos} item(ns) entregue(s) ainda não foi(foram) conferido(s). Marque o checkbox para confirmar cada item.`
-      );
-      return;
-    }
-
-    setLoading(true);
+    setSalvando(true);
     try {
-      const dataEntrega = format(new Date(), "yyyy-MM-dd");
-
-      const todasAsQuantidadesBatem =
-        itensEntrega.length > 0 &&
-        itensEntrega.every((item) => (item.quantidade_entregue ?? 0) === (item.quantidade ?? 1));
-
-      const novoStatus = todasAsQuantidadesBatem
-        ? "Entregue"
-        : acaoEntregaParcial === "concluir"
-          ? "Entregue"
-          : "Pendente";
-
-      await sigo.entities.EntregaFerramental.update(entrega.id, {
-        status: novoStatus,
-        responsavel_entrega_nome: user?.full_name || "",
-        responsavel_entrega_email: user?.email || "",
-        data_entrega: dataEntrega,
-        biometria_capturada: false,
-        biometria_template: "",
-        observacoes: observacoes || entrega.observacoes || "",
-        itens: JSON.stringify(itensEntrega),
-      });
-
-      const movimentacoes = itensEntrega
-        .filter((item) => item.quantidade_entregue > 0 && item.ferramenta_id && item.conferido)
-        .map((item) => {
-          const mov = {
-            empresa_id: entrega.empresa_id,
-            data_movimentacao: dataEntrega,
-            tipo_movimentacao: "Entrega",
-            ferramenta_descricao: item.descricao || item.ferramenta || item.item || "",
-            quantidade: item.quantidade_entregue,
-            usuario_nome: user?.full_name || "", // col. é usuario_nome; `tipo` não existe na tabela
-            observacoes: `Entrega confirmada - ${entrega.solicitante_nome || "Sem solicitante"}`,
-            ferramenta_id: item.ferramenta_id,
-          };
-          if (entrega.funcionario_id) mov.funcionario_id = entrega.funcionario_id;
-          if (entrega.funcionario_nome) mov.funcionario_nome = entrega.funcionario_nome;
-          if (entrega.caminhao_id) mov.caminhao_id = entrega.caminhao_id;
-          if (entrega.caminhao_placa) mov.caminhao_placa = entrega.caminhao_placa;
-          return mov;
-        });
-
-      if (movimentacoes.length > 0) {
-        await sigo.entities.MovimentacaoFerramenta.bulkCreate(movimentacoes);
+      const { pedido } = lido;
+      const agora = await ler();
+      if (agora.pedido?.updated_at !== pedido.updated_at) {
+        toast.error("Outra pessoa acabou de mexer neste pedido. Confira de novo.");
+        mostrar(agora);
+        return;
       }
 
-      // Atualizar número de série, laudo e STATUS das ferramentas entregues → Em Uso
-      const atualizacoes = itensEntrega.filter(
-        (item) => item.ferramenta_id && item.conferido && item.quantidade_entregue > 0
-      );
-      await Promise.all(
-        atualizacoes.map((item) => {
-          const updates = { status: "Em Uso" };
-          if (item.numero_serie !== undefined) updates.numero_serie = item.numero_serie;
-          if (item.numero_laudo !== undefined) updates.numero_laudo = item.numero_laudo;
-          if (entrega.funcionario_id) {
-            updates.funcionario_id = entrega.funcionario_id;
-            updates.funcionario_nome = entrega.funcionario_nome || "";
-          }
-          if (entrega.caminhao_id) {
-            updates.localizacao = entrega.caminhao_placa || "";
-          }
-          return sigo.entities.Ferramenta.update(item.ferramenta_id, updates).catch(() => {});
-        })
-      );
+      const hoje = hojeLocalISO();
+      const quando = { data_entrega: hoje, responsavel_entrega: user?.full_name };
+      const prontas = vao.map((linha) => ({ linha, ...entregar(linha, quando) }));
+      const daPeca = prontas.map(({ saiu }) => saiu).filter((saiu) => saiu.ferramenta_id);
+      const ocupadas = semPeca(daPeca, agora.livres);
+      if (ocupadas.length > 0) {
+        const soltas = prontas.filter(({ saiu }) => ocupadas.includes(saiu)).map((p) => p.linha);
+        const firmes = faltam.filter((linha) => !soltas.includes(linha));
+        setLido(agora);
+        setFaltam([...separarPecas(porEntregar(soltas), sobras(agora.livres, firmes)), ...firmes]);
+        const nomes = soltas.map((linha) => linha.descricao).join(", ");
+        toast.error(`A peça marcada já saiu do estoque. Confira de novo: ${nomes}`);
+        return;
+      }
 
-      toast.success("Entrega confirmada com sucesso!");
-      onConfirmed?.();
+      const destino = pedido.caminhao_id
+        ? {
+            tipo_movimentacao: "Movimentação para Caminhão",
+            caminhao_id: pedido.caminhao_id,
+            caminhao_placa: pedido.caminhao_placa,
+          }
+        : {
+            tipo_movimentacao: "Entrega para Funcionário",
+            funcionario_id: pedido.funcionario_id,
+            funcionario_nome: pedido.funcionario_nome,
+          };
+      const { lista, pecas } = await planejar(
+        sigo.entities,
+        pedido.empresa_id,
+        daPeca.map(({ ferramenta_id, quantidade }) => ({
+          ...destino,
+          ferramenta_id,
+          quantidade,
+          data_movimentacao: hoje,
+          usuario_id: user?.id,
+          usuario_nome: user?.full_name,
+          observacoes: `Entrega confirmada - ${pedido.solicitante_nome || "Sem solicitante"}`,
+        })),
+        agora.pecas
+      );
+      // o número corrigido no pedido ou aqui vai também para o cadastro da peça
+      daPeca.forEach((saiu, i) => {
+        const vista = lido.pecas.find(({ id }) => id === saiu.ferramenta_id);
+        const novos = NUMEROS.filter((campo) => saiu[campo] !== (vista[campo] ?? ""));
+        if (novos.length > 0)
+          lista.push({
+            tabela: "ferramenta",
+            id: pecas[i].id,
+            dados: vazioENulo(Object.fromEntries(novos.map((campo) => [campo, saiu[campo]]))),
+          });
+      });
+
+      const restam = [
+        ...prontas.flatMap(({ falta }) => falta),
+        ...faltam.filter((linha) => !jaSaiu(linha)),
+      ];
+      const status = restam.length === 0 || aoFaltar === "concluir" ? "Entregue" : "Pendente";
+      lista.push({
+        tabela: "entrega_ferramental",
+        id: pedido.id,
+        antes: { updated_at: pedido.updated_at },
+        dados: {
+          itens: [
+            ...sairam,
+            // do lote sai outra peça, com código próprio
+            ...prontas.map(({ saiu }) => ({
+              ...saiu,
+              ferramenta_id: pecas[daPeca.indexOf(saiu)]?.id ?? null,
+            })),
+            ...restam,
+          ],
+          status,
+          observacoes,
+          ...(vao.length > 0 && {
+            responsavel_entrega_nome: user?.full_name,
+            responsavel_entrega_email: user?.email,
+            data_entrega: hoje,
+          }),
+        },
+      });
+      await gravar(lista);
+
+      toast.success(vao.length > 0 ? "Entrega confirmada com sucesso!" : "Pedido encerrado.");
+      const semBaixa = vao.filter((linha) => !linha.ferramenta_id).map((linha) => linha.descricao);
+      if (semBaixa.length > 0)
+        toast.warning(`Saiu sem baixa no estoque, por não ter peça ligada: ${semBaixa.join(", ")}`);
+      onConfirmed?.(status);
       onOpenChange(false);
-    } catch (err) {
-      toast.error("Erro ao confirmar entrega");
+    } catch (erro) {
+      console.error("Erro ao confirmar entrega:", erro);
+      toast.error(porQueNaoGravou(erro));
     } finally {
-      setLoading(false);
+      setSalvando(false);
     }
   };
 
@@ -213,11 +262,9 @@ export default function ConfirmarEntregaModal({
     }, 500);
   };
 
-  const episOrdenados = [...itensEntrega]
-    .filter(
-      (i) => i.tipo === "EPI" && i.conferido && (i.quantidade_entregue ?? i.quantidade ?? 1) > 0
-    )
-    .sort((a, b) => (a.descricao || a.item || "").localeCompare(b.descricao || b.item || ""));
+  const episDaFicha = [...sairam, ...vao]
+    .filter((linha) => linha.tipo === "EPI")
+    .sort((a, b) => a.descricao.localeCompare(b.descricao, "pt-BR"));
 
   const renderFichaEPI = () => (
     <div
@@ -277,16 +324,14 @@ export default function ConfirmarEntregaModal({
           <div style={{ borderBottom: "1px solid #000", paddingBottom: "2px" }}>
             <div style={{ fontWeight: "bold" }}>NOME:</div>
             <div style={{ marginTop: "2px" }}>
-              {entrega.funcionario_nome || `Caminhão ${entrega.caminhao_placa}` || ""}
+              {entrega.funcionario_nome || `Caminhão ${entrega.caminhao_placa}`}
             </div>
           </div>
           <div
             style={{ borderBottom: "1px solid #000", paddingBottom: "2px", paddingLeft: "20px" }}
           >
             <div style={{ fontWeight: "bold" }}>Nº DE REGISTRO:</div>
-            <div style={{ marginTop: "2px" }}>
-              {entrega.funcionario_id || entrega.caminhao_id || ""}
-            </div>
+            <div style={{ marginTop: "2px" }}>{lido?.registro}</div>
           </div>
           <div
             style={{ borderBottom: "1px solid #000", paddingBottom: "2px", paddingLeft: "20px" }}
@@ -353,43 +398,32 @@ export default function ConfirmarEntregaModal({
           </tr>
         </thead>
         <tbody>
-          {episOrdenados.map((epi, idx) => (
+          {episDaFicha.map((epi, idx) => (
             <tr key={idx} style={{ height: "20px" }}>
-              <td style={{ padding: "6px" }}>__/__/____</td>
-              <td style={{ padding: "6px" }}>__/__/____</td>
-              <td style={{ padding: "6px", textAlign: "center" }}>{epi.quantidade || 1}</td>
-              <td style={{ padding: "6px", textAlign: "center" }}>
-                {epi.quantidade_entregue || epi.quantidade || 1}
+              <td style={{ padding: "6px" }}>
+                {formatarDataBR(epi.data_entrega ?? hojeLocalISO())}
               </td>
-              <td style={{ padding: "6px", fontSize: "10px" }}>
-                {epi.descricao || epi.item || ""}
-              </td>
-              <td style={{ padding: "6px" }}>{epi.numero_laudo || ""}</td>
+              <td style={{ padding: "6px" }}>__/__/____</td>
+              <td style={{ padding: "6px", textAlign: "center" }}>{epi.quantidade}</td>
+              <td style={{ padding: "6px", textAlign: "center" }}>{epi.quantidade_entregue}</td>
+              <td style={{ padding: "6px", fontSize: "10px" }}>{epi.descricao}</td>
+              <td style={{ padding: "6px" }}>{caDoItem(epi)}</td>
               <td style={{ padding: "6px" }}></td>
               <td style={{ padding: "6px" }}></td>
             </tr>
           ))}
-          {episOrdenados.length === 0 && (
-            <tr style={{ height: "20px" }}>
-              <td colSpan={7} style={{ padding: "6px", textAlign: "center", fontSize: "10px" }}>
-                Nenhum EPI entregue e conferido
-              </td>
+          {[...Array(Math.max(0, 30 - episDaFicha.length))].map((_, idx) => (
+            <tr key={`empty-${idx}`} style={{ height: "20px" }}>
+              <td style={{ padding: "6px" }}>__/__/____</td>
+              <td style={{ padding: "6px" }}>__/__/____</td>
+              <td style={{ padding: "6px" }}></td>
+              <td style={{ padding: "6px" }}></td>
+              <td style={{ padding: "6px" }}></td>
+              <td style={{ padding: "6px" }}></td>
+              <td style={{ padding: "6px" }}></td>
+              <td style={{ padding: "6px" }}></td>
             </tr>
-          )}
-          {[...Array(Math.max(0, episOrdenados.length > 0 ? 30 - episOrdenados.length : 30))].map(
-            (_, idx) => (
-              <tr key={`empty-${idx}`} style={{ height: "20px" }}>
-                <td style={{ padding: "6px" }}>__/__/____</td>
-                <td style={{ padding: "6px" }}>__/__/____</td>
-                <td style={{ padding: "6px" }}></td>
-                <td style={{ padding: "6px" }}></td>
-                <td style={{ padding: "6px" }}></td>
-                <td style={{ padding: "6px" }}></td>
-                <td style={{ padding: "6px" }}></td>
-                <td style={{ padding: "6px" }}></td>
-              </tr>
-            )
-          )}
+          ))}
         </tbody>
       </table>
       <div style={{ marginTop: "24px", paddingTop: "8px", borderTop: "1px solid #1f2937" }}>
@@ -421,136 +455,36 @@ export default function ConfirmarEntregaModal({
 
   if (!entrega) return null;
 
-  const renderLinhaFerramenta = (item, idx) => {
-    const originalIdx = itensEntrega.indexOf(item);
-    if (abaFerramentas === "entregues" && !item.conferido) return null;
-    if (abaFerramentas === "pendentes" && item.conferido) return null;
-    return (
-      <tr
-        key={idx}
-        className={
-          item.conferido
-            ? "bg-green-50 border-l-4 border-green-500"
-            : "bg-red-50 border-l-4 border-red-400"
-        }
-      >
-        <td className="px-3 py-2 text-center">
-          <input
-            type="checkbox"
-            checked={item.conferido || false}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx ? { ...it, conferido: e.target.checked } : it
-                )
-              )
-            }
-            className="w-4 h-4 cursor-pointer accent-green-600"
-          />
-        </td>
-        <td className="px-3 py-2">
-          <div className="font-medium text-slate-800 text-sm">
-            {item.descricao || item.item || ""}
-          </div>
-          {!item.ferramenta_id && (
-            <select
-              className="mt-1 w-full border border-amber-300 rounded px-2 py-1 text-xs bg-amber-50 focus:outline-none focus:border-blue-400"
-              value=""
-              onChange={(e) => {
-                const ferr = ferramentasDisponiveis.find((f) => f.id === e.target.value);
-                if (!ferr) return;
-                setItensEntrega((prev) =>
-                  prev.map((it, i) =>
-                    i === originalIdx
-                      ? {
-                          ...it,
-                          ferramenta_id: ferr.id,
-                          numero_laudo: it.numero_laudo || ferr.numero_laudo || "",
-                          numero_serie: it.numero_serie || ferr.numero_serie || "",
-                        }
-                      : it
-                  )
-                );
-              }}
-            >
-              <option value="">⚠️ Vincular ferramenta disponível...</option>
-              {ferramentasDisponiveis.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.descricao}
-                  {f.numero_serie ? ` - S/N: ${f.numero_serie}` : ""}
-                </option>
-              ))}
-            </select>
-          )}
-          {item.ferramenta_id && (
-            <span className="text-xs text-green-600 mt-0.5 block">✓ Ferramenta vinculada</span>
-          )}
-        </td>
-        <td className="px-3 py-2 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-7 bg-slate-100 border border-slate-200 rounded text-slate-500 font-semibold text-xs">
-            {item.quantidade || 1}
-          </span>
-        </td>
-        <td className="px-3 py-2">
-          <input
-            type="number"
-            min={0}
-            value={item.quantidade_entregue ?? 0}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx
-                    ? { ...it, quantidade_entregue: parseInt(e.target.value) || 0 }
-                    : it
-                )
-              )
-            }
-            className="w-full border border-slate-300 rounded px-2 py-1 text-xs text-center focus:outline-none focus:border-blue-400"
-          />
-        </td>
-        <td className="px-3 py-2">
-          <input
-            type="text"
-            value={item.numero_laudo || ""}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx ? { ...it, numero_laudo: e.target.value } : it
-                )
-              )
-            }
-            placeholder="Ex: 12345"
-            className="w-full border border-slate-300 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-400"
-          />
-        </td>
-        <td className="px-3 py-2">
-          <input
-            type="text"
-            value={item.numero_serie || ""}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx ? { ...it, numero_serie: e.target.value } : it
-                )
-              )
-            }
-            placeholder="Nº série (opcional)"
-            className="w-full border border-slate-300 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-400"
-          />
-        </td>
-      </tr>
-    );
-  };
+  const daAba = (linhas) => linhas.filter((l) => (l.tipo === "EPI") === (aba.tipo === "EPI"));
+  const naTela = daAba(vendo === "entregues" ? sairam : faltam).filter((linha) =>
+    matchBusca(busca, linha.descricao)
+  );
+  const [campoNumero, tituloNumero] = aba.numero;
+  // o que já saiu antes pode ser encerrado sem entregar mais nada
+  const podeConfirmar =
+    vao.length > 0 || (sairam.length > 0 && (aoFaltar === "concluir" || faltam.length === 0));
 
-  const renderLinhaEPI = (item, idx) => {
-    const originalIdx = itensEntrega.indexOf(item);
-    if (abaEpis === "entregues" && !item.conferido) return null;
-    if (abaEpis === "pendentes" && item.conferido) return null;
+  const renderLinha = (linha) => {
+    const i = faltam.indexOf(linha);
+    const peca = lido.pecas.find((p) => p.id === linha.ferramenta_id);
+    const mudar = (dados) => trocarLinha(linha, [{ ...linha, ...dados }]);
+    const campo = (nome, dica) => (
+      <td className="px-3 py-2">
+        <input
+          type="text"
+          value={linha[nome] || ""}
+          disabled={i < 0}
+          onChange={(e) => mudar({ [nome]: e.target.value })}
+          placeholder={dica}
+          className={CAMPO}
+        />
+      </td>
+    );
     return (
       <tr
-        key={idx}
+        key={i < 0 ? `saiu-${sairam.indexOf(linha)}` : i}
         className={
-          item.conferido
+          jaSaiu(linha)
             ? "bg-green-50 border-l-4 border-green-500"
             : "bg-red-50 border-l-4 border-red-400"
         }
@@ -558,72 +492,54 @@ export default function ConfirmarEntregaModal({
         <td className="px-3 py-2 text-center">
           <input
             type="checkbox"
-            checked={item.conferido || false}
+            checked={jaSaiu(linha)}
+            disabled={i < 0}
             onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx ? { ...it, conferido: e.target.checked } : it
-                )
-              )
+              mudar({ quantidade_entregue: e.target.checked ? linha.quantidade : 0 })
             }
             className="w-4 h-4 cursor-pointer accent-green-600"
           />
         </td>
-        <td className="px-3 py-2 text-slate-800 font-medium">
-          {item.descricao || item.item || ""}
+        <td className="px-3 py-2">
+          <div className="font-medium text-slate-800 text-sm">{linha.descricao}</div>
+          {i < 0 ? (
+            <span className="text-xs text-slate-500">
+              {[peca?.codigo, `Entregue em ${formatarDataBR(linha.data_entrega)}`]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          ) : (
+            <PecaDaLinha
+              nome={linha.descricao}
+              peca={peca}
+              opcoes={() =>
+                sobras(
+                  lido.livres,
+                  faltam.filter((outra) => outra !== linha)
+                )
+              }
+              onEscolher={(escolhida) => trocarLinha(linha, trocarPeca(linha, escolhida))}
+            />
+          )}
         </td>
         <td className="px-3 py-2 text-center">
           <span className="inline-flex items-center justify-center w-10 h-7 bg-slate-100 border border-slate-200 rounded text-slate-500 font-semibold text-xs">
-            {item.quantidade || 1}
+            {linha.quantidade}
           </span>
         </td>
         <td className="px-3 py-2">
-          <input
-            type="number"
+          <CampoQuantidade
             min={0}
-            value={item.quantidade_entregue ?? 0}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx
-                    ? { ...it, quantidade_entregue: parseInt(e.target.value) || 0 }
-                    : it
-                )
-              )
-            }
-            className="w-full border border-slate-300 rounded px-2 py-1 text-xs text-center focus:outline-none focus:border-blue-400"
+            max={linha.quantidade}
+            aviso={`O pedido é de ${linha.quantidade}. Para levar mais, faça outro pedido.`}
+            valor={linha.quantidade_entregue}
+            disabled={i < 0}
+            onChange={(quantidade_entregue) => mudar({ quantidade_entregue })}
+            className={`${CAMPO} text-center`}
           />
         </td>
-        <td className="px-3 py-2">
-          <input
-            type="text"
-            value={item.numero_laudo || ""}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx ? { ...it, numero_laudo: e.target.value } : it
-                )
-              )
-            }
-            placeholder="Ex: 12345"
-            className="w-full border border-slate-300 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-400"
-          />
-        </td>
-        <td className="px-3 py-2">
-          <input
-            type="text"
-            value={item.numero_serie || ""}
-            onChange={(e) =>
-              setItensEntrega((prev) =>
-                prev.map((it, i) =>
-                  i === originalIdx ? { ...it, numero_serie: e.target.value } : it
-                )
-              )
-            }
-            placeholder="Nº série (opcional)"
-            className="w-full border border-slate-300 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-400"
-          />
-        </td>
+        {campo(campoNumero, "Ex: 12345")}
+        {campo("numero_serie", "Nº série (opcional)")}
       </tr>
     );
   };
@@ -646,41 +562,34 @@ export default function ConfirmarEntregaModal({
             </span>
           </div>
 
-          <div className="px-6 flex items-center justify-between w-full gap-4">
+          <div className="px-6 flex flex-wrap items-center justify-between w-full gap-4">
             <div className="flex gap-2 flex-1">
-              <button
-                onClick={() => setAbaModal("ferramentas")}
-                className={`px-4 py-2 rounded-lg font-medium text-sm transition-all text-white ${abaModal === "ferramentas" ? "bg-blue-600 hover:bg-blue-700" : "bg-slate-400 hover:bg-slate-500"}`}
-              >
-                ⚙️ Ferramentas
-              </button>
-              <button
-                onClick={() => setAbaModal("epis")}
-                className={`px-4 py-2 rounded-lg font-medium text-sm transition-all text-white ${abaModal === "epis" ? "bg-green-600 hover:bg-green-700" : "bg-slate-400 hover:bg-slate-500"}`}
-              >
-                🛡️ EPIs
-              </button>
+              {ABAS.map((opcao) => (
+                <button
+                  key={opcao.tipo}
+                  onClick={() => setAba(opcao)}
+                  className={`px-4 py-2 rounded-lg font-medium text-sm transition-all text-white ${aba === opcao ? opcao.cor : "bg-slate-400 hover:bg-slate-500"}`}
+                >
+                  {opcao.rotulo}
+                </button>
+              ))}
             </div>
             <div className="flex gap-2 border-l pl-4">
               <div className="text-xs space-y-1">
                 <div className="text-slate-600">
-                  <span className="font-semibold text-green-600">
-                    {itensEntrega.filter((i) => i.conferido).length}
-                  </span>{" "}
-                  Entregues
+                  <span className="font-semibold text-green-600">{sairam.length}</span> Entregues
                 </div>
                 <div className="text-slate-600">
-                  <span className="font-semibold text-red-600">
-                    {itensEntrega.filter((i) => !i.conferido).length}
-                  </span>{" "}
-                  Pendentes
+                  <span className="font-semibold text-red-600">{faltam.length}</span> Pendentes
                 </div>
               </div>
             </div>
-            <Button variant="outline" size="sm" onClick={handleImprimir} className="gap-2">
-              <Download className="w-4 h-4" />
-              Imprimir
-            </Button>
+            {episDaFicha.length > 0 && (
+              <Button variant="outline" size="sm" onClick={handleImprimir} className="gap-2">
+                <Download className="w-4 h-4" />
+                Ficha de EPI
+              </Button>
+            )}
           </div>
         </SheetHeader>
 
@@ -690,184 +599,69 @@ export default function ConfirmarEntregaModal({
         >
           <style>{`div::-webkit-scrollbar { display: none; }`}</style>
 
-          {/* ABA FERRAMENTAS */}
-          {abaModal === "ferramentas" && (
-            <div>
-              <div className="sticky top-0 bg-white pt-4 pb-3 space-y-3 z-10">
-                <div className="mx-1 flex gap-2 border-b">
-                  <button
-                    onClick={() => setAbaFerramentas("entregues")}
-                    className={`px-4 py-2 font-medium text-sm border-b-2 transition-all ${abaFerramentas === "entregues" ? "border-green-600 text-green-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}
-                  >
-                    ✓ Entregues (
-                    {itensEntrega.filter((i) => i.tipo !== "EPI" && i.conferido).length})
-                  </button>
-                  <button
-                    onClick={() => setAbaFerramentas("pendentes")}
-                    className={`px-4 py-2 font-medium text-sm border-b-2 transition-all ${abaFerramentas === "pendentes" ? "border-red-600 text-red-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}
-                  >
-                    ⏳ Pendentes (
-                    {itensEntrega.filter((i) => i.tipo !== "EPI" && !i.conferido).length})
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  placeholder="Buscar ferramentas..."
-                  value={buscaForramentas || ""}
-                  onChange={(e) => setBuscaForramentas(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-                <p className="text-sm text-slate-500">
-                  Itens sem ferramenta vinculada mostram um seletor para escolher uma ferramenta
-                  disponível no estoque.
-                </p>
-              </div>
-              <div className="space-y-4">
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50">
-                      <tr>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-10">
-                          ✓
-                        </th>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600">
-                          Descrição / Ferramenta
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-24">
-                          Qtd. Solicitada
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-28">
-                          Qtd. Entregue
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-32">
-                          Nº de Laudo
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-32">
-                          Nº de Série
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(() => {
-                        const ferramentas = itensEntrega
-                          .filter((i) => i.tipo !== "EPI")
-                          .filter(
-                            (i) =>
-                              !buscaForramentas ||
-                              normalizarTexto(i.descricao).includes(
-                                normalizarTexto(buscaForramentas.toLowerCase())
-                              ) ||
-                              normalizarTexto(i.item).includes(
-                                normalizarTexto(buscaForramentas.toLowerCase())
-                              )
-                          );
-                        if (ferramentas.length === 0)
-                          return (
-                            <tr>
-                              <td
-                                colSpan={6}
-                                className="px-3 py-4 text-center text-slate-500 text-sm"
-                              >
-                                Nenhuma ferramenta
-                              </td>
-                            </tr>
-                          );
-                        return ferramentas.map((item, idx) => renderLinhaFerramenta(item, idx));
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+          <div className="sticky top-0 bg-white pt-4 pb-3 space-y-3 z-10">
+            <div className="mx-1 flex gap-2 border-b">
+              <button
+                onClick={() => setVendo("entregues")}
+                className={`px-4 py-2 font-medium text-sm border-b-2 transition-all ${vendo === "entregues" ? "border-green-600 text-green-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}
+              >
+                ✓ Entregues ({daAba(sairam).length})
+              </button>
+              <button
+                onClick={() => setVendo("pendentes")}
+                className={`px-4 py-2 font-medium text-sm border-b-2 transition-all ${vendo === "pendentes" ? "border-red-600 text-red-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}
+              >
+                ⏳ Pendentes ({daAba(faltam).length})
+              </button>
             </div>
-          )}
+            <input
+              type="text"
+              placeholder="Buscar pelo nome..."
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <p className="text-sm text-slate-500">
+              Marque o que está saindo. Se for outra peça, toque em trocar.
+            </p>
+          </div>
 
-          {/* ABA EPIs */}
-          {abaModal === "epis" && (
-            <div>
-              <div className="space-y-4">
-                <div className="flex gap-2 border-b mt-4">
-                  <button
-                    onClick={() => setAbaEpis("entregues")}
-                    className={`px-4 py-2 font-medium text-sm border-b-2 transition-all ${abaEpis === "entregues" ? "border-green-600 text-green-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}
-                  >
-                    ✓ Entregues (
-                    {itensEntrega.filter((i) => i.tipo === "EPI" && i.conferido).length})
-                  </button>
-                  <button
-                    onClick={() => setAbaEpis("pendentes")}
-                    className={`px-4 py-2 font-medium text-sm border-b-2 transition-all ${abaEpis === "pendentes" ? "border-red-600 text-red-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}
-                  >
-                    ⏳ Pendentes (
-                    {itensEntrega.filter((i) => i.tipo === "EPI" && !i.conferido).length})
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  placeholder="Buscar EPIs..."
-                  value={buscaEpis || ""}
-                  onChange={(e) => setBuscaEpis(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-                <p className="text-sm text-slate-500">
-                  Informe a quantidade entregue, o Nº do C.A. e Nº de Série antes de confirmar.
-                </p>
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50">
-                      <tr>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-10">
-                          ✓
-                        </th>
-                        <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600">
-                          Descrição
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-24">
-                          Qtd. Solicitada
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-28">
-                          Qtd. Entregue
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-28">
-                          Nº do C.A.
-                        </th>
-                        <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-32">
-                          Nº de Série
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(() => {
-                        const epis = itensEntrega
-                          .filter((i) => i.tipo === "EPI")
-                          .filter(
-                            (i) =>
-                              !buscaEpis ||
-                              normalizarTexto(i.descricao).includes(
-                                normalizarTexto(buscaEpis.toLowerCase())
-                              ) ||
-                              normalizarTexto(i.item).includes(
-                                normalizarTexto(buscaEpis.toLowerCase())
-                              )
-                          );
-                        if (epis.length === 0)
-                          return (
-                            <tr>
-                              <td
-                                colSpan={6}
-                                className="px-3 py-4 text-center text-slate-500 text-sm"
-                              >
-                                Nenhum EPI
-                              </td>
-                            </tr>
-                          );
-                        return epis.map((item, idx) => renderLinhaEPI(item, idx));
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
+          <div className="border border-slate-200 rounded-lg overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-10">
+                    ✓
+                  </th>
+                  <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600">
+                    Descrição / Peça
+                  </th>
+                  <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-24">
+                    Qtd. Solicitada
+                  </th>
+                  <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-28">
+                    Qtd. Entregue
+                  </th>
+                  <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-32">
+                    {tituloNumero}
+                  </th>
+                  <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-32">
+                    Nº de Série
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {naTela.map(renderLinha)}
+                {naTela.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-4 text-center text-slate-500 text-sm">
+                      {lido ? aba.vazia : "Carregando..."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Observações */}
@@ -885,57 +679,48 @@ export default function ConfirmarEntregaModal({
         </div>
 
         {/* Opção de entrega parcial */}
-        {(() => {
-          const algumPendente = itensEntrega.some(
-            (i) => (i.quantidade_entregue ?? 0) < (i.quantidade ?? 1)
-          );
-          if (!algumPendente) return null;
-          return (
+        {(sairam.length > 0 || vao.length > 0) &&
+          faltam.some((linha) => linha.quantidade_entregue < linha.quantidade) && (
             <div className="px-6 py-3 bg-amber-50 border-t border-amber-200">
               <p className="text-xs font-semibold text-amber-800 mb-2">
-                ⚠️ Entrega parcial detectada — o que deseja fazer?
+                ⚠️ Vai ficar item sem entregar. O que fazer com o pedido?
               </p>
               <div className="flex gap-3">
                 <label
-                  className={`flex-1 flex items-center gap-2 p-2 rounded-lg border-2 cursor-pointer transition-all ${acaoEntregaParcial === "pendente" ? "border-amber-500 bg-amber-100" : "border-slate-200 bg-white"}`}
+                  className={`flex-1 flex items-center gap-2 p-2 rounded-lg border-2 cursor-pointer transition-all ${aoFaltar === "pendente" ? "border-amber-500 bg-amber-100" : "border-slate-200 bg-white"}`}
                 >
                   <input
                     type="radio"
                     name="acao_parcial"
                     value="pendente"
-                    checked={acaoEntregaParcial === "pendente"}
-                    onChange={() => setAcaoEntregaParcial("pendente")}
+                    checked={aoFaltar === "pendente"}
+                    onChange={() => setAoFaltar("pendente")}
                     className="accent-amber-600"
                   />
                   <div>
                     <div className="text-xs font-semibold text-amber-800">Deixar Pendente</div>
-                    <div className="text-xs text-amber-600">
-                      Salva progresso, entrega continua aberta
-                    </div>
+                    <div className="text-xs text-amber-600">O pedido continua aberto</div>
                   </div>
                 </label>
                 <label
-                  className={`flex-1 flex items-center gap-2 p-2 rounded-lg border-2 cursor-pointer transition-all ${acaoEntregaParcial === "concluir" ? "border-green-600 bg-green-50" : "border-slate-200 bg-white"}`}
+                  className={`flex-1 flex items-center gap-2 p-2 rounded-lg border-2 cursor-pointer transition-all ${aoFaltar === "concluir" ? "border-green-600 bg-green-50" : "border-slate-200 bg-white"}`}
                 >
                   <input
                     type="radio"
                     name="acao_parcial"
                     value="concluir"
-                    checked={acaoEntregaParcial === "concluir"}
-                    onChange={() => setAcaoEntregaParcial("concluir")}
+                    checked={aoFaltar === "concluir"}
+                    onChange={() => setAoFaltar("concluir")}
                     className="accent-green-600"
                   />
                   <div>
                     <div className="text-xs font-semibold text-green-800">Concluir Entrega</div>
-                    <div className="text-xs text-green-600">
-                      Marca como entregue mesmo incompleta
-                    </div>
+                    <div className="text-xs text-green-600">Encerra sem entregar o que falta</div>
                   </div>
                 </label>
               </div>
             </div>
-          );
-        })()}
+          )}
 
         {/* Ações */}
         <div className="px-6 py-2 border-t space-y-2">
@@ -945,15 +730,19 @@ export default function ConfirmarEntregaModal({
             </Button>
             <Button
               onClick={handleConfirmar}
-              disabled={loading}
+              disabled={salvando || !open || !podeConfirmar}
               className="flex-1 bg-green-600 hover:bg-green-700 text-white gap-2"
             >
-              {loading ? (
+              {salvando ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <CheckCircle2 className="w-4 h-4" />
               )}
-              {loading ? "Salvando..." : "Confirmar Entrega"}
+              {salvando
+                ? "Salvando..."
+                : podeConfirmar && vao.length === 0
+                  ? "Encerrar Pedido"
+                  : `Confirmar Entrega (${vao.length})`}
             </Button>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { normalizarTexto } from "@/lib/busca";
 import { toast } from "sonner";
 import { resolveStorageUrl } from "@/api/sigoClient";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { estaNoCaminhao } from "@/lib/ferramental-peca";
 
 export async function exportarLaudos(ferramentas, caminhoes, onProgress) {
   const ferramentasComLaudo = ferramentas.filter((f) => f.laudo_url);
@@ -24,16 +25,12 @@ export async function exportarLaudos(ferramentas, caminhoes, onProgress) {
 
     const tipo = ferr.tipo === "EPI" ? "EPIs" : "Ferramentas";
 
+    const caminhao = caminhoes.find((c) => estaNoCaminhao(ferr, c));
     let pasta;
     if (ferr.funcionario_nome) {
       pasta = `${tipo}/Funcionarios/${ferr.funcionario_nome.replace(/[/\\?%*:|"<>]/g, "-")}`;
-    } else if (
-      ferr.caminhao_id ||
-      (ferr.localizacao && caminhoes.some((c) => c.placa === ferr.localizacao))
-    ) {
-      const placa =
-        ferr.localizacao || caminhoes.find((c) => c.id === ferr.caminhao_id)?.placa || "Caminhao";
-      pasta = `${tipo}/Caminhoes/${placa.replace(/[/\\?%*:|"<>]/g, "-")}`;
+    } else if (caminhao) {
+      pasta = `${tipo}/Caminhoes/${caminhao.placa.replace(/[/\\?%*:|"<>]/g, "-")}`;
     } else if (ferr.localizacao) {
       pasta = `${tipo}/Almoxarifado/${ferr.localizacao.replace(/[/\\?%*:|"<>]/g, "-")}`;
     } else {

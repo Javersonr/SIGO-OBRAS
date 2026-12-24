@@ -1,4 +1,4 @@
-import { normalizarTexto } from "@/lib/busca";
+import { matchBusca } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
@@ -23,6 +23,7 @@ import AgendarManutencaoModal from "./AgendarManutencaoModal";
 import ManutencaoEditarModal from "./ManutencaoEditarModal";
 import { formatarDataBR, estaVencido } from "@/lib/financeiro-utils";
 import { diasAte } from "@/lib/data-calendario";
+import { mudarManutencao, porQueNaoGravou } from "@/lib/ferramental-movimento";
 
 export default function ManutencaoTab() {
   const { empresaAtiva } = useEmpresa();
@@ -33,10 +34,11 @@ export default function ManutencaoTab() {
   const [filtroStatus, setFiltroStatus] = useState("Todas");
   const [showDetalhe, setShowDetalhe] = useState(false);
   const [showAgendar, setShowAgendar] = useState(false);
-  const [manutencaoSelecionada, setManutencaoSelecionada] = useState(null);
-  const [ferramentaSelecionada, setFerramentaSelecionada] = useState(null);
-  const [alertas, setAlertas] = useState({ atrasadas: 0, proximas: 0 });
+  const [selecionado, setSelecionado] = useState(null); // um dos pedidos
+  const [alertas, setAlertas] = useState({ atrasadas: 0, preventivas: [] });
   const [showEditar, setShowEditar] = useState(false);
+  const [concluindo, setConcluindo] = useState(false);
+  const [gravando, setGravando] = useState(false);
 
   useEffect(() => {
     if (empresaAtiva?.id) {
@@ -50,10 +52,9 @@ export default function ManutencaoTab() {
       const [manus, ferrs] = await Promise.all([
         sigo.entities.ManutencaoFerramenta.filter(
           { empresa_id: empresaAtiva.id },
-          "-data_prevista",
-          500
+          "-data_prevista"
         ),
-        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }, "", 1000),
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
 
       setManutencoes(manus);
@@ -74,65 +75,32 @@ export default function ManutencaoTab() {
     // Manutenções agendadas atrasadas
     const atrasadas = manus.filter(isAtrasada).length;
 
-    // Ferramentas com manutenção próxima (próximos 7 dias)
-    const proximas = ferrs.filter((f) => {
+    // a preventiva que venceu sem ninguém abrir pedido também aparece
+    const preventivas = ferrs.filter((f) => {
       const dias = diasAte(f.proxima_manutencao);
-      return dias !== null && dias >= 0 && dias <= 7;
-    }).length;
+      return dias !== null && dias <= 7 && !["Inativo", "Sucata"].includes(f.status);
+    });
 
-    setAlertas({ atrasadas, proximas });
+    setAlertas({ atrasadas, preventivas });
   };
 
-  const handleSalvar = async (dados) => {
-    try {
-      if (manutencaoSelecionada?.id) {
-        await sigo.entities.ManutencaoFerramenta.update(manutencaoSelecionada.id, dados);
-        toast.success("Manutenção atualizada");
-      } else {
-        await sigo.entities.ManutencaoFerramenta.create(dados);
-        toast.success("Manutenção registrada");
-      }
-
-      setManutencaoSelecionada(null);
-      loadData();
-    } catch (error) {
-      console.error("Erro ao salvar:", error);
-      toast.error("Erro ao salvar manutenção");
-    }
-  };
-
-  const [extrasEditar, setExtrasEditar] = useState([]);
-  const [ferramentasListEditar, setFerramentasListEditar] = useState([]);
-
-  const handleEditar = (manutencao, extras = [], ferramentasList = []) => {
-    setManutencaoSelecionada(manutencao);
-    setExtrasEditar(extras);
-    setFerramentasListEditar(ferramentasList);
+  const handleEditar = (pedido, concluir = false) => {
+    setSelecionado(pedido);
+    setConcluindo(concluir);
     setShowEditar(true);
   };
 
-  const handleAprovar = async (manutencao) => {
+  const mudarStatus = async ({ principal, extras }, status) => {
+    setGravando(true);
     try {
-      await sigo.entities.ManutencaoFerramenta.update(manutencao.id, { status: "Em Andamento" });
-      toast.success("Pedido aprovado!");
-      loadData();
+      await mudarManutencao(sigo.entities, [principal, ...extras], { status });
+      toast.success(status === "Cancelada" ? "Pedido reprovado." : "Pedido aprovado!");
+      await loadData();
     } catch (error) {
-      console.error("Erro ao aprovar:", error);
-      toast.error("Erro ao aprovar pedido");
-    }
-  };
-
-  const handleReprovar = async (manutencao, extras = []) => {
-    try {
-      await sigo.entities.ManutencaoFerramenta.update(manutencao.id, { status: "Cancelada" });
-      await Promise.all(
-        extras.map((e) => sigo.entities.ManutencaoFerramenta.update(e.id, { status: "Cancelada" }))
-      );
-      toast.success("Pedido reprovado.");
-      loadData();
-    } catch (error) {
-      console.error("Erro ao reprovar:", error);
-      toast.error("Erro ao reprovar pedido");
+      console.error("Erro ao mudar o pedido:", error);
+      toast.error(porQueNaoGravou(error));
+    } finally {
+      setGravando(false);
     }
   };
 
@@ -141,8 +109,8 @@ export default function ManutencaoTab() {
     return lista.length > 0 ? lista.length : 1;
   };
 
-  const handleVisualizar = (manutencao) => {
-    setManutencaoSelecionada(manutencao);
+  const handleVisualizar = (pedido) => {
+    setSelecionado(pedido);
     setShowDetalhe(true);
   };
 
@@ -167,20 +135,11 @@ export default function ManutencaoTab() {
   };
 
   // Agrupar manutenções: registros criados dentro de 60s são do mesmo pedido
-  const pedidosAgrupados = React.useMemo(() => {
-    const filtered = manutencoes.filter((m) => {
-      const matchBusca =
-        !busca ||
-        normalizarTexto(m.ferramenta_codigo).includes(normalizarTexto(busca.toLowerCase())) ||
-        normalizarTexto(m.ferramenta_descricao).includes(normalizarTexto(busca.toLowerCase()));
-      const matchStatus = filtroStatus === "Todas" || m.status === filtroStatus;
-      return matchBusca && matchStatus;
-    });
-
+  const pedidos = React.useMemo(() => {
     const grupos = [];
     const usados = new Set();
 
-    for (const m of filtered) {
+    for (const m of manutencoes) {
       if (usados.has(m.id)) continue;
 
       // Se já tem ferramentas JSON (novo fluxo), é um pedido único
@@ -194,8 +153,9 @@ export default function ManutencaoTab() {
 
       // Agrupar por proximidade de tempo (60s) + mesmo status + mesma descricao
       const mTime = new Date(m.created_date).getTime();
-      const irmãos = filtered.filter((outro) => {
+      const irmãos = manutencoes.filter((outro) => {
         if (outro.id === m.id || usados.has(outro.id)) return false;
+        if (safeParseJSON(outro.ferramentas, []).length > 0) return false;
         const diff = Math.abs(new Date(outro.created_date).getTime() - mTime);
         return diff <= 60000 && outro.status === m.status && outro.descricao === m.descricao;
       });
@@ -214,7 +174,14 @@ export default function ManutencaoTab() {
     }
 
     return grupos;
-  }, [manutencoes, busca, filtroStatus]);
+  }, [manutencoes]);
+
+  // procura no pedido inteiro: achar uma ferramenta não esconde as outras do mesmo pedido
+  const naTela = pedidos.filter(
+    ({ principal, ferramentasList }) =>
+      (filtroStatus === "Todas" || principal.status === filtroStatus) &&
+      matchBusca(busca, ...ferramentasList.flatMap((f) => [f.codigo, f.descricao]))
+  );
 
   if (loading && manutencoes.length === 0) {
     return (
@@ -227,7 +194,7 @@ export default function ManutencaoTab() {
   return (
     <div className="space-y-6">
       {/* Alertas */}
-      {(alertas.atrasadas > 0 || alertas.proximas > 0) && (
+      {(alertas.atrasadas > 0 || alertas.preventivas.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {alertas.atrasadas > 0 && (
             <Card className="p-4 bg-red-50 border-red-200">
@@ -243,15 +210,24 @@ export default function ManutencaoTab() {
             </Card>
           )}
 
-          {alertas.proximas > 0 && (
+          {alertas.preventivas.length > 0 && (
             <Card className="p-4 bg-amber-50 border-amber-200">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-amber-100 rounded-lg flex items-center justify-center">
                   <Clock className="w-5 h-5 text-amber-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-amber-600 font-medium">Próximas 7 dias</p>
-                  <p className="text-2xl font-bold text-amber-700">{alertas.proximas}</p>
+                  <p className="text-sm text-amber-600 font-medium">
+                    Preventiva vencida ou nos próximos 7 dias
+                  </p>
+                  <p className="text-2xl font-bold text-amber-700">{alertas.preventivas.length}</p>
+                  <p className="text-xs text-amber-700">
+                    {alertas.preventivas
+                      .slice(0, 3)
+                      .map(({ codigo, descricao }) => `${descricao} (${codigo})`)
+                      .join(", ")}
+                    {alertas.preventivas.length > 3 && ` e mais ${alertas.preventivas.length - 3}`}
+                  </p>
                 </div>
               </div>
             </Card>
@@ -261,8 +237,8 @@ export default function ManutencaoTab() {
 
       {/* Filtros e Ações */}
       <div className="flex flex-col sm:flex-row gap-4 justify-between">
-        <div className="flex-1 flex gap-2">
-          <div className="relative flex-1 max-w-md">
+        <div className="flex-1 flex flex-wrap gap-2">
+          <div className="relative flex-1 min-w-48 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <Input
               placeholder="Buscar por código ou descrição..."
@@ -272,7 +248,7 @@ export default function ManutencaoTab() {
             />
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {["Todas", "Agendada", "Em Andamento", "Concluída", "Cancelada"].map((status) => (
               <Button
                 key={status}
@@ -290,10 +266,7 @@ export default function ManutencaoTab() {
         <div className="flex gap-2">
           <Button
             variant="outline"
-            onClick={() => {
-              setFerramentaSelecionada(null);
-              setShowAgendar(true);
-            }}
+            onClick={() => setShowAgendar(true)}
             className="border-amber-500 text-amber-600 hover:bg-amber-50"
           >
             <Calendar className="w-4 h-4 mr-2" />
@@ -317,14 +290,15 @@ export default function ManutencaoTab() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {pedidosAgrupados.length === 0 ? (
+            {naTela.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="text-center text-slate-500 py-8">
                   Nenhuma manutenção encontrada
                 </TableCell>
               </TableRow>
             ) : (
-              pedidosAgrupados.map(({ principal, extras, ferramentasList }) => {
+              naTela.map((pedido) => {
+                const { principal, ferramentasList } = pedido;
                 const TipoIcon = getTipoIcon(principal.tipo_manutencao);
                 const atrasada = isAtrasada(principal);
                 const totalFerramentas = ferramentasList.length;
@@ -400,14 +374,8 @@ export default function ManutencaoTab() {
                               variant="outline"
                               size="sm"
                               className="text-xs text-green-700 border-green-300 hover:bg-green-50"
-                              onClick={() => {
-                                handleAprovar(principal);
-                                extras.forEach((e) =>
-                                  sigo.entities.ManutencaoFerramenta.update(e.id, {
-                                    status: "Em Andamento",
-                                  })
-                                );
-                              }}
+                              disabled={gravando}
+                              onClick={() => mudarStatus(pedido, "Em Andamento")}
                             >
                               <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
                               Aprovar
@@ -416,24 +384,38 @@ export default function ManutencaoTab() {
                               variant="outline"
                               size="sm"
                               className="text-xs text-red-700 border-red-300 hover:bg-red-50"
-                              onClick={() => handleReprovar(principal, extras)}
+                              disabled={gravando}
+                              onClick={() => mudarStatus(pedido, "Cancelada")}
                             >
                               <X className="w-3.5 h-3.5 mr-1" />
                               Reprovar
                             </Button>
                           </>
                         )}
+                        {principal.status === "Em Andamento" && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-xs text-green-700 border-green-300 hover:bg-green-50"
+                            onClick={() => handleEditar(pedido, true)}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                            Concluir
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => handleVisualizar(principal)}
+                          title="Ver pedido"
+                          onClick={() => handleVisualizar(pedido)}
                         >
                           <Eye className="w-4 h-4" />
                         </Button>
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => handleEditar(principal, extras, ferramentasList)}
+                          title="Editar pedido"
+                          onClick={() => handleEditar(pedido)}
                         >
                           <Wrench className="w-4 h-4" />
                         </Button>
@@ -448,27 +430,28 @@ export default function ManutencaoTab() {
       </Card>
 
       {/* Modais */}
-      {showDetalhe && manutencaoSelecionada && (
+      {showDetalhe && selecionado && (
         <ManutencaoDetalheModal
           open={showDetalhe}
           onOpenChange={setShowDetalhe}
-          manutencao={manutencaoSelecionada}
+          manutencao={selecionado.principal}
           onEdit={() => {
             setShowDetalhe(false);
-            setShowEditar(true);
+            handleEditar(selecionado);
           }}
         />
       )}
 
-      {showEditar && manutencaoSelecionada && (
+      {showEditar && selecionado && (
         <ManutencaoEditarModal
           open={showEditar}
           onOpenChange={setShowEditar}
-          manutencao={manutencaoSelecionada}
-          extras={extrasEditar}
-          ferramentasList={ferramentasListEditar}
+          manutencao={selecionado.principal}
+          extras={selecionado.extras}
+          ferramentasList={selecionado.ferramentasList}
+          concluir={concluindo}
           onSave={() => {
-            setManutencaoSelecionada(null);
+            setSelecionado(null);
             loadData();
           }}
         />
@@ -478,7 +461,7 @@ export default function ManutencaoTab() {
         <AgendarManutencaoModal
           open={showAgendar}
           onOpenChange={setShowAgendar}
-          ferramenta={ferramentaSelecionada}
+          ferramentas={ferramentas}
           onSave={loadData}
         />
       )}

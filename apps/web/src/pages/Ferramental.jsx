@@ -1,5 +1,5 @@
 import { normalizarTexto } from "@/lib/busca";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { sigo } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
 import AnexoViewer from "@/components/shared/AnexoViewer";
@@ -13,7 +13,6 @@ import {
   Upload,
   FileText,
   Eye,
-  MapPin,
   Package,
   Camera,
   AlertCircle,
@@ -62,7 +61,6 @@ import { Switch } from "@/components/ui/switch";
 import { exportarLaudos } from "@/components/ferramental/useExportarLaudos";
 import ExportarLaudosProgress from "@/components/ferramental/ExportarLaudosProgress";
 import BarraAcoesMassa from "@/components/ferramental/BarraAcoesMassa";
-import VincularMassaCarrosselModal from "@/components/ferramental/VincularMassaCarrosselModal";
 
 import { useVinculosObrigatorios } from "@/components/ferramental/useVinculosObrigatorios";
 import {
@@ -75,6 +73,23 @@ import {
 } from "@/components/ui/table";
 import ObrigatoriosUnificadosTab from "@/components/ferramental/ObrigatoriosUnificadosTab";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { vazioENulo } from "@/lib/campos-vazios";
+import { lerNumero } from "@/lib/caminhoes/guias";
+import {
+  codigoRepetido,
+  cadastroDe,
+  estaLivre,
+  estaNoCaminhao,
+  somarUnidades,
+} from "@/lib/ferramental-peca";
+import {
+  darEntrada,
+  gravar,
+  planejar,
+  porQueNaoGravou,
+  proximoCodigo,
+  Recusa,
+} from "@/lib/ferramental-movimento";
 
 const ferramentaSchema = {
   empresa_id: "",
@@ -99,6 +114,18 @@ const ferramentaSchema = {
   ativo: true,
 };
 
+const SEM_LUGAR = { localizacao: "", caminhao_id: "", funcionario_id: "", funcionario_nome: "" };
+
+const tipoDoLugar = (f) =>
+  f?.funcionario_id ? "funcionario" : f?.caminhao_id ? "caminhao" : "almoxarifado";
+
+const SITUACOES = ["Disponível", "Em Uso", "Em Manutenção", "Danificado", "Sucata", "Inativo"];
+// só pela Nova Movimentação, que tira do nome da pessoa e deixa o registro
+const COM_REGISTRO = ["Em Manutenção", "Sucata"];
+
+// numa movimentação, é ela que decide estes campos
+const DA_MOVIMENTACAO = ["status", "localizacao", "funcionario_id", "funcionario_nome"];
+
 export default function Ferramental() {
   const { empresaAtiva, perfil, user, temPermissao, vinculo } = useEmpresa();
   const [ferramentas, setFerramentas] = useState([]);
@@ -116,26 +143,16 @@ export default function Ferramental() {
   const [showImageModal, setShowImageModal] = useState(false);
   const [imageModalUrl, setImageModalUrl] = useState("");
   const [ferramentaParaEditarAposImage, setFerramentaParaEditarAposImage] = useState(null);
-  const [showEntradaModal, setShowEntradaModal] = useState(false);
-  const [entradaForm, setEntradaForm] = useState({
-    ferramenta_id: "",
-    quantidade: "",
-    valor_unitario: "",
-    observacoes: "",
-    localizacao: "",
-  });
   const [showConciliacaoModal, setShowConciliacaoModal] = useState(false);
   const [itensConciliacao, setItensConciliacao] = useState([]);
+  const [foraDaImportacao, setForaDaImportacao] = useState({ semCadastro: [], semQuantidade: [] });
   const [showDetalhesModal, setShowDetalhesModal] = useState(false);
   const [ferramentaDetalhes, setFerramentaDetalhes] = useState(null);
   const [editandoDoDetalhe, setEditandoDoDetalhe] = useState(false);
-  const [showAlmoxarifadosModal, setShowAlmoxarifadosModal] = useState(false);
   const [almoxarifados, setAlmoxarifados] = useState([]);
-  const [novoAlmoxarifado, setNovoAlmoxarifado] = useState("");
   const [historicoMovimentacoes, setHistoricoMovimentacoes] = useState([]);
   const [showHistoricoModal, setShowHistoricoModal] = useState(false);
   const [historicoItemSelecionado, setHistoricoItemSelecionado] = useState([]);
-  const [editandoCampoItem, setEditandoCampoItem] = useState({});
   const [showConfigurarManutencaoModal, setShowConfigurarManutencaoModal] = useState(false);
   const [ferramentaConfigurarManutencao, setFerramentaConfigurarManutencao] = useState(null);
   const [showCodigoDuplicadoModal, setShowCodigoDuplicadoModal] = useState(false);
@@ -152,6 +169,7 @@ export default function Ferramental() {
   const [ferramentaDetalhe, setFerramentaDetalhe] = useState(null);
   const [showInventario, setShowInventario] = useState(false);
   const [uploadingLaudo, setUploadingLaudo] = useState(false);
+  const janela = useRef(0); // muda a cada vez que o cadastro abre
   const [laudoAberto, setLaudoAberto] = useState(null);
   const [showLaudoMassaModal, setShowLaudoMassaModal] = useState(false);
   const [salvandoLaudoMassa, setSalvandoLaudoMassa] = useState(false);
@@ -159,14 +177,11 @@ export default function Ferramental() {
   const [exportProgress, setExportProgress] = useState(null);
   const [camposObrigatorios, setCamposObrigatorios] = useState([]);
   const [funcoes, setFuncoes] = useState([]);
-  const [showVincularMassa, setShowVincularMassa] = useState(false);
   const vinculosObrigatorios = useVinculosObrigatorios(camposObrigatorios, funcoes, ferramentas);
 
   useEffect(() => {
     if (empresaAtiva) {
-      migrarLocaisAntigos().then(() => {
-        loadData();
-      });
+      loadData();
       loadAlmoxarifados();
       loadFuncionarios();
       loadCaminhoes();
@@ -219,52 +234,6 @@ export default function Ferramental() {
     }
   };
 
-  const migrarLocaisAntigos = async () => {
-    try {
-      const [caminhoesList, almoxarifadosList, ferramentasList] = await Promise.all([
-        sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.Almoxarifado.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }, "", 1000),
-      ]);
-      const placasValidas = new Set(
-        caminhoesList.map((c) => c.placa?.toUpperCase()).filter(Boolean)
-      );
-      const almoxNomesValidos = new Set(
-        almoxarifadosList.map((a) => a.nome?.toLowerCase()).filter(Boolean)
-      );
-      for (const ferr of ferramentasList) {
-        const loc = ferr.localizacao || "";
-        if (ferr.caminhao_id) {
-          const cam = caminhoesList.find((c) => c.id === ferr.caminhao_id);
-          if (cam && loc !== cam.placa) {
-            await sigo.entities.Ferramenta.update(ferr.id, { localizacao: cam.placa });
-          }
-          continue;
-        }
-        if (!loc) continue;
-        if (placasValidas.has(loc.toUpperCase()) || almoxNomesValidos.has(loc.toLowerCase()))
-          continue;
-        const caminhaoMatch = caminhoesList.find(
-          (c) => c.placa && loc.toUpperCase().includes(c.placa.toUpperCase())
-        );
-        if (caminhaoMatch) {
-          await sigo.entities.Ferramenta.update(ferr.id, {
-            localizacao: caminhaoMatch.placa,
-            caminhao_id: caminhaoMatch.id,
-          });
-          continue;
-        }
-        if (almoxarifadosList.length > 0) {
-          await sigo.entities.Ferramenta.update(ferr.id, {
-            localizacao: almoxarifadosList[0].nome,
-          });
-        }
-      }
-    } catch (error) {
-      console.error("Erro na normalização de locais:", error);
-    }
-  };
-
   const loadAlmoxarifados = async () => {
     try {
       const almoxarifadosDb = await sigo.entities.Almoxarifado.filter({
@@ -274,42 +243,6 @@ export default function Ferramental() {
       setAlmoxarifados(almoxarifadosDb.map((a) => a.nome).sort());
     } catch (error) {
       console.error("Erro ao carregar almoxarifados:", error);
-    }
-  };
-
-  const handleAdicionarAlmoxarifado = async () => {
-    if (novoAlmoxarifado.trim() && !almoxarifados.includes(novoAlmoxarifado.trim())) {
-      try {
-        await sigo.entities.Almoxarifado.create({
-          empresa_id: empresaAtiva.id,
-          nome: novoAlmoxarifado.trim(),
-          ativo: true,
-        });
-        loadAlmoxarifados();
-        setNovoAlmoxarifado("");
-        toast.success("Local adicionado com sucesso!");
-      } catch (error) {
-        console.error("Erro ao adicionar local:", error);
-        toast.error("Erro ao adicionar local");
-      }
-    }
-  };
-
-  const handleRemoverAlmoxarifado = async (local) => {
-    try {
-      const almoxDb = await sigo.entities.Almoxarifado.filter({
-        empresa_id: empresaAtiva.id,
-        nome: local,
-        ativo: true,
-      });
-      if (almoxDb.length > 0) {
-        await sigo.entities.Almoxarifado.update(almoxDb[0].id, { ativo: false });
-        loadAlmoxarifados();
-        toast.success("Local removido com sucesso");
-      }
-    } catch (error) {
-      console.error("Erro ao remover local:", error);
-      toast.error("Erro ao remover local");
     }
   };
 
@@ -330,7 +263,7 @@ export default function Ferramental() {
     setLoading(true);
     try {
       const [ferrs, projs] = await Promise.all([
-        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }, "", 1000),
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.Projeto.filter({ empresa_id: empresaAtiva.id }, "", 1000),
       ]);
       setFerramentas(ferrs.sort((a, b) => (a.descricao || "").localeCompare(b.descricao || "")));
@@ -343,86 +276,122 @@ export default function Ferramental() {
     }
   };
 
-  const handleOpenModal = (ferr = null) => {
+  const handleOpenModal = async (ferr = null) => {
     if (ferr) {
-      setSelectedItem(ferr);
+      let peca;
+      try {
+        peca = await sigo.entities.Ferramenta.get(ferr.id);
+      } catch (error) {
+        console.error("Erro ao abrir a ferramenta:", error);
+        toast.error("Não deu para abrir. Confira a internet e tente de novo.");
+        return;
+      }
+      if (!peca) {
+        toast.error("Esta ferramenta saiu do cadastro.");
+        loadData();
+        return;
+      }
       const dadosCompletos = {
         ...ferramentaSchema,
-        empresa_id: ferr.empresa_id || empresaAtiva.id,
-        id: ferr.id,
-        codigo: ferr.codigo || "",
-        tipo: ferr.tipo || "Ferramenta",
-        descricao: ferr.descricao || "",
-        marca: ferr.marca || "",
-        modelo: ferr.modelo || "",
-        numero_serie: ferr.numero_serie || "",
-        ca: ferr.ca || "",
-        status: ferr.status || "Disponível",
-        localizacao: ferr.localizacao || "",
-        caminhao_id:
-          ferr.caminhao_id || caminhoes.find((c) => c.placa === ferr.localizacao)?.id || "",
-        funcionario_id: ferr.funcionario_id || "",
-        funcionario_nome: ferr.funcionario_nome || "",
-        projeto_id: ferr.projeto_id || "",
-        projeto_nome: ferr.projeto_nome || "",
-        valor_unitario: parseFloat(ferr.valor_unitario) || 0,
-        numero_laudo: ferr.numero_laudo || "",
-        data_vencimento_laudo: ferr.data_vencimento_laudo || "",
-        laudo_url: ferr.laudo_url || "",
-        quantidade_estoque: parseInt(ferr.quantidade_estoque) || 1,
-        observacoes: ferr.observacoes || "",
-        ativo: ferr.ativo !== undefined ? ferr.ativo : true,
+        id: peca.id,
+        codigo: peca.codigo || "",
+        qrcode_data: peca.codigo || "",
+        tipo: peca.tipo || "Ferramenta",
+        descricao: peca.descricao || "",
+        marca: peca.marca || "",
+        modelo: peca.modelo || "",
+        numero_serie: peca.numero_serie || "",
+        ca: peca.ca || "",
+        status: peca.status || "Disponível",
+        localizacao: peca.localizacao || "",
+        caminhao_id: caminhoes.find((c) => estaNoCaminhao(peca, c))?.id || "",
+        funcionario_id: peca.funcionario_id || "",
+        funcionario_nome: peca.funcionario_nome || "",
+        valor_unitario: parseFloat(peca.valor_unitario) || 0,
+        numero_laudo: peca.numero_laudo || "",
+        data_vencimento_laudo: peca.data_vencimento_laudo || "",
+        laudo_url: peca.laudo_url || "",
+        quantidade_estoque: peca.quantidade_estoque ?? 1,
+        controle_individual: peca.controle_individual || false,
+        observacoes: peca.observacoes || "",
       };
+      setSelectedItem({ ...dadosCompletos, updated_at: peca.updated_at });
       setFormData(dadosCompletos);
-      if (ferr.funcionario_id) {
-        setTipoLocalizacao("funcionario");
-      } else if (
-        ferr.caminhao_id ||
-        (ferr.localizacao &&
-          (normalizarTexto(ferr.localizacao).includes(normalizarTexto("caminhão")) ||
-            normalizarTexto(ferr.localizacao).includes(normalizarTexto("caminhao")) ||
-            caminhoes.some((c) => c.placa === ferr.localizacao)))
-      ) {
-        setTipoLocalizacao("caminhao");
-      } else {
-        setTipoLocalizacao("almoxarifado");
-      }
+      setTipoLocalizacao(tipoDoLugar(dadosCompletos));
     } else {
       setSelectedItem(null);
       setFormData({ ...ferramentaSchema, empresa_id: empresaAtiva.id });
       setTipoLocalizacao("almoxarifado");
     }
+    janela.current++;
+    setEditandoDoDetalhe(showDetalhesModal);
+    setShowDetalhesModal(false);
     setShowModal(true);
   };
 
-  const gerarCodigoAutomatico = (tipoFerramenta = null, descricao = null) => {
-    const tipo = (tipoFerramenta || formData.tipo) === "EPI" ? "EPI" : "FER";
-    if (descricao) {
-      const ferramentasMesmaDescricao = ferramentas.filter(
-        (f) => f.descricao && f.descricao.toLowerCase() === descricao.toLowerCase()
-      );
-      if (ferramentasMesmaDescricao.length > 0) {
-        const codigoBase = ferramentasMesmaDescricao[0].codigo.split("-").slice(0, 2).join("-");
-        const subCodigos = ferramentasMesmaDescricao
-          .map((f) => f.codigo)
-          .filter((c) => c.startsWith(codigoBase + "-"))
-          .map((c) => parseInt(c.split("-")[2]) || 0)
-          .sort((a, b) => b - a);
-        const proximoSubCodigo = subCodigos.length > 0 ? subCodigos[0] + 1 : 1;
-        return `${codigoBase}-${proximoSubCodigo}`;
-      }
+  const salvar = async (dados) => {
+    const { funcionario_id, funcionario_nome, caminhao_id, localizacao } = formData;
+    const lista = [];
+    let peca = selectedItem;
+    if (!peca) {
+      peca = { ...dados, id: crypto.randomUUID() };
+      // já com pessoa ou caminhão: nasce sem lugar, e a movimentação abaixo põe e registra
+      if (funcionario_id || caminhao_id)
+        Object.assign(peca, {
+          status: "Disponível",
+          localizacao: "",
+          funcionario_id: "",
+          funcionario_nome: "",
+        });
+      lista.push({ tabela: "ferramenta", dados: vazioENulo(peca) });
     }
-    const codigosBase = ferramentas
-      .map((f) => f.codigo)
-      .filter((c) => c && c.startsWith(tipo + "-"))
-      .map((c) => {
-        const partes = c.split("-");
-        return partes.length >= 2 ? parseInt(partes[1]) : 0;
-      })
-      .filter((n) => !isNaN(n))
-      .sort((a, b) => b - a);
-    const proximoNumero = codigosBase.length > 0 ? codigosBase[0] + 1 : 1;
-    return `${tipo}-${String(proximoNumero).padStart(3, "0")}-1`;
+    // trocar de almoxarifado é só uma correção; com pessoa ou caminhão no meio, é movimentação
+    const lugar = (f) => f.funcionario_id || f.caminhao_id || f.localizacao;
+    const mudouDeMao =
+      lugar(formData) !== lugar(peca) &&
+      [peca, formData].some((f) => f.funcionario_id || f.funcionario_nome || f.caminhao_id);
+    if (mudouDeMao) {
+      if (dados.quantidade_estoque !== peca.quantidade_estoque)
+        throw new Recusa(
+          "Mude uma coisa de cada vez: a quantidade ou o lugar. Para entregar só uma parte, faça o pedido em RH & Segurança."
+        );
+      const movimento = {
+        ferramenta_id: peca.id,
+        ...(funcionario_id
+          ? { tipo_movimentacao: "Entrega para Funcionário", funcionario_id, funcionario_nome }
+          : caminhao_id
+            ? {
+                tipo_movimentacao: "Movimentação para Caminhão",
+                caminhao_id,
+                caminhao_placa: localizacao,
+              }
+            : { tipo_movimentacao: "Devolução", destino: localizacao }),
+        data_movimentacao: hojeLocalISO(),
+        observacoes: "Pelo cadastro",
+        usuario_id: user.id,
+        usuario_nome: user.full_name,
+      };
+      const plano = await planejar(
+        sigo.entities,
+        empresaAtiva.id,
+        [movimento],
+        selectedItem ? undefined : [vazioENulo(peca)]
+      );
+      lista.push(...plano.lista);
+    }
+    const mudou = Object.entries(dados).filter(([campo, valor]) =>
+      mudouDeMao && DA_MOVIMENTACAO.includes(campo)
+        ? // Disponível e Em Uso vêm da movimentação; as outras situações valem como estão na tela
+          campo === "status" && !["Disponível", "Em Uso"].includes(valor)
+        : valor !== peca[campo]
+    );
+    if (mudou.length)
+      lista.push({
+        tabela: "ferramenta",
+        id: peca.id,
+        dados: vazioENulo(Object.fromEntries(mudou)),
+      });
+    if (lista.length) await gravar(lista);
   };
 
   const handleSave = async () => {
@@ -430,47 +399,53 @@ export default function Ferramental() {
       toast.error("Preencha a descrição");
       return;
     }
-
-    let codigo = formData.codigo;
-    if (!codigo || codigo.trim() === "") {
-      codigo = gerarCodigoAutomatico(formData.tipo, formData.descricao);
+    if (tipoLocalizacao === "caminhao" && !formData.caminhao_id) {
+      toast.error("Escolha o caminhão");
+      return;
     }
-    const dataToSave = {
-      empresa_id: formData.empresa_id || empresaAtiva.id,
-      codigo,
-      tipo: formData.tipo,
-      descricao: formData.descricao,
-      marca: formData.marca || "",
-      modelo: formData.modelo || "",
-      numero_serie: formData.numero_serie || "",
-      ca: formData.ca || "",
-      status: formData.status,
-      localizacao: formData.localizacao || "",
-      caminhao_id: tipoLocalizacao === "caminhao" ? formData.caminhao_id || "" : "",
-      funcionario_id: tipoLocalizacao === "funcionario" ? formData.funcionario_id || "" : "",
-      funcionario_nome: tipoLocalizacao === "funcionario" ? formData.funcionario_nome || "" : "",
-      projeto_id: formData.projeto_id || "",
-      projeto_nome: formData.projeto_nome || "",
-      valor_unitario: parseFloat(formData.valor_unitario) || 0,
-      numero_laudo: formData.numero_laudo || "",
-      data_vencimento_laudo: formData.data_vencimento_laudo || "",
-      laudo_url: formData.laudo_url || "",
-      quantidade_estoque: parseInt(formData.quantidade_estoque) || 1,
-      observacoes: formData.observacoes || "",
-      qrcode_data: codigo,
-      ativo: true,
-    };
+    if (tipoLocalizacao === "funcionario" && !formData.funcionario_id) {
+      toast.error("Escolha o funcionário");
+      return;
+    }
+    const comAlguem = tipoLocalizacao === "funcionario" && formData.status === "Disponível";
+    if (comAlguem && selectedItem && selectedItem.status !== "Disponível") {
+      toast.error("Para ficar disponível, ela precisa voltar: troque o lugar para Almoxarifado.");
+      return;
+    }
+
     setSaving(true);
     try {
-      if (selectedItem) {
-        await sigo.entities.Ferramenta.update(selectedItem.id, dataToSave);
-        toast.success("Ferramenta atualizada com sucesso");
-      } else {
-        await sigo.entities.Ferramenta.create(dataToSave);
-        toast.success(
-          formData.tipo === "EPI" ? "EPI cadastrado com sucesso" : "Ferramenta criada com sucesso"
+      const cadastro = await sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id });
+      const agora = cadastro.find(({ id }) => id === selectedItem?.id);
+      if (agora?.updated_at !== selectedItem?.updated_at) {
+        toast.error(
+          "Alguém mexeu nesta ferramenta depois que você abriu. Feche, abra de novo e confira."
         );
+        return;
       }
+      const codigo =
+        formData.codigo.trim() || proximoCodigo(cadastro, formData.tipo, formData.descricao);
+      const outras = cadastro.filter(({ id }) => id !== selectedItem?.id);
+      const repetido = codigo !== selectedItem?.codigo && codigoRepetido(outras, codigo);
+      if (repetido) {
+        toast.error(repetido);
+        return;
+      }
+      // a tabela não tem a coluna caminhao_id
+      const { caminhao_id: _, ...dados } = {
+        ...formData,
+        codigo,
+        qrcode_data: codigo,
+        status: comAlguem ? "Em Uso" : formData.status,
+      };
+      await salvar(dados);
+      toast.success(
+        selectedItem
+          ? "Ferramenta atualizada com sucesso"
+          : formData.tipo === "EPI"
+            ? "EPI cadastrado com sucesso"
+            : "Ferramenta criada com sucesso"
+      );
 
       setShowModal(false);
       setSelectedItem(null);
@@ -479,7 +454,7 @@ export default function Ferramental() {
       await loadData();
     } catch (error) {
       console.error("Erro completo ao salvar:", error);
-      toast.error("Erro ao salvar ferramenta: " + (error.message || "Erro desconhecido"));
+      toast.error(porQueNaoGravou(error));
     } finally {
       setSaving(false);
     }
@@ -493,153 +468,54 @@ export default function Ferramental() {
       loadData();
     } catch (error) {
       console.error("Erro:", error);
-      toast.error("Erro ao deletar ferramenta");
+      toast.error(porQueNaoGravou(error));
     }
   };
 
   const handleDuplicarItem = async (ferramentaOrigem) => {
-    if (!ferramentaOrigem || !ferramentaOrigem.id) {
-      toast.error("Ferramenta não encontrada. Tente recarregar a página.");
-      return;
-    }
-    const novoCodigo = prompt(
-      `Informe o novo código para a cópia de "${ferramentaOrigem.descricao}":\n(Código original: ${ferramentaOrigem.codigo})`,
-      gerarCodigoAutomatico(ferramentaOrigem.tipo, ferramentaOrigem.descricao)
-    );
-    if (!novoCodigo || !novoCodigo.trim()) return;
-    const codigoExistente = ferramentas.find((f) => f.codigo === novoCodigo.trim());
-    if (codigoExistente) {
-      toast.error(`Código "${novoCodigo.trim()}" já está em uso`);
-      return;
-    }
+    setSaving(true);
     try {
-      const { id, created_date, updated_date, created_by, ...dadosOriginais } = ferramentaOrigem;
-      await sigo.entities.Ferramenta.create({
-        ...dadosOriginais,
-        codigo: novoCodigo.trim(),
-        qrcode_data: novoCodigo.trim(),
-        status: "Disponível",
-        funcionario_id: "",
-        funcionario_nome: "",
-        numero_serie: "",
-      });
-      toast.success(`Ferramenta duplicada com código "${novoCodigo.trim()}"`);
-      await loadData();
-      if (ferramentaDetalhes) {
-        const ferramentasAtualizadas = await sigo.entities.Ferramenta.filter(
-          { empresa_id: empresaAtiva.id, ativo: true },
-          "",
-          1000
-        );
-        const grupoAtualizado = ferramentasAtualizadas.filter(
-          (f) =>
-            f.descricao?.toLowerCase().trim() === ferramentaDetalhes.descricao?.toLowerCase().trim()
-        );
-        setFerramentaDetalhes((prev) => ({
-          ...prev,
-          itens: grupoAtualizado.map((f) => ({
-            id: f.id,
-            codigo: f.codigo,
-            localizacao: f.localizacao,
-            status: f.status,
-            numero_serie: f.numero_serie,
-            numero_laudo: f.numero_laudo,
-            data_vencimento_laudo: f.data_vencimento_laudo,
-            numero: f.numero,
-            ca: f.ca,
-            observacoes: f.observacoes,
-            funcionario_nome: f.funcionario_nome,
-            funcionario_id: f.funcionario_id,
-            fornecedor_nome: f.fornecedor_nome,
-            fornecedor_id: f.fornecedor_id,
-          })),
-        }));
+      const cadastro = await sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id });
+      const origem = cadastro.find((f) => f.id === ferramentaOrigem?.id);
+      if (!origem) {
+        toast.error("Esta ferramenta saiu do cadastro.");
+        return;
       }
+      const codigo = prompt(
+        `Informe o novo código para a cópia de "${origem.descricao}":\n(Código original: ${origem.codigo})`,
+        proximoCodigo(cadastro, origem.tipo, origem.descricao)
+      )?.trim();
+      if (!codigo) return;
+      const repetido = codigoRepetido(cadastro, codigo);
+      if (repetido) {
+        toast.error(repetido);
+        return;
+      }
+      const copia = await sigo.entities.Ferramenta.create({
+        ...cadastroDe(origem),
+        codigo,
+        qrcode_data: codigo,
+        status: "Disponível",
+        funcionario_id: null,
+        funcionario_nome: null,
+        quantidade_estoque: 1,
+        // a cópia é outra peça: não fica com quem está com a original
+        localizacao: estaLivre(origem, caminhoes)
+          ? origem.localizacao
+          : almoxarifados[0] || "Almoxarifado",
+        numero_serie: null,
+        numero_laudo: null,
+        data_vencimento_laudo: null,
+        laudo_url: null,
+      });
+      toast.success(`Ferramenta duplicada com código "${codigo}"`);
+      await loadData();
+      setFerramentaDetalhes((aberta) => ({ ...aberta, itens: [...aberta.itens, copia] }));
     } catch (error) {
       console.error("Erro ao duplicar:", error);
-      toast.error("Erro ao duplicar ferramenta");
-    }
-  };
-
-  const handleSaveEntrada = async () => {
-    if (!entradaForm.ferramenta_id || !entradaForm.quantidade) {
-      toast.error("Preencha ferramenta e quantidade");
-      return;
-    }
-    try {
-      let ferramentaBase = ferramentas.find((f) => f.id === entradaForm.ferramenta_id);
-      if (!ferramentaBase) {
-        const candidatos = ferramentas.filter(
-          (f) => (f.descricao || "").toLowerCase() === entradaForm.ferramenta_id.toLowerCase()
-        );
-        if (candidatos.length > 0) {
-          ferramentaBase = candidatos[0];
-        } else {
-          toast.error("Ferramenta não encontrada");
-          return;
-        }
-      }
-      const quantidade = parseInt(entradaForm.quantidade);
-      const valorUnitario =
-        parseFloat(entradaForm.valor_unitario) || ferramentaBase.valor_unitario || 0;
-      let ferramentasAtuais = await sigo.entities.Ferramenta.filter(
-        { empresa_id: empresaAtiva.id, ativo: true },
-        "",
-        1000
-      );
-      for (let i = 0; i < quantidade; i++) {
-        const novoCodigo = gerarCodigoLocal(
-          ferramentasAtuais,
-          ferramentaBase.tipo,
-          ferramentaBase.descricao
-        );
-        const novaFerramenta = await sigo.entities.Ferramenta.create({
-          empresa_id: empresaAtiva.id,
-          codigo: novoCodigo,
-          descricao: ferramentaBase.descricao,
-          tipo: ferramentaBase.tipo,
-          marca: ferramentaBase.marca,
-          ca: ferramentaBase.ca,
-          status: "Disponível",
-          localizacao: entradaForm.localizacao || "Almoxarifado",
-          valor_unitario: valorUnitario,
-          quantidade_estoque: 1,
-          numero_serie: "",
-          qrcode_data: novoCodigo,
-          observacoes: entradaForm.observacoes || "",
-          ativo: true,
-        });
-        ferramentasAtuais = [...ferramentasAtuais, { ...novaFerramenta, codigo: novoCodigo }];
-        await sigo.entities.MovimentacaoFerramenta.create({
-          empresa_id: empresaAtiva.id,
-          ferramenta_id: novaFerramenta.id,
-          ferramenta_codigo: novoCodigo,
-          ferramenta_descricao: ferramentaBase.descricao,
-          tipo_movimentacao: "Entrada Estoque",
-          quantidade: 1,
-          usuario_nome: user.full_name,
-          usuario_email: user.email,
-          destino: entradaForm.localizacao || "Almoxarifado",
-          observacoes: entradaForm.observacoes || "Entrada manual de estoque",
-          data_movimentacao: hojeLocalISO(),
-          status: "Realizada",
-        });
-      }
-      toast.success(
-        `${quantidade} ${quantidade === 1 ? "unidade registrada" : "unidades registradas"} com sucesso`
-      );
-      setShowEntradaModal(false);
-      setEntradaForm({
-        ferramenta_id: "",
-        quantidade: "",
-        valor_unitario: "",
-        observacoes: "",
-        localizacao: "",
-      });
-      await loadData();
-    } catch (error) {
-      console.error("Erro:", error);
-      toast.error("Erro ao registrar entrada");
+      toast.error(porQueNaoGravou(error));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -813,17 +689,21 @@ export default function Ferramental() {
         }
         const dataRows = allRows.slice(1).filter((r) => r.some((v) => v.trim()));
         const entradasParaConciliar = [];
+        const semCadastro = [];
+        const semQuantidade = [];
         for (let i = 0; i < dataRows.length; i++) {
           const values = dataRows[i];
           const codigo = values[0]?.trim();
           const descricao = values[1]?.trim();
           const marca = values[2]?.trim();
-          const quantidade = parseInt(values[3]) || 0;
-          const valorUnitario = parseFloat(values[4]) || 0;
+          const quantidade = Math.trunc(lerNumero(values[3]));
+          const valorUnitario = lerNumero(values[4]?.replace("R$", "")) ?? 0;
           const observacoes = values[5]?.trim() || "";
+          if (descricao && values[3] && lerNumero(values[3]) === null)
+            semQuantidade.push(`${descricao} (${values[3]})`);
           if (!descricao || quantidade <= 0) continue;
-          let ferramentaEncontrada = ferramentas.find((f) => f.codigo === codigo);
-          if (!ferramentaEncontrada && codigo) {
+          const ferramentaEncontrada = codigo && ferramentas.find((f) => f.codigo === codigo);
+          if (!ferramentaEncontrada) {
             const candidatos = ferramentas
               .map((f) => ({
                 ferramenta: f,
@@ -841,10 +721,10 @@ export default function Ferramental() {
                 observacoes,
                 candidatos: candidatos.slice(0, 5),
               });
-              continue;
+            } else {
+              semCadastro.push(descricao);
             }
-          }
-          if (ferramentaEncontrada) {
+          } else {
             entradasParaConciliar.push({
               codigo,
               descricao,
@@ -858,10 +738,15 @@ export default function Ferramental() {
           }
         }
         if (entradasParaConciliar.length === 0) {
-          toast.error("Nenhuma entrada válida encontrada");
+          toast.error(
+            semCadastro.length
+              ? `Nenhuma está no cadastro: ${semCadastro.join(", ")}. Cadastre em Novo Ferramental.`
+              : "Nenhuma linha com descrição e quantidade"
+          );
           return;
         }
         setItensConciliacao(entradasParaConciliar);
+        setForaDaImportacao({ semCadastro, semQuantidade });
         setShowConciliacaoModal(true);
       } catch (error) {
         console.error("Erro ao importar:", error);
@@ -872,79 +757,24 @@ export default function Ferramental() {
     e.target.value = "";
   };
 
-  const gerarCodigoLocal = (lista, tipo, descricao) => {
-    const tipoPrefix = tipo === "EPI" ? "EPI" : "FER";
-    const mesmDesc = lista.filter((f) => f.descricao?.toLowerCase() === descricao?.toLowerCase());
-    if (mesmDesc.length > 0) {
-      const base = mesmDesc[0].codigo.split("-").slice(0, 2).join("-");
-      const nums = lista
-        .filter((f) => f.codigo?.startsWith(base + "-"))
-        .map((f) => parseInt(f.codigo.split("-")[2]) || 0)
-        .sort((a, b) => b - a);
-      return `${base}-${(nums[0] || 0) + 1}`;
-    }
-    const nums = lista
-      .filter((f) => f.codigo?.startsWith(tipoPrefix + "-"))
-      .map((f) => parseInt(f.codigo.split("-")[1]) || 0)
-      .filter((n) => !isNaN(n))
-      .sort((a, b) => b - a);
-    return `${tipoPrefix}-${String((nums[0] || 0) + 1).padStart(3, "0")}-1`;
-  };
-
   const handleConfirmarConciliacao = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
-      let totalItens = 0;
-      let listaLocal = await sigo.entities.Ferramenta.filter(
-        { empresa_id: empresaAtiva.id, ativo: true },
-        "",
-        1000
-      );
-      for (const item of itensConciliacao) {
-        if (!item.ferramentaSelecionada || item.ferramentaSelecionada === "ignorar") continue;
-        const ferramentaBase = ferramentas.find((f) => f.id === item.ferramentaSelecionada);
-        if (!ferramentaBase) continue;
-        const valorUnitario = item.valorUnitario || ferramentaBase.valor_unitario || 0;
-        for (let i = 0; i < item.quantidade; i++) {
-          const novoCodigo = gerarCodigoLocal(
-            listaLocal,
-            ferramentaBase.tipo,
-            ferramentaBase.descricao
-          );
-          const nova = await sigo.entities.Ferramenta.create({
-            empresa_id: empresaAtiva.id,
-            codigo: novoCodigo,
-            descricao: ferramentaBase.descricao,
-            tipo: ferramentaBase.tipo,
-            marca: item.marca || ferramentaBase.marca,
-            ca: ferramentaBase.ca,
-            status: "Disponível",
-            localizacao: "Almoxarifado",
-            valor_unitario: valorUnitario,
-            quantidade_estoque: 1,
-            numero_serie: "",
-            qrcode_data: novoCodigo,
-            observacoes: item.observacoes || "",
-            caminhao_id: ferramentaBase.caminhao_id || "",
-            ativo: true,
-          });
-          listaLocal = [...listaLocal, { ...nova, codigo: novoCodigo }];
-          await sigo.entities.MovimentacaoFerramenta.create({
-            empresa_id: empresaAtiva.id,
-            ferramenta_id: nova.id,
-            ferramenta_codigo: novoCodigo,
-            ferramenta_descricao: ferramentaBase.descricao,
-            tipo_movimentacao: "Entrada Estoque",
-            quantidade: 1,
-            usuario_nome: user.full_name,
-            usuario_email: user.email,
-            destino: "Almoxarifado",
-            observacoes: item.observacoes || "Entrada via importação",
-            data_movimentacao: hojeLocalISO(),
-            status: "Realizada",
-          });
-          totalItens++;
-        }
-      }
+      const entradas = itensConciliacao
+        .filter((item) => item.ferramentaSelecionada && item.ferramentaSelecionada !== "ignorar")
+        .map((item) => ({
+          ferramenta_id: item.ferramentaSelecionada,
+          quantidade: item.quantidade,
+          marca: item.marca,
+          valor_unitario: item.valorUnitario,
+          observacoes: item.observacoes || "Entrada via importação",
+          data_movimentacao: hojeLocalISO(),
+          usuario_id: user.id,
+          usuario_nome: user.full_name,
+        }));
+      await darEntrada(sigo.entities, empresaAtiva.id, entradas);
+      const totalItens = entradas.reduce((soma, { quantidade }) => soma + quantidade, 0);
       toast.success(
         `${totalItens} ${totalItens === 1 ? "unidade processada" : "unidades processadas"} com sucesso`
       );
@@ -953,15 +783,16 @@ export default function Ferramental() {
       loadData();
     } catch (error) {
       console.error("Erro:", error);
-      toast.error("Erro ao processar entradas");
+      toast.error(porQueNaoGravou(error));
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleMarcarLaudoObrigatorioEmMassa = async () => {
-    const ferramentasSelecionadas = ferramentas.filter((f) => {
-      const codigoBase = f.codigo?.split("-").slice(0, 2).join("-") || f.codigo;
-      return itensSelecionados.includes(`${codigoBase}-${f.descricao}`);
-    });
+    const ferramentasSelecionadas = Object.values(ferramentasAgrupadas)
+      .filter((grupo) => itensSelecionados.includes(`${grupo.codigo}-${grupo.descricao}`))
+      .flatMap((grupo) => grupo.itens);
     if (ferramentasSelecionadas.length === 0) {
       toast.error("Nenhuma ferramenta selecionada");
       return;
@@ -978,7 +809,7 @@ export default function Ferramental() {
       setItensSelecionados([]);
       await loadData();
     } catch (error) {
-      toast.error("Erro ao atualizar ferramentas");
+      toast.error(porQueNaoGravou(error));
     } finally {
       setSalvandoLaudoMassa(false);
     }
@@ -1036,7 +867,7 @@ export default function Ferramental() {
         funcionario_id: f.funcionario_id || "",
         fornecedor_nome: f.fornecedor_nome || "",
         fornecedor_id: f.fornecedor_id || "",
-        quantidade_estoque: f.quantidade_estoque || 1,
+        quantidade_estoque: f.quantidade_estoque ?? 1,
         controle_individual: f.controle_individual || false,
       });
       return acc;
@@ -1137,8 +968,12 @@ export default function Ferramental() {
         onChange={handleImportarFerramentas}
       />
 
-      <Tabs defaultValue="ferramentas" className="w-full">
-        <TabsList>
+      <Tabs
+        defaultValue="ferramentas"
+        className="w-full"
+        onValueChange={(aba) => aba === "ferramentas" && loadData()}
+      >
+        <TabsList className="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="ferramentas">Ferramentas</TabsTrigger>
           <TabsTrigger value="movimentacoes">Movimentações</TabsTrigger>
           <TabsTrigger value="manutencao">Manutenção</TabsTrigger>
@@ -1148,12 +983,12 @@ export default function Ferramental() {
         </TabsList>
 
         <TabsContent value="ferramentas" className="space-y-6">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2">
               <FileText className="w-5 h-5 text-slate-600" />
               <h2 className="text-lg font-semibold text-slate-800">Ferramentas</h2>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" className="gap-2">
@@ -1185,41 +1020,12 @@ export default function Ferramental() {
                     Importar Entrada de Estoque
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setShowAlmoxarifadosModal(true)}>
-                    <MapPin className="w-4 h-4 mr-2" />
-                    Gerenciar Locais
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => setShowCodigoDuplicadoModal(true)}
                     className="text-orange-600"
                   >
                     <AlertCircle className="w-4 h-4 mr-2" />
                     Rastrear Códigos Duplicados
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={async () => {
-                      if (
-                        !confirm(
-                          "Deseja limpar todos os registros? Esta ação não pode ser desfeita!"
-                        )
-                      )
-                        return;
-                      try {
-                        for (const ferr of ferramentas) {
-                          await sigo.entities.Ferramenta.delete(ferr.id);
-                        }
-                        toast.success("Todos os registros foram excluídos");
-                        loadData();
-                      } catch (error) {
-                        toast.error("Erro ao limpar registros");
-                      }
-                    }}
-                    className="text-red-600"
-                  >
-                    <Trash2 className="w-4 h-4 mr-2" />
-                    Limpar Todos
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1262,7 +1068,6 @@ export default function Ferramental() {
             perfil={perfil}
             vinculo={vinculo}
             onRefresh={loadData}
-            onVincularMassa={() => setShowVincularMassa(true)}
           />
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1361,6 +1166,7 @@ export default function Ferramental() {
                   filteredFerramentasAgrupadas.map((ferr) => {
                     const itens = ferr.itens || [];
                     const itemKey = `${ferr.codigo}-${ferr.descricao}`;
+                    const locais = [...new Set(itens.map((i) => i.localizacao).filter(Boolean))];
                     return (
                       <TableRow
                         key={itemKey}
@@ -1431,11 +1237,12 @@ export default function Ferramental() {
                             {ferr.tipo || "Ferramenta"}
                           </Badge>
                         </TableCell>
+                        <TableCell className="text-sm text-slate-600" title={locais.join(", ")}>
+                          {locais.length > 1 ? `${locais.length} locais` : locais[0] || "-"}
+                        </TableCell>
                         <TableCell className="text-center">
                           <Badge variant="secondary" className="text-xs font-semibold">
-                            {ferr.controle_individual
-                              ? itens.length
-                              : itens.reduce((sum, i) => sum + (i.quantidade_estoque || 1), 0)}
+                            {somarUnidades(itens)}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right font-medium">
@@ -1463,9 +1270,7 @@ export default function Ferramental() {
                               variant="ghost"
                               onClick={() => {
                                 if (itens.length === 1) {
-                                  handleOpenModal(
-                                    ferramentas.find((f) => f.id === itens[0].id) || itens[0]
-                                  );
+                                  handleOpenModal(itens[0]);
                                 } else {
                                   setFerramentaDetalhes(ferr);
                                   setShowDetalhesModal(true);
@@ -1483,18 +1288,23 @@ export default function Ferramental() {
                               onClick={async () => {
                                 if (
                                   !confirm(
-                                    `Deseja deletar todas as ${itens.length} unidades de "${ferr.descricao}"?`
+                                    `Deseja deletar todas as ${somarUnidades(itens)} unidades de "${ferr.descricao}"?`
                                   )
                                 )
                                   return;
                                 try {
-                                  for (const item of itens) {
-                                    await sigo.entities.Ferramenta.delete(item.id);
-                                  }
+                                  const deleted_at = new Date().toISOString();
+                                  await gravar(
+                                    itens.map(({ id }) => ({
+                                      tabela: "ferramenta",
+                                      id,
+                                      dados: { deleted_at },
+                                    }))
+                                  );
                                   toast.success("Ferramentas deletadas");
                                   loadData();
                                 } catch (error) {
-                                  toast.error("Erro ao deletar");
+                                  toast.error(porQueNaoGravou(error));
                                 }
                               }}
                               title="Excluir"
@@ -1525,7 +1335,6 @@ export default function Ferramental() {
           empresaAtiva={empresaAtiva}
           user={user}
           ferramentas={ferramentas}
-          historicoMovimentacoes={historicoMovimentacoes}
           almoxarifados={almoxarifados}
         />
       </Tabs>
@@ -1555,7 +1364,7 @@ export default function Ferramental() {
             </Button>
             <Button
               onClick={handleSave}
-              disabled={saving || !formData.descricao}
+              disabled={saving || uploadingLaudo || !formData.descricao}
               className="bg-amber-500 hover:bg-amber-600"
             >
               {saving ? "Salvando..." : "Salvar"}
@@ -1606,14 +1415,20 @@ export default function Ferramental() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="Disponível">Disponível</SelectItem>
-                <SelectItem value="Em Uso">Em Uso</SelectItem>
-                <SelectItem value="Em Manutenção">Em Manutenção</SelectItem>
-                <SelectItem value="Danificado">Danificado</SelectItem>
-                <SelectItem value="Sucata">Sucata</SelectItem>
-                <SelectItem value="Inativo">Inativo</SelectItem>
+                {SITUACOES.filter(
+                  (s) => s === selectedItem?.status || !COM_REGISTRO.includes(s)
+                ).map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
+            {selectedItem && (
+              <p className="mt-1.5 text-xs text-slate-500">
+                Foi para o conserto ou para a sucata? Use Nova Movimentação, na aba Movimentações.
+              </p>
+            )}
           </div>
 
           {formData.tipo === "EPI" && (
@@ -1727,11 +1542,13 @@ export default function Ferramental() {
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
+                      const esta = janela.current;
                       setUploadingLaudo(true);
                       try {
                         // Grava a referência estável "bucket/path" (a URL assinada expira em 1h)
                         const ref = refDoUpload(await sigo.integrations.Core.UploadFile({ file }));
                         if (!ref) throw new Error("Falha no upload");
+                        if (esta !== janela.current) return; // já é o cadastro de outra peça
                         setFormData((prev) => ({ ...prev, laudo_url: ref }));
                         toast.success("Laudo anexado com sucesso");
                       } catch (err) {
@@ -1782,11 +1599,15 @@ export default function Ferramental() {
                 value={tipoLocalizacao}
                 onValueChange={(v) => {
                   setTipoLocalizacao(v);
+                  // de volta ao tipo que era: o lugar volta junto
+                  const { localizacao, caminhao_id, funcionario_id, funcionario_nome } =
+                    selectedItem && v === tipoDoLugar(selectedItem) ? selectedItem : SEM_LUGAR;
                   setFormData({
                     ...formData,
-                    localizacao: "",
-                    funcionario_id: "",
-                    funcionario_nome: "",
+                    localizacao,
+                    caminhao_id,
+                    funcionario_id,
+                    funcionario_nome,
                   });
                 }}
               >
@@ -1859,7 +1680,7 @@ export default function Ferramental() {
                       ...formData,
                       funcionario_id: v,
                       funcionario_nome: func?.nome_completo || "",
-                      localizacao: `Funcionário - ${func?.nome_completo || ""}`,
+                      localizacao: func?.nome_completo || "",
                     });
                   }}
                 >
@@ -1899,10 +1720,10 @@ export default function Ferramental() {
                 <Label>Quantidade em Estoque</Label>
                 <Input
                   type="number"
-                  min="1"
+                  min="0"
                   value={formData.quantidade_estoque}
                   onChange={(e) =>
-                    setFormData({ ...formData, quantidade_estoque: parseInt(e.target.value) || 1 })
+                    setFormData({ ...formData, quantidade_estoque: parseInt(e.target.value) || 0 })
                   }
                   className="mt-1.5"
                 />
@@ -1941,104 +1762,6 @@ export default function Ferramental() {
               />
             </div>
           )}
-        </div>
-      </SheetModalComponent>
-
-      {/* Modal Entrada de Estoque */}
-      <SheetModalComponent
-        open={showEntradaModal}
-        onOpenChange={setShowEntradaModal}
-        title="Entrada de Estoque"
-        footer={
-          <div className="flex justify-end gap-3">
-            <Button variant="outline" onClick={() => setShowEntradaModal(false)}>
-              Cancelar
-            </Button>
-            <Button onClick={handleSaveEntrada} className="bg-amber-500 hover:bg-amber-600">
-              Registrar Entrada
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <Label>Ferramenta *</Label>
-            <Select
-              value={entradaForm.ferramenta_id}
-              onValueChange={(v) => {
-                const ferr = ferramentas.find((f) => f.id === v);
-                setEntradaForm({
-                  ...entradaForm,
-                  ferramenta_id: v,
-                  valor_unitario: ferr?.valor_unitario?.toString() || "",
-                });
-              }}
-            >
-              <SelectTrigger className="mt-1.5">
-                <SelectValue placeholder="Selecione a ferramenta" />
-              </SelectTrigger>
-              <SelectContent>
-                {ferramentas.map((f) => (
-                  <SelectItem key={f.id} value={f.id}>
-                    {f.codigo} - {f.descricao}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <Label>Quantidade *</Label>
-              <Input
-                type="number"
-                min="1"
-                value={entradaForm.quantidade}
-                onChange={(e) => setEntradaForm({ ...entradaForm, quantidade: e.target.value })}
-                placeholder="Ex: 10"
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label>Valor Unitário (R$)</Label>
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                value={entradaForm.valor_unitario}
-                onChange={(e) => setEntradaForm({ ...entradaForm, valor_unitario: e.target.value })}
-                placeholder="0.00"
-                className="mt-1.5"
-              />
-            </div>
-          </div>
-          <div>
-            <Label>Localização</Label>
-            <Select
-              value={entradaForm.localizacao}
-              onValueChange={(v) => setEntradaForm({ ...entradaForm, localizacao: v })}
-            >
-              <SelectTrigger className="mt-1.5">
-                <SelectValue placeholder="Selecione o local" />
-              </SelectTrigger>
-              <SelectContent>
-                {almoxarifados.map((local) => (
-                  <SelectItem key={local} value={local}>
-                    {local}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label>Observações</Label>
-            <Textarea
-              value={entradaForm.observacoes}
-              onChange={(e) => setEntradaForm({ ...entradaForm, observacoes: e.target.value })}
-              placeholder="Informações sobre a entrada..."
-              className="mt-1.5"
-              rows={3}
-            />
-          </div>
         </div>
       </SheetModalComponent>
 
@@ -2084,7 +1807,9 @@ export default function Ferramental() {
         onOpenChange={setShowConciliacaoModal}
         itensConciliacao={itensConciliacao}
         setItensConciliacao={setItensConciliacao}
+        fora={foraDaImportacao}
         onConfirmar={handleConfirmarConciliacao}
+        salvando={saving}
       />
 
       <GerenciadorCaminhoesModal
@@ -2100,23 +1825,12 @@ export default function Ferramental() {
         ferramentaDetalhes={ferramentaDetalhes}
         ferramentas={ferramentas}
         historicoMovimentacoes={historicoMovimentacoes}
-        editandoCampoItem={editandoCampoItem}
-        setEditandoCampoItem={setEditandoCampoItem}
-        onEditItem={(ferramentaCompleta) => {
-          if (ferramentaCompleta) {
-            setEditandoDoDetalhe(true);
-            setShowDetalhesModal(false);
-            handleOpenModal(ferramentaCompleta);
-          }
-        }}
+        onEditItem={handleOpenModal}
         onDeleteItem={handleDelete}
         onDuplicarItem={handleDuplicarItem}
-        onShowQRCode={(ferramentaCompleta, item) => {
-          setQrcodeData({
-            codigo: ferramentaCompleta?.codigo,
-            descricao: ferramentaDetalhes.descricao,
-            numero_serie: item.numero_serie,
-          });
+        duplicando={saving}
+        onShowQRCode={(peca) => {
+          setQrcodeData(peca);
           setShowQRCodeModal(true);
         }}
         loadData={loadData}
@@ -2149,7 +1863,6 @@ export default function Ferramental() {
         empresaAtiva={empresaAtiva}
         user={user}
         ferramentas={ferramentas}
-        funcionarios={funcionarios}
         projetos={projetos}
         almoxarifados={almoxarifados}
         onFerramentaScaneada={(ferramenta) => {
@@ -2213,11 +1926,15 @@ export default function Ferramental() {
 
       <InventarioModal
         open={showInventario}
-        onOpenChange={setShowInventario}
+        onOpenChange={(aberto) => {
+          setShowInventario(aberto);
+          if (!aberto) loadData();
+        }}
         almoxarifados={almoxarifados}
         ferramentas={ferramentas}
         empresaAtiva={empresaAtiva}
         user={user}
+        onCadastrou={loadData}
       />
 
       <SheetModalComponent
@@ -2266,16 +1983,6 @@ export default function Ferramental() {
           fase={exportProgress.fase}
         />
       )}
-
-      <VincularMassaCarrosselModal
-        open={showVincularMassa}
-        onOpenChange={setShowVincularMassa}
-        ferramentas={ferramentas}
-        funcionarios={funcionarios}
-        caminhoes={caminhoes}
-        empresaAtiva={empresaAtiva}
-        onRefresh={loadData}
-      />
 
       {/* Visualizador do laudo (janela flutuante, portal no body) */}
       <AnexoViewer

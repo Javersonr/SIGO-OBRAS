@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
-import { useEmpresa } from "@/Layout";
 import SheetModalComponent from "@/components/ui/sheet-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,8 +14,10 @@ import {
 } from "@/components/ui/select";
 import { Wrench } from "lucide-react";
 import { toast } from "sonner";
-import { safeParseJSON } from "@/lib/json-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { mudarManutencao, porQueNaoGravou } from "@/lib/ferramental-movimento";
+
+const terminou = (status) => status === "Concluída" || status === "Cancelada";
 
 export default function ManutencaoEditarModal({
   open,
@@ -24,9 +25,9 @@ export default function ManutencaoEditarModal({
   manutencao,
   extras = [],
   ferramentasList = [],
+  concluir,
   onSave,
 }) {
-  const { empresaAtiva } = useEmpresa();
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
 
@@ -34,9 +35,9 @@ export default function ManutencaoEditarModal({
     if (manutencao) {
       setForm({
         tipo_manutencao: manutencao.tipo_manutencao || "Corretiva",
-        status: manutencao.status || "Agendada",
+        status: concluir ? "Concluída" : manutencao.status || "Agendada",
         data_prevista: manutencao.data_prevista || "",
-        data_manutencao: manutencao.data_manutencao || "",
+        data_manutencao: manutencao.data_manutencao || (concluir ? hojeLocalISO() : ""),
         descricao: manutencao.descricao || "",
         observacoes: manutencao.observacoes || "",
         fornecedor_nome: manutencao.fornecedor_nome || "",
@@ -50,59 +51,13 @@ export default function ManutencaoEditarModal({
   const handleSalvar = async () => {
     setSaving(true);
     try {
-      // Atualizar o registro principal
-      await sigo.entities.ManutencaoFerramenta.update(manutencao.id, form);
-
-      // Atualizar todos os registros extras do grupo com o mesmo status
-      if (extras.length > 0) {
-        await Promise.all(
-          extras.map((e) =>
-            sigo.entities.ManutencaoFerramenta.update(e.id, { status: form.status })
-          )
-        );
-      }
-
-      // Coletar todos os ferramenta_ids do pedido (principal + extras + JSON)
-      const ferramentaIds = [];
-      if (manutencao.ferramenta_id) ferramentaIds.push(manutencao.ferramenta_id);
-      extras.forEach((e) => {
-        if (e.ferramenta_id) ferramentaIds.push(e.ferramenta_id);
-      });
-      // Também buscar IDs do JSON ferramentas (novo fluxo)
-      {
-        const jsonFerrs = safeParseJSON(manutencao.ferramentas, []);
-        jsonFerrs.forEach((f) => {
-          if (f.ferramenta_id && !ferramentaIds.includes(f.ferramenta_id))
-            ferramentaIds.push(f.ferramenta_id);
-        });
-      }
-
-      if (form.status === "Concluída" && ferramentaIds.length > 0) {
-        await Promise.all(
-          ferramentaIds.map((fid) =>
-            sigo.entities.Ferramenta.update(fid, {
-              status: "Disponível",
-              ultima_manutencao: form.data_manutencao || hojeLocalISO(),
-              ...(form.proxima_manutencao_prevista
-                ? { proxima_manutencao: form.proxima_manutencao_prevista }
-                : {}),
-            })
-          )
-        );
-      }
-
-      if (form.status === "Cancelada" && ferramentaIds.length > 0) {
-        await Promise.all(
-          ferramentaIds.map((fid) => sigo.entities.Ferramenta.update(fid, { status: "Disponível" }))
-        );
-      }
-
+      await mudarManutencao(sigo.entities, [manutencao, ...extras], form);
       toast.success("Manutenção atualizada com sucesso");
       onSave?.();
       onOpenChange(false);
     } catch (error) {
       console.error("Erro ao salvar manutenção:", error);
-      toast.error("Erro ao salvar manutenção");
+      toast.error(porQueNaoGravou(error));
     } finally {
       setSaving(false);
     }
@@ -251,11 +206,11 @@ export default function ManutencaoEditarModal({
           />
         </div>
 
-        {(form.status === "Concluída" || form.status === "Cancelada") && (
+        {terminou(form.status) && !terminou(manutencao.status) && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm text-blue-800">
-            {form.status === "Concluída"
-              ? `✅ Ao salvar como Concluída, todas as ferramentas do pedido (${ferramentasList.length || 1}) serão marcadas como Disponível.`
-              : `⚠️ Ao salvar como Cancelada, todas as ferramentas do pedido (${ferramentasList.length || 1}) serão marcadas como Disponível.`}
+            Ao salvar, as ferramentas deste pedido ({ferramentasList.length || 1}) voltam para quem
+            estava com elas ou para o estoque. A que tiver outro conserto aberto continua em
+            manutenção.
           </div>
         )}
       </div>

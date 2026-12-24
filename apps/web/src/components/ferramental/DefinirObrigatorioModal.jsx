@@ -135,7 +135,8 @@ export default function DefinirObrigatorioModal({
       } else {
         // Para cada função, adicionar ferramentas ao modelo_ferramentas e EPIs ao modelo_epi
         for (const funcaoId of selecionados) {
-          const funcao = itens.find((f) => f.id === funcaoId);
+          // lida agora: grava a lista inteira, e outra pessoa pode ter mudado
+          const funcao = await sigo.entities.Funcao.get(funcaoId);
           let modeloFerramentas = safeParseJSON(funcao?.modelo_ferramentas, []);
           let modeloEpi = safeParseJSON(funcao?.modelo_epi, []);
 
@@ -151,7 +152,7 @@ export default function DefinirObrigatorioModal({
                 modeloEpi.push({
                   ferramenta_id: ferr.id,
                   item: ferr.descricao || "",
-                  ca: ferr.ca || ferr.codigo || "",
+                  ca: ferr.ca || "",
                   quantidade: 1,
                   validade: "",
                 });

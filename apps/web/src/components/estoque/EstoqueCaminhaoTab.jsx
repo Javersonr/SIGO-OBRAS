@@ -1,4 +1,3 @@
-import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo, resolveStorageUrl } from "@/api/sigoClient";
 import { extensaoDoArquivo } from "@/lib/anexo-ref";
@@ -22,6 +21,8 @@ import { saveAs } from "file-saver";
 import MovimentacaoModal from "@/components/ferramental/MovimentacaoModal";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { vazioENulo } from "@/lib/campos-vazios";
+import { estaNoCaminhao, somarUnidades, somarValor, unidades } from "@/lib/ferramental-peca";
 
 const STATUS_COLORS = {
   Disponível: "bg-green-100 text-green-700",
@@ -55,7 +56,7 @@ export default function EstoqueCaminhaoTab({
     try {
       const [cams, ferrs] = await Promise.all([
         sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }, "", 1000),
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
       setCaminhoes(cams.sort((a, b) => (a.placa || "").localeCompare(b.placa || "")));
       setFerramentas(ferrs);
@@ -70,18 +71,8 @@ export default function EstoqueCaminhaoTab({
     loadData();
   }, [empresaAtiva?.id]);
 
-  // Ferramentas vinculadas ao caminhão (por placa na localização OU por caminhao_id)
-  const getFerramentasCaminhao = (caminhao) => {
-    return ferramentas.filter(
-      (f) =>
-        f.caminhao_id === caminhao.id ||
-        (f.localizacao &&
-          (f.localizacao === caminhao.placa ||
-            normalizarTexto(f.localizacao).includes(
-              normalizarTexto(caminhao.placa?.toLowerCase())
-            )))
-    );
-  };
+  const getFerramentasCaminhao = (caminhao) =>
+    ferramentas.filter((f) => estaNoCaminhao(f, caminhao));
 
   const handleExportarPDF = (caminhao) => {
     const ferrs = getFerramentasCaminhao(caminhao);
@@ -142,10 +133,9 @@ export default function EstoqueCaminhaoTab({
 
   const handleSaveCell = async (ferr, field) => {
     try {
-      await sigo.entities.Ferramenta.update(ferr.id, { [field]: editingValue });
-      setFerramentas((prev) =>
-        prev.map((f) => (f.id === ferr.id ? { ...f, [field]: editingValue } : f))
-      );
+      const mudanca = vazioENulo({ [field]: editingValue });
+      await sigo.entities.Ferramenta.update(ferr.id, mudanca);
+      setFerramentas((prev) => prev.map((f) => (f.id === ferr.id ? { ...f, ...mudanca } : f)));
       toast.success("Alterado com sucesso!");
       setEditingCell(null);
     } catch {
@@ -153,7 +143,8 @@ export default function EstoqueCaminhaoTab({
     }
   };
 
-  const EditableCell = ({ ferr, field, type = "text" }) => {
+  // função, e não componente: o campo não pode nascer de novo a cada letra
+  const celula = (ferr, field, type = "text") => {
     const isEditing = editingCell?.ferrId === ferr.id && editingCell?.field === field;
     if (isEditing) {
       return (
@@ -215,7 +206,8 @@ export default function EstoqueCaminhaoTab({
         {caminhoes.map((c) => {
           const ferrsDoC = getFerramentasCaminhao(c);
           const isExpanded = expandedCaminhao === c.id;
-          const valorTotal = ferrsDoC.reduce((s, f) => s + (f.valor_unitario || 0), 0);
+          const quantas = somarUnidades(ferrsDoC);
+          const valorTotal = somarValor(ferrsDoC);
 
           return (
             <Card key={c.id} className="border border-slate-200">
@@ -255,7 +247,7 @@ export default function EstoqueCaminhaoTab({
                     )}
                     <div className="flex items-center gap-3 mt-1">
                       <span className="text-xs text-blue-600 font-medium">
-                        {ferrsDoC.length} ferramentas
+                        {quantas} ferramentas
                       </span>
                       {ferrsDoC.length > 0 && (
                         <span className="text-xs text-slate-500">R$ {valorTotal.toFixed(2)}</span>
@@ -309,7 +301,7 @@ export default function EstoqueCaminhaoTab({
                       <div className="grid grid-cols-3 gap-3 p-4">
                         <Card>
                           <CardContent className="p-3">
-                            <p className="text-xl font-bold">{ferrsDoC.length}</p>
+                            <p className="text-xl font-bold">{quantas}</p>
                             <p className="text-xs text-slate-500">Unidades</p>
                           </CardContent>
                         </Card>
@@ -344,7 +336,7 @@ export default function EstoqueCaminhaoTab({
                             <TableHead>N° Laudo</TableHead>
                             <TableHead>Venc. Laudo</TableHead>
                             <TableHead>Status</TableHead>
-                            <TableHead className="text-right">Valor</TableHead>
+                            <TableHead className="text-right">Valor unit.</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -360,20 +352,19 @@ export default function EstoqueCaminhaoTab({
                                 }}
                               >
                                 <TableCell className="font-mono">{ferr.codigo}</TableCell>
-                                <TableCell className="font-medium">{ferr.descricao}</TableCell>
+                                <TableCell className="font-medium">
+                                  {ferr.descricao}
+                                  {unidades(ferr) > 1 && ` (${unidades(ferr)} un.)`}
+                                </TableCell>
                                 <TableCell>{ferr.marca || "-"}</TableCell>
                                 <TableCell onClick={(e) => e.stopPropagation()}>
-                                  <EditableCell ferr={ferr} field="numero_serie" />
+                                  {celula(ferr, "numero_serie")}
                                 </TableCell>
                                 <TableCell onClick={(e) => e.stopPropagation()}>
-                                  <EditableCell ferr={ferr} field="numero_laudo" />
+                                  {celula(ferr, "numero_laudo")}
                                 </TableCell>
                                 <TableCell onClick={(e) => e.stopPropagation()}>
-                                  <EditableCell
-                                    ferr={ferr}
-                                    field="data_vencimento_laudo"
-                                    type="date"
-                                  />
+                                  {celula(ferr, "data_vencimento_laudo", "date")}
                                 </TableCell>
                                 <TableCell>
                                   <Badge
@@ -404,24 +395,8 @@ export default function EstoqueCaminhaoTab({
           open={showMovimentacao}
           onClose={() => setShowMovimentacao(false)}
           empresaAtiva={empresaAtiva}
-          movimentacao={null}
-          onSave={async (formData) => {
-            try {
-              await sigo.entities.MovimentacaoFerramenta.create({
-                ...formData,
-                empresa_id: empresaAtiva.id,
-              });
-              if (formData.destino && formData.ferramenta_id) {
-                await sigo.entities.Ferramenta.update(formData.ferramenta_id, {
-                  localizacao: formData.destino,
-                });
-              }
-              setShowMovimentacao(false);
-              loadData();
-            } catch {
-              toast.error("Erro ao registrar movimentação");
-            }
-          }}
+          peca={ferramentaSelecionada}
+          onSaved={loadData}
         />
       )}
     </>

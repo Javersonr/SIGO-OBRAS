@@ -2,6 +2,7 @@ import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
+import { vazioENulo } from "@/lib/campos-vazios";
 import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { useEmpresa } from "@/Layout";
@@ -250,12 +251,12 @@ export default function FerramentaModal({ open, onOpenChange, ferramenta, onSave
     try {
       setSaving(true);
 
-      const data = {
+      const data = vazioENulo({
         empresa_id: empresaAtiva.id,
         ...formData,
         ativo: true,
-        campo_obrigatorio_id: campoVinculadoId && campoVinculadoId.trim() ? campoVinculadoId : null,
-      };
+        campo_obrigatorio_id: campoVinculadoId,
+      });
 
       if (ferramenta) {
         await sigo.entities.Ferramenta.update(ferramenta.id, data);

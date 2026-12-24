@@ -81,6 +81,7 @@ import { useNavigate } from "react-router-dom";
 import { safeUrl } from "@/lib/safe-url";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { gravar, porQueNaoGravou } from "@/lib/ferramental-movimento";
 
 export default function Estoque() {
   const { empresaAtiva, perfil, user, temPermissao } = useEmpresa();
@@ -305,6 +306,22 @@ export default function Estoque() {
 
       if (selectedItem) {
         await sigo.entities.Almoxarifado.update(selectedItem.id, data);
+        // a ferramenta guarda o nome do lugar: quando ele muda, as que estão lá acompanham
+        if (data.nome !== selectedItem.nome) {
+          const antes = { localizacao: selectedItem.nome };
+          const pecas = await sigo.entities.Ferramenta.filter({
+            empresa_id: empresaAtiva.id,
+            ...antes,
+          });
+          await gravar(
+            pecas.map(({ id }) => ({
+              tabela: "ferramenta",
+              id,
+              antes,
+              dados: { localizacao: data.nome },
+            }))
+          );
+        }
       } else {
         await sigo.entities.Almoxarifado.create(data);
       }
@@ -313,6 +330,7 @@ export default function Estoque() {
       loadData();
     } catch (error) {
       console.error("Erro:", error);
+      alert(porQueNaoGravou(error));
     } finally {
       setSaving(false);
     }
@@ -512,7 +530,7 @@ export default function Estoque() {
           <h1 className="text-2xl font-bold text-slate-800">Estoque</h1>
           <p className="text-slate-500">Controle de materiais e movimentações</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <PermissionGate modulo="Estoque" aba="Materiais" funcao="criar">
             <Button variant="outline" onClick={() => handleOpenMaterial()}>
               <Plus className="w-4 h-4 mr-2" />
@@ -620,7 +638,7 @@ export default function Estoque() {
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="bg-slate-100">
+        <TabsList className="h-auto max-w-full flex-wrap justify-start bg-slate-100">
           <TabsTrigger value="saldos" className="gap-2">
             <Package className="w-4 h-4" /> Saldos
           </TabsTrigger>

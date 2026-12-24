@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { FileText, Truck, HardHat, X, RefreshCw, Link2 } from "lucide-react";
+import { FileText, Truck, HardHat, X, RefreshCw } from "lucide-react";
 import DefinirObrigatorioModal from "./DefinirObrigatorioModal";
 import { sigo } from "@/api/sigoClient";
 import { toast } from "sonner";
+import { porQueNaoGravou } from "@/lib/ferramental-movimento";
 
 /**
  * Barra de ações em massa para a aba Ferramentas.
@@ -26,7 +27,6 @@ export default function BarraAcoesMassa({
   perfil,
   vinculo,
   onRefresh,
-  onVincularMassa,
 }) {
   const [showObrigatorio, setShowObrigatorio] = useState(false);
   const [obrigatorioModo, setObrigatorioModo] = useState("caminhao");
@@ -43,7 +43,8 @@ export default function BarraAcoesMassa({
     // Retorna todos os itens únicos por descrição para o modal
     const primeiro = ferramentas.find((f) => f.id === grupo.itens[0]?.id);
     if (!primeiro) return [];
-    return [{ id: primeiro.id, descricao: primeiro.descricao, codigo: grupo.codigo }];
+    const { id, descricao, tipo, ca } = primeiro;
+    return [{ id, descricao, tipo, ca, codigo: grupo.codigo }];
   });
 
   const handleAlterarTipo = async (novoTipo) => {
@@ -62,7 +63,7 @@ export default function BarraAcoesMassa({
       onClearSelecao?.();
       onRefresh?.();
     } catch (e) {
-      toast.error("Erro ao alterar tipo");
+      toast.error(porQueNaoGravou(e));
     } finally {
       setAlterandoTipo(false);
     }
@@ -130,16 +131,6 @@ export default function BarraAcoesMassa({
         >
           <RefreshCw className="w-4 h-4" />
           Mudar para Ferramenta
-        </Button>
-
-        <Button
-          size="sm"
-          variant="outline"
-          className="border-green-300 text-green-700 hover:bg-green-50 gap-2"
-          onClick={onVincularMassa}
-        >
-          <Link2 className="w-4 h-4" />
-          Vincular c/ Laudo
         </Button>
 
         <Button

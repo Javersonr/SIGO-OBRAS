@@ -15,6 +15,7 @@ import { Truck, Wrench, AlertCircle } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 import { formatarDataBR, estaVencido } from "@/lib/financeiro-utils";
+import { estaNoCaminhao, somarUnidades, somarValor, unidades } from "@/lib/ferramental-peca";
 
 export default function RelatorioFerramentaisPorCaminhao({ empresaAtiva }) {
   const [dados, setDados] = useState([]);
@@ -32,13 +33,12 @@ export default function RelatorioFerramentaisPorCaminhao({ empresaAtiva }) {
     try {
       const [caminhoes, ferramentas] = await Promise.all([
         sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }, "", 1000),
+        sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
 
       // Agrupar ferramentas por caminhão
       const relatorio = caminhoes.map((caminhao) => {
-        const ferramentasCaminhao = ferramentas.filter((f) => f.caminhao_id === caminhao.id);
-        const valorTotal = ferramentasCaminhao.reduce((sum, f) => sum + (f.valor_unitario || 0), 0);
+        const ferramentasCaminhao = ferramentas.filter((f) => estaNoCaminhao(f, caminhao));
         const comLaudo = ferramentasCaminhao.filter(
           (f) => f.laudo_url && f.laudo_url.trim()
         ).length;
@@ -48,8 +48,8 @@ export default function RelatorioFerramentaisPorCaminhao({ empresaAtiva }) {
           placa: caminhao.placa,
           marca: caminhao.marca,
           modelo: caminhao.modelo,
-          quantidade: ferramentasCaminhao.length,
-          valorTotal,
+          quantidade: somarUnidades(ferramentasCaminhao),
+          valorTotal: somarValor(ferramentasCaminhao),
           comLaudo,
           ferramentas: ferramentasCaminhao.sort((a, b) =>
             (a.descricao || "").localeCompare(b.descricao || "")
@@ -198,6 +198,11 @@ export default function RelatorioFerramentaisPorCaminhao({ empresaAtiva }) {
                             <TableCell>
                               <div className="flex items-center gap-2">
                                 {ferr.descricao}
+                                {unidades(ferr) > 1 && (
+                                  <Badge variant="outline" className="text-xs">
+                                    {unidades(ferr)} un.
+                                  </Badge>
+                                )}
                                 {ferr.laudo_url && (
                                   <Badge className="bg-blue-100 text-blue-700 text-xs">📄</Badge>
                                 )}

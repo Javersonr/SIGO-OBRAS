@@ -6,13 +6,7 @@ import EntregasTab from "@/components/ferramental/EntregasTab";
 import RelatorioFerramental from "@/components/ferramental/RelatorioFerramental";
 import RelatorioFerramentaisPorCaminhao from "@/components/ferramental/RelatorioFerramentaisPorCaminhao";
 
-export default function ConteudoAbas({
-  empresaAtiva,
-  user,
-  ferramentas,
-  historicoMovimentacoes,
-  almoxarifados,
-}) {
+export default function ConteudoAbas({ empresaAtiva, user, ferramentas, almoxarifados }) {
   const [relatorioTab, setRelatorioTab] = useState("geral");
 
   return (
@@ -39,7 +33,6 @@ export default function ConteudoAbas({
           <TabsContent value="geral">
             <RelatorioFerramental
               ferramentas={ferramentas}
-              movimentacoes={historicoMovimentacoes}
               almoxarifados={almoxarifados}
               empresaAtiva={empresaAtiva}
             />

@@ -7,55 +7,37 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AlertCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
-import ImgStorage from "@/components/ImgStorage";
+
+const VAZIO = {
+  codigo: "",
+  descricao: "",
+  marca: "",
+  modelo: "",
+  numero_serie: "",
+  observacoes: "",
+};
 
 export default function CadastroNovaFerramentaModal({
   open,
   onOpenChange,
-  fotoUrl,
-  tipoIdentificado,
   onCadastrar,
   onCancelar,
 }) {
-  const [dados, setDados] = useState({
-    codigo: "",
-    descricao: "",
-    marca: "",
-    modelo: "",
-    numero_serie: "",
-    observacoes: "",
-  });
+  const [dados, setDados] = useState(VAZIO);
   const [cadastrando, setCadastrando] = useState(false);
 
   const handleCadastrar = async () => {
-    if (!dados.codigo || !dados.descricao) {
-      toast.error("Preencha código e descrição");
+    if (!dados.descricao.trim()) {
+      toast.error("Preencha a descrição");
       return;
     }
 
     setCadastrando(true);
-    try {
-      if (onCadastrar) {
-        await onCadastrar({
-          ...dados,
-          foto_url: fotoUrl,
-          tipo_detectado: tipoIdentificado,
-        });
-      }
-      setDados({
-        codigo: "",
-        descricao: "",
-        marca: "",
-        modelo: "",
-        numero_serie: "",
-        observacoes: "",
-      });
+    if (await onCadastrar(dados)) {
+      setDados(VAZIO);
       onOpenChange(false);
-    } catch (error) {
-      toast.error("Erro ao cadastrar ferramenta");
-    } finally {
-      setCadastrando(false);
     }
+    setCadastrando(false);
   };
 
   return (
@@ -95,29 +77,14 @@ export default function CadastroNovaFerramentaModal({
               <p className="text-xs text-green-700 mt-1">
                 Deseja cadastrar esta ferramenta no banco de dados?
               </p>
-              {tipoIdentificado && (
-                <p className="text-xs text-green-700 mt-1">
-                  <strong>Tipo detectado:</strong> {tipoIdentificado}
-                </p>
-              )}
             </div>
           </div>
         </Card>
 
-        {fotoUrl && (
-          <Card className="p-2 bg-slate-50 border-slate-200">
-            <ImgStorage
-              referencia={fotoUrl}
-              alt="Ferramenta"
-              className="w-full h-32 object-contain rounded"
-            />
-          </Card>
-        )}
-
         <div>
-          <Label className="text-sm font-semibold">Código *</Label>
+          <Label className="text-sm font-semibold">Código</Label>
           <Input
-            placeholder="Ex: FERR-001"
+            placeholder="Vazio: o SIGO cria o próximo"
             value={dados.codigo}
             onChange={(e) => setDados({ ...dados, codigo: e.target.value })}
             className="mt-1.5"

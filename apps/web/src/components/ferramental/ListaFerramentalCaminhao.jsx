@@ -3,6 +3,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { diasAte } from "@/lib/data-calendario";
+import { somarUnidades, somarValor, unidades } from "@/lib/ferramental-peca";
 
 export const gerarListaFerramentalCaminhao = (caminhao, ferramentas, empresa) => {
   const doc = new jsPDF({ orientation: "landscape" });
@@ -42,9 +43,9 @@ export const gerarListaFerramentalCaminhao = (caminhao, ferramentas, empresa) =>
   doc.setTextColor(30, 41, 59);
   doc.setFontSize(8);
   doc.setFont(undefined, "normal");
-  const total = ferramentas.length;
-  const valorTotal = ferramentas.reduce((s, f) => s + (f.valor_unitario || 0), 0);
-  const disponiveis = ferramentas.filter((f) => f.status === "Disponível").length;
+  const total = somarUnidades(ferramentas);
+  const valorTotal = somarValor(ferramentas);
+  const disponiveis = somarUnidades(ferramentas.filter((f) => f.status === "Disponível"));
 
   doc.text(
     `Total de itens: ${total}   |   Disponíveis: ${disponiveis}   |   Valor total: R$ ${valorTotal.toFixed(2)}`,
@@ -132,7 +133,8 @@ export const gerarListaFerramentalCaminhao = (caminhao, ferramentas, empresa) =>
     };
 
     doc.text(truncate(ferr.codigo, 14), cols[0].x + 1, y + 4.8);
-    doc.text(truncate(ferr.descricao, 32), cols[1].x + 1, y + 4.8);
+    const quantas = unidades(ferr) > 1 ? ` (${unidades(ferr)} un.)` : "";
+    doc.text(truncate(ferr.descricao, 32 - quantas.length) + quantas, cols[1].x + 1, y + 4.8);
     doc.text(truncate(ferr.marca, 13), cols[2].x + 1, y + 4.8);
     doc.text(truncate(ferr.numero_serie, 16), cols[3].x + 1, y + 4.8);
     doc.text(truncate(ferr.numero_laudo, 13), cols[4].x + 1, y + 4.8);

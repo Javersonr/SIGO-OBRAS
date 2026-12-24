@@ -1,4 +1,3 @@
-import { normalizarTexto } from "@/lib/busca";
 import React, { useEffect, useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import { useEmpresa } from "../../../Layout";
@@ -31,6 +30,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { estaVencido } from "@/lib/financeiro-utils";
 import { diasAte } from "@/lib/data-calendario";
+import { estaNoCaminhao, somarUnidades } from "@/lib/ferramental-peca";
 
 const COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", "#64748b"];
 
@@ -54,29 +54,27 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
         return dias !== null && dias >= 0 && dias <= limite;
       };
 
-      const [ferramentas, movimentacoes, laudos] = await Promise.all([
+      const [ferramentas, movimentacoes, laudos, caminhoes] = await Promise.all([
         sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.MovimentacaoFerramenta.filter({ empresa_id: empresaAtiva.id }),
         sigo.entities.LaudoFerramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
+      const quantas = (condicao) => somarUnidades(ferramentas.filter(condicao));
 
       // --- STATUS ---
-      const disponivel = ferramentas.filter((f) => f.status === "Disponível").length;
-      const emUso = ferramentas.filter((f) => f.status === "Em Uso").length;
-      const emManutencao = ferramentas.filter((f) => f.status === "Em Manutenção").length;
-      const danificado = ferramentas.filter((f) => f.status === "Danificado").length;
-      const sucata = ferramentas.filter((f) => f.status === "Sucata").length;
-      const noCaminhao = ferramentas.filter(
-        (f) =>
-          normalizarTexto(f.localizacao).includes(normalizarTexto("caminhão")) ||
-          f.campo_obrigatorio_id
-      ).length;
-      const comFuncionario = ferramentas.filter(
-        (f) => f.status === "Em Uso" && f.funcionario_id
-      ).length;
+      const disponivel = quantas((f) => f.status === "Disponível");
+      const emUso = quantas((f) => f.status === "Em Uso");
+      const emManutencao = quantas((f) => f.status === "Em Manutenção");
+      const danificado = quantas((f) => f.status === "Danificado");
+      const sucata = quantas((f) => f.status === "Sucata");
+      const noCaminhao = quantas((f) => caminhoes.some((caminhao) => estaNoCaminhao(f, caminhao)));
+      const comFuncionario = quantas((f) => f.funcionario_id);
 
-      const manutencaoProxima = ferramentas.filter((f) => venceEm(f.proxima_manutencao, 7)).length;
-      const manutencaoVencida = ferramentas.filter((f) => estaVencido(f.proxima_manutencao)).length;
+      // a sucata não cobra laudo nem manutenção
+      const valem = ferramentas.filter((f) => f.status !== "Sucata");
+      const manutencaoProxima = valem.filter((f) => venceEm(f.proxima_manutencao, 7)).length;
+      const manutencaoVencida = valem.filter((f) => estaVencido(f.proxima_manutencao)).length;
 
       const porStatus = [
         { name: "Disponível", value: disponivel },
@@ -111,15 +109,9 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
           value,
         }));
 
-      // Movimentações do mês com/sem lista assinada
-      const movComLista = movMes.filter((m) => m.numero_laudo).length; // usando numero_laudo como campo de referência de lista
-      const movSemLista = movMes.length - movComLista;
-
       // --- LAUDOS ---
       // Ferramentas que TÊM campo numero_laudo preenchido (precisam de laudo)
-      const ferramentasComLaudo = ferramentas.filter(
-        (f) => f.numero_laudo || f.data_vencimento_laudo
-      );
+      const ferramentasComLaudo = valem.filter((f) => f.numero_laudo || f.data_vencimento_laudo);
       const laudoVencido = ferramentasComLaudo.filter((f) => estaVencido(f.data_vencimento_laudo));
       const laudoVencendo30 = ferramentasComLaudo.filter((f) =>
         venceEm(f.data_vencimento_laudo, 30)
@@ -133,20 +125,8 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
       // Laudos sem arquivo de documento
       const laudosSemDoc = laudos.filter((l) => !l.foto_laudo_url).length;
 
-      // --- EPI: Lista assinada ---
-      // Movimentações de EPI (ferramentas tipo EPI) com/sem lista
-      const ferramentasEPI = ferramentas.filter((f) => f.tipo === "EPI");
-      const movEPIMes = movimentacoes.filter((m) => {
-        const d = new Date(m.created_date);
-        return d >= inicioMes && d <= hoje;
-      });
-      // Verificar quantas movimentações do mês têm observações (proxy para lista assinada)
-      const movComObservacao = movEPIMes.filter(
-        (m) => m.observacoes && m.observacoes.length > 0
-      ).length;
-
       const d = {
-        total: ferramentas.length,
+        total: somarUnidades(ferramentas),
         disponivel,
         emUso,
         emManutencao,
@@ -166,11 +146,7 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
         laudosVencidos,
         laudosVencendo,
         laudosSemDoc,
-        // Listas assinadas
-        totalMovMes: movMes.length,
-        movComLista,
-        movSemLista,
-        epiTotal: ferramentasEPI.length,
+        epiTotal: quantas((f) => f.tipo === "EPI"),
       };
 
       setData(d);
@@ -358,53 +334,19 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
           </CardContent>
         </Card>
 
-        {/* Listas assinadas */}
+        {/* Entregas do mês */}
         <Card>
           <CardHeader className="pb-2 pt-3 px-4">
             <CardTitle className="text-sm flex items-center gap-2">
               <ClipboardList className="w-4 h-4 text-slate-500" />
-              Listas de Entrega no Mês
+              Entregas no Mês
             </CardTitle>
           </CardHeader>
           <CardContent className="px-4 pb-3 space-y-2">
             <div className="flex justify-between items-center p-2 bg-blue-50 rounded">
               <span className="text-xs font-medium text-blue-700">Total de entregas</span>
               <Badge className="bg-blue-100 text-blue-700 border-blue-200">
-                {data.totalMovMes}
-              </Badge>
-            </div>
-            <div className="flex justify-between items-center p-2 bg-green-50 rounded">
-              <div className="flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 text-green-500" />
-                <span className="text-xs font-medium text-green-700">Lista c/ referência</span>
-              </div>
-              <Badge className="bg-green-100 text-green-700 border-green-200">
-                {data.movComLista}
-              </Badge>
-            </div>
-            <div
-              className={`flex justify-between items-center p-2 rounded ${data.movSemLista > 0 ? "bg-yellow-50" : "bg-green-50"}`}
-            >
-              <div className="flex items-center gap-2">
-                {data.movSemLista > 0 ? (
-                  <AlertTriangle className="w-4 h-4 text-yellow-500" />
-                ) : (
-                  <CheckCircle className="w-4 h-4 text-green-500" />
-                )}
-                <span
-                  className={`text-xs font-medium ${data.movSemLista > 0 ? "text-yellow-700" : "text-green-700"}`}
-                >
-                  Sem referência de lista
-                </span>
-              </div>
-              <Badge
-                className={
-                  data.movSemLista > 0
-                    ? "bg-yellow-100 text-yellow-700 border-yellow-200"
-                    : "bg-green-100 text-green-700 border-green-200"
-                }
-              >
-                {data.movSemLista}
+                {data.totalSaidasMes}
               </Badge>
             </div>
             <div className="flex justify-between items-center p-2 bg-slate-50 rounded">
@@ -413,24 +355,6 @@ export default function WidgetDashFerramental({ onDadosCarregados }) {
                 {data.epiTotal}
               </Badge>
             </div>
-
-            {/* Barra de progresso */}
-            {data.totalMovMes > 0 && (
-              <div className="mt-1">
-                <div className="flex justify-between text-xs text-slate-500 mb-1">
-                  <span>Com referência</span>
-                  <span className="font-medium">
-                    {Math.round((data.movComLista / data.totalMovMes) * 100)}%
-                  </span>
-                </div>
-                <div className="w-full bg-slate-200 rounded-full h-2">
-                  <div
-                    className="h-2 rounded-full bg-green-500 transition-all"
-                    style={{ width: `${Math.round((data.movComLista / data.totalMovMes) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            )}
           </CardContent>
         </Card>
       </div>

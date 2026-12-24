@@ -25,6 +25,8 @@ import {
 } from "@/components/ui/table";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { vazioENulo } from "@/lib/campos-vazios";
+import { estaNoCaminhao } from "@/lib/ferramental-peca";
 
 export default function GerenciadorCaminhoesModal({
   open,
@@ -71,9 +73,8 @@ export default function GerenciadorCaminhoesModal({
     }
   }, [showDetalhes, selectedCaminhao?.id, empresaAtiva?.id]);
 
-  // Ferramentas vinculadas ao caminhão via caminhao_id
   const getFerramentasCaminhao = (caminhao) =>
-    ferramentas.filter((f) => f.caminhao_id === caminhao.id);
+    ferramentas.filter((f) => estaNoCaminhao(f, caminhao));
 
   const ferramentasNoCaminhao = selectedCaminhao ? getFerramentasCaminhao(selectedCaminhao) : [];
 
@@ -135,7 +136,7 @@ export default function GerenciadorCaminhoesModal({
 
   const handleSaveCell = async (ferr, field) => {
     try {
-      await sigo.entities.Ferramenta.update(ferr.id, { [field]: editingValue });
+      await sigo.entities.Ferramenta.update(ferr.id, vazioENulo({ [field]: editingValue }));
       toast.success("Alterado com sucesso!");
       setEditingCell(null);
       onAlmoxarifadoUpdated?.();
@@ -285,7 +286,7 @@ export default function GerenciadorCaminhoesModal({
                 variant="outline"
                 className="gap-2"
                 onClick={() => {
-                  setFerramentaSelecionada(ferramentasNoCaminhao[0] || null);
+                  setFerramentaSelecionada(null);
                   setShowMovimentacao(true);
                 }}
               >
@@ -568,28 +569,8 @@ export default function GerenciadorCaminhoesModal({
           open={showMovimentacao}
           onClose={() => setShowMovimentacao(false)}
           empresaAtiva={empresaAtiva}
-          movimentacao={null}
-          onSave={async (formData) => {
-            try {
-              await sigo.entities.MovimentacaoFerramenta.create({
-                ...formData,
-                empresa_id: empresaAtiva.id,
-              });
-              if (formData.ferramenta_id) {
-                await sigo.entities.Ferramenta.update(formData.ferramenta_id, {
-                  localizacao: formData.destino,
-                  caminhao_id:
-                    formData.tipo_movimentacao === "Movimentação para Caminhão"
-                      ? formData.almoxarifado_id
-                      : "",
-                });
-              }
-              setShowMovimentacao(false);
-              onAlmoxarifadoUpdated?.();
-            } catch (error) {
-              console.error("Erro ao salvar movimentação:", error);
-            }
-          }}
+          peca={ferramentaSelecionada}
+          onSaved={onAlmoxarifadoUpdated}
         />
       )}
     </SheetModalComponent>

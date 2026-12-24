@@ -16,8 +16,13 @@ export default function ConciliacaoModal({
   onOpenChange,
   itensConciliacao,
   setItensConciliacao,
+  fora,
   onConfirmar,
+  salvando,
 }) {
+  const escolhidos = itensConciliacao.filter(
+    ({ ferramentaSelecionada }) => ferramentaSelecionada && ferramentaSelecionada !== "ignorar"
+  ).length;
   return (
     <SheetModalComponent
       open={open}
@@ -28,8 +33,12 @@ export default function ConciliacaoModal({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancelar
           </Button>
-          <Button onClick={onConfirmar} className="bg-amber-500 hover:bg-amber-600">
-            Confirmar Entradas ({itensConciliacao.filter((i) => i.ferramentaSelecionada).length})
+          <Button
+            onClick={onConfirmar}
+            disabled={salvando || escolhidos === 0}
+            className="bg-amber-500 hover:bg-amber-600"
+          >
+            {salvando ? "Salvando..." : `Confirmar Entradas (${escolhidos})`}
           </Button>
         </div>
       }
@@ -38,6 +47,18 @@ export default function ConciliacaoModal({
         <p className="text-sm text-slate-600">
           Associe cada item importado com uma ferramenta do banco de dados:
         </p>
+        {fora.semCadastro.length > 0 && (
+          <p className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+            <strong>Não estão no cadastro e não vão entrar:</strong> {fora.semCadastro.join(", ")}.
+            Cadastre em Novo Ferramental.
+          </p>
+        )}
+        {fora.semQuantidade.length > 0 && (
+          <p className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+            <strong>A quantidade não é um número e não vão entrar:</strong>{" "}
+            {fora.semQuantidade.join(", ")}. Corrija na planilha e importe só estas.
+          </p>
+        )}
         {itensConciliacao.map((item, idx) => (
           <Card key={idx} className="p-4">
             <div className="space-y-3">

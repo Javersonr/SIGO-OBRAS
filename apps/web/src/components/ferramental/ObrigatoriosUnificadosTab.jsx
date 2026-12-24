@@ -223,7 +223,8 @@ export default function ObrigatoriosUnificadosTab({
           <AlertCircle className="w-12 h-12 mx-auto mb-3 text-slate-300" />
           <p className="font-medium">Nenhuma ferramenta obrigatória configurada</p>
           <p className="text-sm mt-1">
-            Configure ferramentas obrigatórias nas Funções e nos Caminhões
+            Na aba Ferramentas, marque as que são obrigatórias e toque em Obrigatório p/ Função ou
+            Obrigatório p/ Caminhão
           </p>
         </div>
       ) : (

@@ -18,6 +18,22 @@ import { toast } from "sonner";
 import { sigo } from "@/api/sigoClient";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { movimentar, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import { unidades } from "@/lib/ferramental-peca";
+import CampoQuantidade from "./CampoQuantidade";
+
+// a entrega para o funcionário não está aqui: ela sai do pedido, na aba Entregas
+const TIPOS = ["Devolução", "Manutenção", "Baixa para Sucata"];
+
+/** `quantidade` nula: ninguém digitou, vale a do tipo. */
+const formVazio = () => ({
+  projeto_id: "",
+  projeto_nome: "",
+  destino: "",
+  observacoes: "",
+  data_movimentacao: hojeLocalISO(),
+  quantidade: null,
+});
 
 export default function ScannerCodigoBarras({
   open,
@@ -26,7 +42,6 @@ export default function ScannerCodigoBarras({
   user,
   onFerramentaScaneada,
   ferramentas,
-  funcionarios = [],
   projetos = [],
   almoxarifados = [],
 }) {
@@ -35,16 +50,12 @@ export default function ScannerCodigoBarras({
   const [ferramentasEncontradas, setFerramentasEncontradas] = useState([]);
   const [scanning, setScanning] = useState(false);
   const [acao, setAcao] = useState(""); // 'consultar', 'movimentar', 'entrada'
-  const [tipoMovimentacao, setTipoMovimentacao] = useState("Entrega para Funcionário");
-  const [formMovimentacao, setFormMovimentacao] = useState({
-    funcionario_id: "",
-    funcionario_nome: "",
-    projeto_id: "",
-    projeto_nome: "",
-    destino: "",
-    observacoes: "",
-    data_movimentacao: hojeLocalISO(),
-  });
+  const [tipoMovimentacao, setTipoMovimentacao] = useState(TIPOS[0]);
+  const [formMovimentacao, setFormMovimentacao] = useState(formVazio);
+  const [gravando, setGravando] = useState(false);
+  // quem devolve costuma devolver tudo; para o conserto e para a sucata vai uma por vez
+  const tem = ferramentaEncontrada ? unidades(ferramentaEncontrada) : 1;
+  const quantidade = formMovimentacao.quantidade ?? (tipoMovimentacao === "Devolução" ? tem : 1);
 
   const scannerRef = useRef(null);
   const html5QrcodeScannerRef = useRef(null);
@@ -133,84 +144,31 @@ export default function ScannerCodigoBarras({
     setAcao("");
   };
 
-  const handleMovimentar = async (ferramentaSelecionada) => {
-    if (!ferramentaSelecionada) return;
-
+  const handleMovimentar = async () => {
+    setGravando(true);
     try {
-      const dadosMovimentacao = {
-        empresa_id: empresaAtiva.id,
-        ferramenta_id: ferramentaSelecionada.id,
-        ferramenta_codigo: ferramentaSelecionada.codigo,
-        ferramenta_descricao: ferramentaSelecionada.descricao,
-        tipo_movimentacao: tipoMovimentacao,
-        quantidade: 1,
-        usuario_nome: user.full_name,
-        usuario_email: user.email,
-        funcionario_id: formMovimentacao.funcionario_id || null,
-        funcionario_nome: formMovimentacao.funcionario_nome || null,
-        projeto_id: formMovimentacao.projeto_id || null,
-        projeto_nome: formMovimentacao.projeto_nome || null,
-        destino: formMovimentacao.destino || formMovimentacao.funcionario_nome || "",
-        observacoes: formMovimentacao.observacoes || "",
-        data_movimentacao: formMovimentacao.data_movimentacao,
-        status: "Realizada",
-      };
-
-      await sigo.entities.MovimentacaoFerramenta.create(dadosMovimentacao);
-
-      // Atualizar status da ferramenta
-      let novoStatus = ferramentaSelecionada.status;
-      let novosDados = {};
-
-      if (tipoMovimentacao === "Entrega para Funcionário") {
-        novoStatus = "Em Uso";
-        novosDados = {
-          status: novoStatus,
-          funcionario_id: formMovimentacao.funcionario_id,
-          funcionario_nome: formMovimentacao.funcionario_nome,
-          localizacao: formMovimentacao.funcionario_nome,
-        };
-      } else if (tipoMovimentacao === "Devolução") {
-        novoStatus = "Disponível";
-        novosDados = {
-          status: novoStatus,
-          funcionario_id: null,
-          funcionario_nome: null,
-          localizacao: formMovimentacao.destino || "Almoxarifado",
-        };
-      } else if (tipoMovimentacao === "Manutenção") {
-        novoStatus = "Em Manutenção";
-        novosDados = {
-          status: novoStatus,
-          localizacao: "Em Manutenção",
-        };
-      }
-
-      await sigo.entities.Ferramenta.update(ferramentaSelecionada.id, novosDados);
-
+      await movimentar(sigo.entities, empresaAtiva.id, [
+        {
+          ...formMovimentacao,
+          peca: ferramentaEncontrada,
+          quantidade,
+          tipo_movimentacao: tipoMovimentacao,
+          usuario_id: user?.id,
+          usuario_nome: user?.full_name,
+        },
+      ]);
       toast.success("Movimentação registrada com sucesso!");
 
-      // Reset
       setFerramentaEncontrada(null);
       setFerramentasEncontradas([]);
       setAcao("");
       setCodigoScaneado("");
-      setFormMovimentacao({
-        funcionario_id: "",
-        funcionario_nome: "",
-        projeto_id: "",
-        projeto_nome: "",
-        destino: "",
-        observacoes: "",
-        data_movimentacao: hojeLocalISO(),
-      });
-
-      if (onFerramentaScaneada) {
-        onFerramentaScaneada();
-      }
+      onFerramentaScaneada?.();
     } catch (error) {
       console.error("Erro ao movimentar:", error);
-      toast.error("Erro ao registrar movimentação");
+      toast.error(porQueNaoGravou(error));
+    } finally {
+      setGravando(false);
     }
   };
 
@@ -356,7 +314,12 @@ export default function ScannerCodigoBarras({
                   Consultar Detalhes
                 </Button>
                 <Button
-                  onClick={() => setAcao("movimentar")}
+                  onClick={() => {
+                    // o que ficou da peça anterior não vale para esta
+                    setFormMovimentacao(formVazio());
+                    setTipoMovimentacao(TIPOS[0]);
+                    setAcao("movimentar");
+                  }}
                   className="bg-amber-500 hover:bg-amber-600 gap-2"
                 >
                   <ArrowRight className="w-4 h-4" />
@@ -446,46 +409,31 @@ export default function ScannerCodigoBarras({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Entrega para Funcionário">
-                      Entrega para Funcionário
-                    </SelectItem>
-                    <SelectItem value="Devolução">Devolução</SelectItem>
-                    <SelectItem value="Empréstimo">Empréstimo</SelectItem>
-                    <SelectItem value="Manutenção">Manutenção</SelectItem>
-                    <SelectItem value="Baixa para Sucata">Baixa para Sucata</SelectItem>
+                    {TIPOS.map((tipo) => (
+                      <SelectItem key={tipo} value={tipo}>
+                        {tipo}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
 
-              {tipoMovimentacao === "Entrega para Funcionário" && (
+              {tem > 1 && (
                 <div>
-                  <Label>Funcionário *</Label>
-                  <Select
-                    value={formMovimentacao.funcionario_id}
-                    onValueChange={(v) => {
-                      const func = funcionarios.find((f) => f.id === v);
-                      setFormMovimentacao({
-                        ...formMovimentacao,
-                        funcionario_id: v,
-                        funcionario_nome: func?.nome || "",
-                      });
-                    }}
-                  >
-                    <SelectTrigger className="mt-1.5">
-                      <SelectValue placeholder="Selecione o funcionário" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {funcionarios.map((f) => (
-                        <SelectItem key={f.id} value={f.id}>
-                          {f.nome}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Label>Quantas (de {tem})</Label>
+                  <CampoQuantidade
+                    campo={Input}
+                    max={tem}
+                    valor={quantidade}
+                    onChange={(novas) =>
+                      setFormMovimentacao({ ...formMovimentacao, quantidade: novas })
+                    }
+                    className="mt-1.5"
+                  />
                 </div>
               )}
 
-              {(tipoMovimentacao === "Devolução" || tipoMovimentacao === "Empréstimo") && (
+              {tipoMovimentacao === "Devolução" && (
                 <div>
                   <Label>Destino</Label>
                   <Select
@@ -533,7 +481,7 @@ export default function ScannerCodigoBarras({
               </div>
 
               <div>
-                <Label>Data</Label>
+                <Label>Data *</Label>
                 <Input
                   type="date"
                   value={formMovimentacao.data_movimentacao}
@@ -562,14 +510,11 @@ export default function ScannerCodigoBarras({
                   Voltar
                 </Button>
                 <Button
-                  onClick={() => handleMovimentar(ferramentaEncontrada)}
+                  onClick={handleMovimentar}
                   className="bg-amber-500 hover:bg-amber-600 flex-1"
-                  disabled={
-                    tipoMovimentacao === "Entrega para Funcionário" &&
-                    !formMovimentacao.funcionario_id
-                  }
+                  disabled={gravando || !formMovimentacao.data_movimentacao}
                 >
-                  Confirmar Movimentação
+                  {gravando ? "Salvando..." : "Confirmar Movimentação"}
                 </Button>
               </div>
             </div>

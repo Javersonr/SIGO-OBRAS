@@ -1,13 +1,14 @@
 import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
-import { safeParseJSON } from "@/lib/json-utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { cancelarPedido, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import { lerPedidos, perguntaDeCancelar, resumoDoPedido } from "@/lib/ferramental-pedido";
 import {
   PackageCheck,
   Clock,
@@ -45,12 +46,7 @@ export default function EntregasTab({ empresaAtiva, user }) {
   const loadEntregas = async () => {
     setLoading(true);
     try {
-      const data = await sigo.entities.EntregaFerramental.filter(
-        { empresa_id: empresaAtiva.id },
-        "-created_date",
-        100
-      );
-      setEntregas(data);
+      setEntregas(await lerPedidos(sigo.entities, empresaAtiva.id, 100));
     } catch (err) {
       toast.error("Erro ao carregar entregas");
     } finally {
@@ -68,36 +64,16 @@ export default function EntregasTab({ empresaAtiva, user }) {
   };
 
   const handleCancelar = async (entrega) => {
-    const nomeDest = entrega.funcionario_nome || entrega.caminhao_placa || "desconhecido";
-    if (!confirm(`Cancelar solicitação de entrega para ${nomeDest}?`)) return;
+    const nomeDest = entrega.funcionario_nome || `Caminhão ${entrega.caminhao_placa}`;
+    if (!confirm(perguntaDeCancelar(entrega, nomeDest))) return;
     try {
-      await sigo.entities.EntregaFerramental.update(entrega.id, { status: "Cancelada" });
+      await cancelarPedido(entrega);
       toast.success("Solicitação cancelada");
-      loadEntregas();
-    } catch {
-      toast.error("Erro ao cancelar");
+    } catch (erro) {
+      console.error("Erro ao cancelar a solicitação:", erro);
+      toast.error(porQueNaoGravou(erro));
     }
-  };
-
-  const handleDesfazer = async (entrega) => {
-    if (
-      !confirm(
-        `Desfazer entrega para ${entrega.funcionario_nome || entrega.caminhao_placa}? A entrega voltará para Pendente.`
-      )
-    )
-      return;
-    try {
-      await sigo.entities.EntregaFerramental.update(entrega.id, {
-        status: "Pendente",
-        data_entrega: null,
-        responsavel_entrega_nome: "",
-        responsavel_entrega_email: "",
-      });
-      toast.success("Entrega desfeita com sucesso");
-      loadEntregas();
-    } catch {
-      toast.error("Erro ao desfazer entrega");
-    }
+    loadEntregas();
   };
 
   const entregasFiltradas = entregas
@@ -192,6 +168,9 @@ export default function EntregasTab({ empresaAtiva, user }) {
               Nenhuma entrega {filtroStatus !== "Todas" ? filtroStatus.toLowerCase() : ""}{" "}
               encontrada
             </p>
+            <p className="mt-1 text-sm">
+              O pedido é feito em RH & Segurança, na aba Solicitações de Entrega.
+            </p>
           </CardContent>
         </Card>
       ) : (
@@ -199,27 +178,23 @@ export default function EntregasTab({ empresaAtiva, user }) {
           {entregasFiltradas.map((entrega) => {
             const statusCfg = STATUS_CONFIG[entrega.status] || STATUS_CONFIG["Pendente"];
             const StatusIcon = statusCfg.icon;
-            const itens = (() => {
-              const parsed = safeParseJSON(entrega.itens, []);
-              return Array.isArray(parsed) ? parsed : [];
-            })();
 
             return (
               <Card key={entrega.id} className="overflow-hidden">
                 <CardContent className="p-0">
-                  <div className="flex items-center gap-4 p-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4">
                     {/* Info principal */}
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
                         {entrega.tipo_destinatario === "Caminhão" ? (
                           <span className="flex items-center gap-1.5">
                             <Truck className="w-4 h-4 text-blue-500 flex-shrink-0" />
-                            <h3 className="font-semibold text-slate-800 truncate">
+                            <h3 className="font-semibold text-slate-800">
                               {entrega.caminhao_placa}
                             </h3>
                           </span>
                         ) : (
-                          <h3 className="font-semibold text-slate-800 truncate">
+                          <h3 className="font-semibold text-slate-800">
                             {entrega.funcionario_nome}
                           </h3>
                         )}
@@ -243,11 +218,11 @@ export default function EntregasTab({ empresaAtiva, user }) {
                         )}
                       </div>
                       <p className="text-sm text-slate-500">
-                        {entrega.tipo_destinatario === "Caminhão"
-                          ? `${entrega.caminhao_modelo || ""} • ${itens.length} item(ns)`
-                          : `${entrega.funcao_nome} • ${itens.length} item(ns)`}
+                        {[entrega.funcao_nome || entrega.caminhao_modelo, resumoDoPedido(entrega)]
+                          .filter(Boolean)
+                          .join(" • ")}
                       </p>
-                      <div className="flex gap-4 mt-1 text-xs text-slate-400">
+                      <div className="flex flex-wrap gap-x-4 mt-1 text-xs text-slate-400">
                         <span>
                           Solicitado por: {entrega.solicitante_nome} em{" "}
                           {formatarDataBR(entrega.data_solicitacao)}
@@ -281,35 +256,25 @@ export default function EntregasTab({ empresaAtiva, user }) {
                             variant="ghost"
                             onClick={() => handleCancelar(entrega)}
                             className="text-red-500 hover:text-red-700"
+                            title="Cancelar solicitação"
                           >
                             <XCircle className="w-4 h-4" />
                           </Button>
                         </>
                       )}
                       {entrega.status === "Entregue" && (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setEntregaSelecionada(entrega);
-                              setShowImprimir(true);
-                            }}
-                            className="gap-1"
-                          >
-                            <Printer className="w-4 h-4" />
-                            Imprimir
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDesfazer(entrega)}
-                            className="text-orange-500 hover:text-orange-700"
-                            title="Desfazer entrega"
-                          >
-                            <XCircle className="w-4 h-4" />
-                          </Button>
-                        </>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setEntregaSelecionada(entrega);
+                            setShowImprimir(true);
+                          }}
+                          className="gap-1"
+                        >
+                          <Printer className="w-4 h-4" />
+                          Imprimir
+                        </Button>
                       )}
                       <Button
                         size="sm"

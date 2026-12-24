@@ -3,6 +3,7 @@ import { sigo } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { safeParseJSON } from "@/lib/json-utils";
+import { pecasDos } from "@/lib/ferramental-movimento";
 import { useEmpresa } from "@/Layout";
 import SheetModalComponent from "@/components/ui/sheet-modal";
 import { Button } from "@/components/ui/button";
@@ -64,10 +65,7 @@ export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta,
     try {
       const [manut, movim, notasData] = await Promise.all([
         sigo.entities.ManutencaoFerramenta.filter(
-          {
-            empresa_id: empresaAtiva.id,
-            ferramenta_id: ferramenta.id,
-          },
+          { empresa_id: empresaAtiva.id },
           "-data_manutencao"
         ),
         sigo.entities.MovimentacaoFerramenta.filter(
@@ -87,7 +85,7 @@ export default function FerramentaDetalheModal({ open, onOpenChange, ferramenta,
         ),
       ]);
 
-      setManutencoes(manut);
+      setManutencoes(manut.filter((pedido) => pecasDos([pedido]).includes(ferramenta.id)));
       setMovimentacoes(movim);
       setNotas(notasData);
     } catch (error) {
