@@ -96,15 +96,9 @@ async function abrir() {
   });
   raiz.render(
     <Socorro>
-      <App
-        loja={loja}
-        temLink={Boolean(endereco.link)}
-        iphoneFora={iphone && !noIcone}
-        instalador={instalador}
-      />
+      <App loja={loja} instalador={instalador} iphoneFora={iphone && !noIcone} />
     </Socorro>
   );
-  if (iphone && !noIcone) return;
   cuidarDaVersao(loja);
   await loja.iniciar(endereco);
   navigator.storage?.persist?.();
@@ -113,6 +107,13 @@ async function abrir() {
 abrir().catch((erro) => {
   console.error(erro);
   raiz.render(
-    <Aviso titulo="Não deu para abrir" texto="Abra pelo Chrome, fora da janela anônima." />
+    <Aviso
+      titulo="Não deu para abrir"
+      texto={
+        iphone
+          ? "Abra pelo Safari, fora da navegação privada."
+          : "Abra pelo Chrome, fora da janela anônima."
+      }
+    />
   );
 });

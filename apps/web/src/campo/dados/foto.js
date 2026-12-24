@@ -28,9 +28,15 @@ export async function reduzirFoto(fonte, largura, altura, lado = LADO) {
   return { bytes, mime: "image/jpeg", sha256: await resumo(bytes) };
 }
 
+/** Nem todo iPhone aceita a opção; sem ela, os que não a conhecem já viram a foto sozinhos. */
+const abrirImagem = (arquivo) =>
+  createImageBitmap(arquivo, { imageOrientation: "from-image" }).catch(() =>
+    createImageBitmap(arquivo)
+  );
+
 /** Foto que veio pronta: da câmera do aparelho (reserva, quando a da página não abre) ou escolhida no escritório. */
 export async function reduzirArquivo(arquivo, lado = LADO) {
-  const imagem = await createImageBitmap(arquivo, { imageOrientation: "from-image" });
+  const imagem = await abrirImagem(arquivo);
   try {
     return await reduzirFoto(imagem, imagem.width, imagem.height, lado);
   } finally {

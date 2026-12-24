@@ -81,9 +81,10 @@ Na primeira vez do celular, entre o CPF e a placa, a página ajuda a pôr o íco
 - **O segredo do celular** nasce no aparelho (32 bytes de `crypto.getRandomValues`, em base64url), é guardado **antes**
   do pedido, e o banco guarda só o SHA-256 dele. Se a resposta se perder, o mesmo celular repete o pedido e recebe a
   mesma resposta.
-- **iPhone:** o que a página guarda no Safari não aparece no ícone da tela inicial. Fora do ícone, a página só ensina,
-  com desenhos, a pôr o ícone. No iPhone a página não oferece `manifest`, então o ícone guarda o endereço com o link, e
-  a entrada é feita por ele.
+- **iPhone:** funciona pelo link, no Safari, igual ao Android (até 24/12/2026 só abria pelo ícone, e quem tocava no link
+  ficava preso nos três passos). O ícone é opcional: "COLOCAR NO CELULAR", no fim do início, ensina com desenhos. O que a
+  página guarda no Safari não aparece no ícone, então ele só é oferecido com tudo enviado, e a pessoa entra de novo
+  nele. No iPhone a página não oferece `manifest`: assim o ícone guarda o endereço com o link.
 - **Sem link que sirva**, o botão "LER O CÓDIGO" usa a câmera (`jsqr`).
 - **O celular vale** até alguém cancelar, a pessoa em nome de quem ele está ser desligada ou passarem 60 dias sem
   contato. Caiu: a página apaga nomes e lista, pede para entrar de novo, com internet, e **continua enviando** o que

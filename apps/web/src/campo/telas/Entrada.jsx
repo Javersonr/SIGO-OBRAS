@@ -132,35 +132,26 @@ const PASSOS_DO_IPHONE = [
   { desenho: "instalar:pronto", texto: "Abra pelo desenho na tela do iPhone" },
 ];
 
-/** No iPhone, o que se guarda no Safari não aparece no ícone: aqui só ensina. */
-export function EnsinarIphone({ temLink }) {
+/** Para quem quiser o ícone no iPhone. Ele é um lugar à parte: na primeira vez, a pessoa entra de novo nele. */
+export function EnsinarIphone({ aoVoltar }) {
   return (
-    <main className="h-tela mx-auto flex max-w-[560px] flex-col overflow-y-auto bg-fundo px-4 py-4 text-tinta">
-      <Titulo>
-        {temLink ? "Coloque o checklist no iPhone" : "Toque no link que a empresa mandou"}
-      </Titulo>
-      {temLink ? (
-        <ol className="mt-3 flex min-h-0 flex-1 flex-col gap-3">
-          {PASSOS_DO_IPHONE.map((p, i) => (
-            <li
-              key={p.texto}
-              className="flex min-h-0 flex-1 items-center gap-3 rounded-2xl border-4 border-slate-300 bg-white p-3"
-            >
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-tinta text-[26px] font-black text-white">
-                {i + 1}
-              </span>
-              <Desenho nome={p.desenho} className="h-full max-h-[150px] w-[42%]" />
-              <span className="flex-1 text-[21px] font-extrabold leading-tight">{p.texto}</span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <>
-          <Desenho nome="inicio:caminhao" className="my-6 w-full" />
-          <Dica>Ou aponte a câmera do iPhone para o código.</Dica>
-        </>
-      )}
-    </main>
+    <Moldura
+      aoVoltar={aoVoltar}
+      rodape={<Botao deitado cor="claro" rotulo="VOLTAR" aoTocar={aoVoltar} />}
+    >
+      <Titulo>Coloque o checklist no iPhone</Titulo>
+      <ol className="mt-3 flex min-h-0 flex-1 flex-col gap-3">
+        {PASSOS_DO_IPHONE.map((p, i) => (
+          <li key={p.texto} className="flex min-h-0 flex-1 items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-tinta text-[26px] font-black text-white">
+              {i + 1}
+            </span>
+            <Desenho nome={p.desenho} className="h-full max-h-[130px] w-[42%]" />
+            <span className="flex-1 text-[21px] font-extrabold leading-tight">{p.texto}</span>
+          </li>
+        ))}
+      </ol>
+    </Moldura>
   );
 }
 

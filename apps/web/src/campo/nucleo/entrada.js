@@ -22,7 +22,7 @@ export function lerEndereco(texto) {
 }
 
 /**
- * No iPhone, o que a página guarda no Safari não aparece no ícone da tela inicial: fora do ícone, só ensina a pôr.
+ * No iPhone, o que a página guarda no Safari não aparece no ícone da tela inicial. Pelo link funciona igual.
  * O iPad se apresenta como Mac, mas tem tela de toque.
  */
 export const ehIphone = ({ userAgent = "", maxTouchPoints = 0 }) =>

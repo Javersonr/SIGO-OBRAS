@@ -142,8 +142,9 @@ function useInstalar(convite) {
   );
 }
 
-export default function App({ loja, temLink, iphoneFora, instalador }) {
-  const estado = useSyncExternalStore(loja.ouvir, loja.estado);
+/** `iphoneFora`: iPhone aberto pelo link, e não pelo ícone. Funciona igual; só o jeito de pôr o ícone é outro. */
+export default function App({ loja, iphoneFora, instalador }) {
+  const estado = useSyncExternalStore(loja.ouvir, loja.estado, loja.estado);
   const agora = useRelogio(loja);
   const instalar = useInstalar(instalador);
   const { rota } = estado;
@@ -153,9 +154,11 @@ export default function App({ loja, temLink, iphoneFora, instalador }) {
     [loja, estado, agora, porVoltar]
   );
   const inicio = () => loja.irPara({ nome: "inicio" });
+  // o ícone do iPhone não vê o que ficou no Safari: só oferece com tudo enviado
+  const tudoEnviado = !estado.fila?.length && !estado.arquivos?.length && !estado.rascunhos?.length;
+  const ensinar = iphoneFora && tudoEnviado ? () => loja.irPara({ nome: "icone_iphone" }) : null;
 
   const tela = () => {
-    if (iphoneFora) return <EnsinarIphone temLink={temLink} />;
     if (!estado.pronto) return <Espera titulo="Abrindo..." />;
     if (estado.cheio) return <Cheio />;
     if (rota.nome === "ler_codigo") return <LerCodigo aoLer={loja.abrirCodigo} aoVoltar={inicio} />;
@@ -166,12 +169,13 @@ export default function App({ loja, temLink, iphoneFora, instalador }) {
     if (!vale || parado || !pessoaDe(estado, agora)) return <Identificar key="entrada" />;
     if (rota.nome === "quem") return <Identificar key="quem" aoVoltar={inicio} />;
     if (rota.nome === "boas_vindas") return <BoasVindas instalar={instalar} />;
+    if (rota.nome === "icone_iphone") return <EnsinarIphone aoVoltar={inicio} />;
     if (rota.nome === "trabalho") return <Trabalho id={rota.id} />;
     if (rota.nome === "resposta") return <Resposta rota={rota} />;
     if (!caminhaoAgora(estado, agora))
       return <Placa aoVoltar={() => loja.irPara({ nome: "quem" })} />;
     if (rota.nome === "caminhao") return <Placa aoVoltar={inicio} />;
-    return <Inicio key={rota.recado ?? "inicio"} rota={rota} instalar={instalar} />;
+    return <Inicio key={rota.recado ?? "inicio"} rota={rota} instalar={instalar ?? ensinar} />;
   };
   return <Pagina.Provider value={pagina}>{tela()}</Pagina.Provider>;
 }
