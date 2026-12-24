@@ -17,10 +17,26 @@ import {
   resumoDaFerramenta,
   seloDe,
 } from "@/lib/caminhoes/decisao";
-import { nomeDaFoto, quando, respostaDaFerramenta } from "@/lib/caminhoes/semaforo";
+import {
+  nomeDaFoto,
+  quando,
+  respostaDaFerramenta,
+  textoAoLadoDoNome,
+} from "@/lib/caminhoes/semaforo";
 import { cn } from "@/lib/utils";
 import ChecklistDetalhe from "./ChecklistDetalhe";
-import { Arquivos, BotaoGrande, Faixa, Folha, Gravar, Opcao, Selo, useAcao, Vazio } from "./comum";
+import {
+  Arquivos,
+  BotaoGrande,
+  ComOAlmoxarife,
+  Faixa,
+  Folha,
+  Gravar,
+  Opcao,
+  Selo,
+  useAcao,
+  Vazio,
+} from "./comum";
 import Problema from "./Problema";
 import { FotosDaFerramenta } from "./VistoriaDetalhe";
 
@@ -49,12 +65,15 @@ function CartaoDoProblema({ p, hoje, abrir }) {
       >
         <span className="min-w-0 flex-1 space-y-1.5">
           <span className="block text-base font-semibold">
-            {p.titulo}: {p.texto}
+            {p.titulo}: {textoAoLadoDoNome(p)}
           </span>
           <span className="block text-slate-600">
             {p.caminhao} · {quando(p.visto_em, hoje)}
           </span>
-          <Selo cor={cor}>{palavra}</Selo>
+          <span className="flex flex-wrap gap-1">
+            <Selo cor={cor}>{palavra}</Selo>
+            <ComOAlmoxarife p={p} />
+          </span>
           {marcasDe(p).map((marca) => (
             <span key={marca} className="block font-medium text-amber-800">
               {marca}
@@ -253,11 +272,11 @@ const Resolvidas = ({ ferramentas, hoje }) =>
     </section>
   );
 
-export default function Irregular({ painel, irregular, recarregar }) {
+export default function Irregular({ painel, irregular, recarregar, irPara }) {
   const [aberto, setAberto] = useState(null);
   const [checklist, setChecklist] = useState(null);
   const { hoje, problemas, ferramentas, trocados, separados, resolvidos } = irregular;
-  const { decidir, telefone, conserto, programadas } = gruposDe(problemas);
+  const { decidir, documentos, telefone, conserto, programadas } = gruposDe(problemas);
 
   const problema = (p) => <CartaoDoProblema key={p.id} p={p} hoje={hoje} abrir={setAberto} />;
   const nada = ![problemas, ferramentas, trocados, separados].some((lista) => lista.length);
@@ -270,6 +289,9 @@ export default function Irregular({ painel, irregular, recarregar }) {
         {problema}
       </Grupo>
       <Grupo titulo="Liberado por telefone" itens={telefone}>
+        {problema}
+      </Grupo>
+      <Grupo titulo="Laudos e datas" itens={documentos}>
         {problema}
       </Grupo>
       <Grupo titulo="Em conserto" itens={conserto}>
@@ -335,6 +357,7 @@ export default function Irregular({ painel, irregular, recarregar }) {
           aberto={aberto}
           irregular={irregular}
           recarregar={recarregar}
+          abrirGuias={() => irPara("guias", aberto)}
           aoFechar={() => setAberto(null)}
         />
       )}

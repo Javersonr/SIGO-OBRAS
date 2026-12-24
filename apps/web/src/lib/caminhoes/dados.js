@@ -1,4 +1,5 @@
-// A única porta da aba Caminhões para o banco: as funções cam_ da migração 0196. Nenhuma tabela cam_ é lida direto.
+// A única porta da aba Caminhões para o banco: as funções cam_ das migrações 0196 e 0199. Nenhuma tabela cam_ é lida
+// direto.
 import { supabase } from "@/api/sigoClient";
 
 async function rpc(nome, args) {
@@ -25,7 +26,7 @@ export const verVistoria = (id) => rpc("cam_vistoria_ver", { p_vistoria_id: id }
 export const acertarAbastecimento = (id, { km, litros, encheu }) =>
   rpc("cam_abastecimento_acertar", { p_id: id, p_km: km, p_litros: litros, p_encheu: encheu });
 
-/** `tipo`: corretiva, programada, adiamento, nao_defeito, mesmo ou negou_telefone. Devolve o problema já mudado. */
+/** `tipo`: corretiva, programada, adiamento, troca, nao_defeito, mesmo ou negou_telefone. Devolve o problema já mudado. */
 export const decidir = (problemaId, tipo, dados = {}) =>
   rpc("cam_decidir", { p_problema_id: problemaId, p_tipo: tipo, p_dados: dados });
 export const registrarConserto = (problemaId, dados) =>
@@ -81,3 +82,24 @@ export const testarAviso = (empresaId) => rpc("cam_testar_aviso", { p_empresa_id
 /** `mes`: qualquer dia do mês, AAAA-MM-DD. */
 export const lerMes = (empresaId, mes) =>
   rpc("cam_relatorio_mes", { p_empresa_id: empresaId, p_mes: mes });
+
+/** Os guias do mês, os laudos e as datas de cada caminhão, quem inspeciona e a chave. `mes`: qualquer dia do mês. */
+export const lerGuias = (empresaId, mes) =>
+  rpc("cam_guias", { p_empresa_id: empresaId, p_mes: mes });
+/** Um guia inteiro, item a item. É também o que a folha impressa usa. */
+export const verGuia = (id) => rpc("cam_guia_ver", { p_guia_id: id });
+export const lerDocumentos = (caminhaoId) => rpc("cam_documentos", { p_caminhao_id: caminhaoId });
+/** `tipo`: laudo_munck, laudo_cesto, laudo_escada, revisao_munck, revisao_veiculo, oleo_filtros ou licenciamento. */
+export const lancarDocumento = (caminhaoId, tipo, dados) =>
+  rpc("cam_documento_lancar", { p_caminhao_id: caminhaoId, p_tipo: tipo, p_dados: dados });
+/** `tipo`: entrega { dia, quem }, copia { dia } ou anulado { motivo }. O documento lançado não muda. */
+export const registrarNoDocumento = (documentoId, tipo, dados) =>
+  rpc("cam_documento_registrar", { p_documento_id: documentoId, p_tipo: tipo, p_dados: dados });
+/** Muda só os campos que vierem. */
+export const salvarEquipamento = (caminhaoId, dados) =>
+  rpc("cam_equipamento_salvar", { p_caminhao_id: caminhaoId, p_dados: dados });
+/** Quem inspeciona qualquer caminhão. Troca a lista inteira: [{ funcionario_id, papel }]. Quem falta sai. */
+export const salvarEquipe = (empresaId, pessoas) =>
+  rpc("cam_equipe_salvar", { p_empresa_id: empresaId, p_pessoas: pessoas });
+export const ligarGuias = (empresaId, sim) =>
+  rpc("cam_guias_ligar", { p_empresa_id: empresaId, p_ligar: sim });

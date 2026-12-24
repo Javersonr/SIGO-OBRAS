@@ -21,6 +21,7 @@ import {
   seloDaVistoria,
   seloDoDia,
   temRegistro,
+  textoAoLadoDoNome,
   textoDasFotos,
   vistoriaDoCaminhao,
 } from "@/lib/caminhoes/semaforo";
@@ -236,7 +237,7 @@ function Caminhao({ c, painel, problemas, abrir, aoAcertar, irPara }) {
             return (
               <p key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <Selo cor={cor}>{palavra}</Selo>
-                {p.titulo}: {p.texto}
+                {p.titulo}: {textoAoLadoDoNome(p)}
               </p>
             );
           })}

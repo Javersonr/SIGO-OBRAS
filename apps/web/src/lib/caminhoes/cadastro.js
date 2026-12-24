@@ -42,14 +42,29 @@ export function situacaoDoCaminhao(ficha) {
   return ficha.sem_uso_desde ? ["cinza", "Sem uso"] : ["verde", "No checklist"];
 }
 
-/** [papel, nome, o que ele muda]. Só se pergunta quem opera se há munck ou cesto. */
-export function papeisPossiveis(ficha) {
-  const munck = ["munck", "cesto"].filter((nome) => ficha?.[`tem_${nome}`]).join(" e o ");
+/** Quem inspeciona qualquer caminhão: a função, uma por pessoa, e o que ela confere. */
+export const FUNCOES = {
+  tecnico: { nome: "Técnico de segurança", confere: "Caminhão, munck e ferramentas" },
+  supervisor: { nome: "Supervisor", confere: "Caminhão, munck e ferramentas" },
+  engenheiro: { nome: "Engenheiro", confere: "Caminhão, munck e ferramentas" },
+  almoxarife: { nome: "Almoxarife", confere: "Ferramentas" },
+};
+
+/**
+ * [papel, nome, o que ele confere]. Só se pergunta quem opera se há munck ou cesto. `equipe`: quem inspeciona; com
+ * alguém, a turma e o encarregado deixam as ferramentas do caminhão. Sem ela (banco sem a 0199), a regra é a antiga.
+ */
+export function papeisPossiveis(ficha, equipe) {
+  const partes = ["munck", "cesto"].filter((nome) => ficha?.[`tem_${nome}`]);
+  const munck = partes.join(" e o ");
+  const confere = (...nomes) =>
+    equipe && `Confere ${new Intl.ListFormat("pt-BR").format(nomes.flat())}`;
+  const ferramentas = equipe?.length ? [] : ["ferramentas"];
   return [
-    ["dirige", "Dirige"],
-    ...(munck ? [["opera", `Opera o ${munck}`]] : []),
-    ["turma", "É da turma"],
-    ["encarregado", "Encarregado"],
+    ["dirige", "Dirige", confere("caminhão", partes)],
+    ...(munck ? [["opera", `Opera o ${munck}`, confere(partes)]] : []),
+    ["turma", "É da turma", equipe?.length ? "Só avisa defeito" : confere(ferramentas)],
+    ["encarregado", "Encarregado", confere("caminhão", partes, ferramentas)],
     ["eletricista", "É eletricista", "Confere as ferramentas dele todo dia"],
   ];
 }

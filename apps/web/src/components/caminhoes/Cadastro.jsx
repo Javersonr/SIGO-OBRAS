@@ -1,4 +1,4 @@
-// Caminhões > Cadastro: o que falta, os caminhões, as ferramentas, quem decide, os celulares, os dias e a chave.
+// Caminhões > Cadastro: o que falta, os caminhões, as ferramentas, quem decide, quem inspeciona, os celulares, os dias e a chave.
 import React, { useState } from "react";
 import { CheckCircle2, Package, Plus } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
@@ -12,6 +12,7 @@ import { formatarDataBR } from "@/lib/financeiro-utils";
 import { cn } from "@/lib/utils";
 import Celulares from "./Celulares";
 import { Carregando, Faixa, Selo, useAcao, useDados, Vazio } from "./comum";
+import Equipe, { QuemInspeciona } from "./Equipe";
 import Ferramentas from "./Ferramentas";
 import Ficha from "./Ficha";
 import { Dias, Ligar } from "./Ligar";
@@ -266,6 +267,12 @@ function CadastroDaEmpresa(props) {
           aoSalvar={mudou}
         />
       </Secao>
+      {/* o banco sem a 0199 não manda a equipe */}
+      {dados.equipe && (
+        <Secao nome="equipe" titulo="Quem inspeciona">
+          <QuemInspeciona equipe={dados.equipe} abrir={edita && (() => abrir("equipe"))} />
+        </Secao>
+      )}
       {edita && (
         <Secao nome="celulares" titulo="Celulares">
           <Celulares {...daEmpresa} recarregar={recarregar} />
@@ -279,7 +286,19 @@ function CadastroDaEmpresa(props) {
       </Secao>
       {folha.caminhao && aberta.tela === "ficha" && <Ficha {...folha} />}
       {folha.caminhao && aberta.tela === "pessoas" && (
-        <Pessoas {...folha} funcionarios={dados.funcionarios} />
+        <Pessoas {...folha} funcionarios={dados.funcionarios} equipe={dados.equipe} />
+      )}
+      {aberta?.tela === "equipe" && (
+        <Equipe
+          empresaId={empresaId}
+          equipe={dados.equipe}
+          funcionarios={dados.funcionarios}
+          aoFechar={fechar}
+          aoSalvar={async () => {
+            await mudou();
+            fechar();
+          }}
+        />
       )}
       <SolicitarEntregaCaminhaoModal
         open={entrega}

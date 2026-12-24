@@ -1,11 +1,13 @@
-// A aba "Caminhões" da Segurança do Trabalho: o dia, o que o gestor decide, o cadastro e o mês.
+// A aba "Caminhões" da Segurança do Trabalho: o dia, o que o gestor decide, os guias, o cadastro e o mês.
 import React, { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { lerIrregular, lerPainel, naoInstalado } from "@/lib/caminhoes/dados";
+import { gruposDe } from "@/lib/caminhoes/decisao";
 import { cn } from "@/lib/utils";
 import Cadastro from "./Cadastro";
 import { BotaoGrande, Carregando, Faixa, useDados } from "./comum";
+import Guias from "./Guias";
 import Hoje from "./Hoje";
 import Irregular from "./Irregular";
 import Mes from "./Mes";
@@ -13,6 +15,7 @@ import Mes from "./Mes";
 const PARTES = [
   ["hoje", "Hoje"],
   ["irregular", "Irregular"],
+  ["guias", "Guias"],
   ["cadastro", "Cadastro"],
   ["mes", "Mês"],
 ];
@@ -34,9 +37,11 @@ export default function Caminhoes({
   aoDesativar,
 }) {
   const empresaId = empresaAtiva?.id;
-  const [parte, setParte] = useState(parteDe(ver));
-  const [pedidos, setPedidos] = useState(0); // o botão "Atualizar" relê também o Cadastro e o Mês
-  useEffect(() => setParte(parteDe(ver)), [ver]);
+  // `alvo`: o problema que a parte Irregular manda resolver em Guias
+  const [{ parte, alvo }, setOnde] = useState({ parte: parteDe(ver) });
+  const irPara = (parte, alvo) => setOnde({ parte, alvo });
+  const [pedidos, setPedidos] = useState(0); // o botão "Atualizar" relê também os Guias, o Cadastro e o Mês
+  useEffect(() => irPara(parteDe(ver)), [ver]);
 
   const { dados, erro, carregando, recarregar } = useDados(async () => {
     if (!empresaId) return null;
@@ -66,9 +71,8 @@ export default function Caminhoes({
     );
 
   const { painel, irregular } = dados;
-  const paraDecidir = irregular.problemas.filter((p) =>
-    ["decidir", "confirmar_telefone"].includes(p.situacao)
-  ).length;
+  const { decidir, telefone } = gruposDe(irregular.problemas);
+  const paraDecidir = decidir.length + telefone.length;
 
   return (
     <div className="space-y-4">
@@ -78,16 +82,19 @@ export default function Caminhoes({
         </Faixa>
       )}
       <div className="flex items-center gap-2">
-        <div role="tablist" className="flex flex-1 gap-1 rounded-xl bg-slate-100 p-1">
+        <div
+          role="tablist"
+          className="grid flex-1 grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 sm:flex"
+        >
           {PARTES.map(([id, nome]) => (
             <button
               key={id}
               type="button"
               role="tab"
               aria-selected={parte === id}
-              onClick={() => setParte(id)}
+              onClick={() => irPara(id)}
               className={cn(
-                "flex min-h-11 flex-auto items-center justify-center gap-1 rounded-lg px-1 text-sm font-semibold sm:flex-1",
+                "flex min-h-11 items-center justify-center gap-1 rounded-lg px-1 text-sm font-semibold sm:flex-1",
                 parte === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
               )}
             >
@@ -120,10 +127,21 @@ export default function Caminhoes({
         <Faixa>O checklist está desligado nesta empresa. Complete o Cadastro e ligue por lá.</Faixa>
       )}
       {parte === "hoje" && (
-        <Hoje empresaId={empresaId} painel={painel} irregular={irregular} irPara={setParte} />
+        <Hoje empresaId={empresaId} painel={painel} irregular={irregular} irPara={irPara} />
       )}
       {parte === "irregular" && (
-        <Irregular painel={painel} irregular={irregular} recarregar={recarregar} />
+        <Irregular painel={painel} irregular={irregular} recarregar={recarregar} irPara={irPara} />
+      )}
+      {parte === "guias" && (
+        <Guias
+          empresaId={empresaId}
+          hoje={painel.hoje}
+          versao={pedidos}
+          irregular={irregular}
+          alvo={alvo}
+          aoMudar={recarregar}
+          irPara={irPara}
+        />
       )}
       {parte === "cadastro" && (
         <Cadastro

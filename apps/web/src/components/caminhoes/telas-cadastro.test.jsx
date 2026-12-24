@@ -242,6 +242,21 @@ describe("Cadastro", () => {
     ]);
   });
 
+  it("com a equipe, mostra quem inspeciona, perto de quem decide, e o botão de escolher", () => {
+    const equipe = [{ id: "f3", nome: "Novato", papel: "almoxarife" }];
+    const html = abrir(cadastro({ equipe }));
+    expect(texto(html)).toMatch(
+      /Salvar gestor e substituto Quem inspeciona Só eles conferem .* Novato , almoxarife Escolher quem inspeciona Celulares/
+    );
+    const ninguem = abrir(cadastro({ equipe: [] }));
+    expect(texto(ninguem)).toContain("a turma confere as ferramentas do caminhão.");
+    const olha = abrir(cadastro({ ...SO_VE, equipe }));
+    expect(texto(olha)).toContain("Novato , almoxarife");
+    expect(nomes(olha)).not.toContain("Escolher quem inspeciona");
+    // banco sem a 0199: a parte não existe
+    expect(texto(abrir(cadastro()))).not.toContain("Quem inspeciona");
+  });
+
   it("quem só vê lê tudo, sem campo, e o único botão abre a lista de ferramentas", () => {
     const html = abrir(
       cadastro({

@@ -27,11 +27,62 @@ import { BotaoGrande, Faixa, Folha, Selo, useAcao, Vazio } from "./comum";
 
 const NA_BUSCA = 8;
 
-export default function Pessoas({ caminhao, funcionarios, aoFechar, aoSalvar }) {
-  const [mapa, setMapa] = useState(() => mapaDePessoas(caminhao));
+/** Procurar pelo nome e tocar para colocar. `funcionarios`: os que ainda não estão na lista. */
+export function ColocarPessoa({ funcionarios, colocar }) {
   const [busca, setBusca] = useState("");
-  const { fazer, ocupado, erro } = useAcao();
   const id = useId();
+  const achadas = funcionarios.filter((f) => matchBusca(busca, f.nome, f.funcao));
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id} className="text-base">
+        Colocar pessoa
+      </Label>
+      <Input
+        id={id}
+        type="search"
+        className="h-12"
+        placeholder="Procurar pelo nome"
+        value={busca}
+        onChange={(e) => setBusca(e.target.value)}
+      />
+      <ul className="divide-y rounded-xl border empty:hidden">
+        {achadas.slice(0, NA_BUSCA).map((f) => (
+          <li key={f.id}>
+            <Button
+              variant="ghost"
+              className="h-auto min-h-12 w-full justify-start whitespace-normal text-left text-base"
+              onClick={() => {
+                colocar(f);
+                setBusca("");
+              }}
+            >
+              <Plus />
+              <span>
+                {f.nome}
+                {f.funcao && <span className="block text-sm text-slate-500">{f.funcao}</span>}
+              </span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {achadas.length > NA_BUSCA && (
+        <p className="text-sm text-slate-600">
+          Mais {achadas.length - NA_BUSCA}. Escreva o nome para achar.
+        </p>
+      )}
+      {busca && !achadas.length && (
+        <p className="text-sm text-slate-600">
+          Ninguém com esse nome. Confira na aba Funcionários.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** `equipe`: quem está em Quem inspeciona. Muda o que cada papel daqui confere. */
+export default function Pessoas({ caminhao, funcionarios, equipe, aoFechar, aoSalvar }) {
+  const [mapa, setMapa] = useState(() => mapaDePessoas(caminhao));
+  const { fazer, ocupado, erro } = useAcao();
 
   const ativos = new Map(funcionarios.map((f) => [f.id, f.nome]));
   // quem ficou inativo em Funcionários continua gravado no caminhão até alguém tirar
@@ -39,7 +90,6 @@ export default function Pessoas({ caminhao, funcionarios, aoFechar, aoSalvar }) 
     ativos.get(quem) ?? caminhao.pessoas.find((p) => p.funcionario_id === quem)?.nome;
   const tirar = (quem) =>
     setMapa(Object.fromEntries(Object.entries(mapa).filter(([outro]) => outro !== quem)));
-  const achadas = funcionarios.filter((f) => !mapa[f.id] && matchBusca(busca, f.nome, f.funcao));
   const [falta] = semPapel(mapa);
   const salvar = async () => {
     if (await fazer(() => salvarPessoas(caminhao.id, pessoasParaSalvar(mapa)))) aoSalvar();
@@ -60,6 +110,12 @@ export default function Pessoas({ caminhao, funcionarios, aoFechar, aoSalvar }) 
       }
     >
       <div className="space-y-6">
+        {equipe?.length > 0 && (
+          <p>
+            As ferramentas do caminhão são conferidas por quem está em Quem inspeciona. A turma não
+            confere mais.
+          </p>
+        )}
         {Object.keys(mapa).length === 0 && (
           <Vazio>Ninguém escolhido ainda. Toque no nome da pessoa, aqui embaixo.</Vazio>
         )}
@@ -80,7 +136,7 @@ export default function Pessoas({ caminhao, funcionarios, aoFechar, aoSalvar }) 
                 </Button>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {papeisPossiveis(caminhao.ficha).map(([papel, nome, explica]) => {
+                {papeisPossiveis(caminhao.ficha, equipe).map(([papel, nome, explica]) => {
                   const marcado = papeis.includes(papel);
                   return (
                     <Button
@@ -90,7 +146,7 @@ export default function Pessoas({ caminhao, funcionarios, aoFechar, aoSalvar }) 
                       onClick={() => setMapa(trocarPapel(mapa, quem, papel))}
                       className={cn(
                         "h-auto min-h-12 whitespace-normal",
-                        explica && "col-span-2",
+                        papel === "eletricista" && "col-span-2",
                         marcado &&
                           "border-emerald-600 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
                       )}
@@ -107,49 +163,10 @@ export default function Pessoas({ caminhao, funcionarios, aoFechar, aoSalvar }) 
             </li>
           ))}
         </ul>
-        <div className="space-y-2">
-          <Label htmlFor={id} className="text-base">
-            Colocar pessoa
-          </Label>
-          <Input
-            id={id}
-            type="search"
-            className="h-12"
-            placeholder="Procurar pelo nome"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-          />
-          <ul className="divide-y rounded-xl border empty:hidden">
-            {achadas.slice(0, NA_BUSCA).map((f) => (
-              <li key={f.id}>
-                <Button
-                  variant="ghost"
-                  className="h-auto min-h-12 w-full justify-start whitespace-normal text-left text-base"
-                  onClick={() => {
-                    setMapa({ ...mapa, [f.id]: [] });
-                    setBusca("");
-                  }}
-                >
-                  <Plus />
-                  <span>
-                    {f.nome}
-                    {f.funcao && <span className="block text-sm text-slate-500">{f.funcao}</span>}
-                  </span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-          {achadas.length > NA_BUSCA && (
-            <p className="text-sm text-slate-600">
-              Mais {achadas.length - NA_BUSCA}. Escreva o nome para achar.
-            </p>
-          )}
-          {busca && !achadas.length && (
-            <p className="text-sm text-slate-600">
-              Ninguém com esse nome. Confira na aba Funcionários.
-            </p>
-          )}
-        </div>
+        <ColocarPessoa
+          funcionarios={funcionarios.filter((f) => !mapa[f.id])}
+          colocar={(f) => setMapa({ ...mapa, [f.id]: [] })}
+        />
       </div>
     </Folha>
   );

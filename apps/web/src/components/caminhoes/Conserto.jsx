@@ -1,23 +1,13 @@
 // Registrar o conserto: o que foi feito, por quem, quando, e se já pode voltar a usar.
 import React, { useRef, useState } from "react";
-import { Camera } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
-import { buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { registrarConserto } from "@/lib/caminhoes/dados";
 import { conferirConserto, pedeCapacitado, resumoDe } from "@/lib/caminhoes/decisao";
-import { cn } from "@/lib/utils";
-import { Gravar, Opcao, useAcao } from "./comum";
-
-const Campo = ({ nome, children }) => (
-  <label className="block space-y-1.5">
-    <span className="font-medium">{nome}</span>
-    {children}
-  </label>
-);
+import { Campo, EscolherArquivo, Gravar, Opcao, useAcao } from "./comum";
 
 // os tipos que o balde "inspecoes" aceita; com a lista, o iPhone converte a foto para JPEG
 const FOTOS = "image/jpeg,image/png,image/webp";
@@ -73,21 +63,9 @@ export default function Conserto({ p, outros, hoje, gravou }) {
           />
         </Campo>
       </div>
-      <label
-        className={cn(
-          buttonVariants({ variant: "outline" }),
-          "h-12 w-full cursor-pointer text-base focus-within:ring-2 focus-within:ring-ring"
-        )}
-      >
-        <Camera />
-        <span className="truncate">{foto ? foto.name : "Foto do conserto ou da nota"}</span>
-        <input
-          type="file"
-          accept={FOTOS}
-          className="sr-only"
-          onChange={(e) => setFoto(e.target.files[0] ?? null)}
-        />
-      </label>
+      <EscolherArquivo tipos={FOTOS} arquivo={foto} escolher={setFoto}>
+        Foto do conserto ou da nota
+      </EscolherArquivo>
       {pedeCapacitado(p) && (
         <label className="flex items-start gap-3 rounded-lg border p-3">
           <Checkbox

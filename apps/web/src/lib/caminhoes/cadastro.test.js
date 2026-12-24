@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   duracao,
@@ -167,6 +168,29 @@ describe("quem usa", () => {
     // a cam_salvar_pessoas recusa papel que não conhece
     const papeis = papeisPossiveis(lida).map(([papel]) => `'${papel}'`);
     for (const papel of papeis) expect(funcao("cam_salvar_pessoas")).toContain(papel);
+  });
+
+  it("diz o que cada papel confere, que muda quando há quem inspecione", () => {
+    const confere = (equipe, ficha = lida) =>
+      Object.fromEntries(papeisPossiveis(ficha, equipe).map(([papel, , texto]) => [papel, texto]));
+    const alguem = [{ id: "f9", nome: "Téo Técnico", papel: "tecnico" }];
+    expect(confere(alguem)).toEqual({
+      dirige: "Confere caminhão, munck e cesto",
+      opera: "Confere munck e cesto",
+      turma: "Só avisa defeito",
+      encarregado: "Confere caminhão, munck e cesto",
+      eletricista: "Confere as ferramentas dele todo dia",
+    });
+    expect(confere([], semMunck)).toEqual({
+      dirige: "Confere caminhão",
+      turma: "Confere ferramentas",
+      encarregado: "Confere caminhão e ferramentas",
+      eletricista: "Confere as ferramentas dele todo dia",
+    });
+    // banco sem a 0199: igual a antes, sem dizer nada
+    expect(Object.values(confere(undefined)).filter(Boolean)).toEqual([
+      "Confere as ferramentas dele todo dia",
+    ]);
   });
 
   it("caminhão que perdeu o munck larga o papel de operador", () => {

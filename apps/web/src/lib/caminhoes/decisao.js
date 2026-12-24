@@ -1,17 +1,21 @@
 // O que o gestor pode fazer com cada problema, o que falta preencher e o que vai acontecer. As regras são as do
-// cam_decidir e do cam_registrar_conserto (0196), ditas antes de gravar; quem manda continua sendo o banco.
+// cam_decidir e do cam_registrar_conserto (0196 e 0199), ditas antes de gravar; quem manda continua sendo o banco.
 import { somarDias } from "@/lib/data-calendario";
 import { numeroBr } from "@/lib/fechamento-caixa";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
 import {
   contarItens,
+  doSistema,
   maiuscula,
   nomeDoMunck,
+  pedeTroca,
   quando,
   quemFez,
+  resolveEmGuias,
   respostaDe,
   seloDaVistoria,
+  soComDocumento,
 } from "./semaforo";
 
 export const QUEM_CONSERTA = { oficina: "Oficina de fora", equipe: "Nossa equipe" };
@@ -42,8 +46,11 @@ const temData = (tipo, p, hoje) => {
 /** Os botões do problema, o principal na frente. Sem `hoje`, não confere se ainda há data que valha. */
 export function botoesDe(p, { euDecido, meuEmail, hoje = "" }) {
   if (!euDecido) return [];
-  const programada = !p.so_corretiva && temData("programada", p, hoje) && "programada";
-  const adiamento = !p.adiado && p.data_limite && temData("adiamento", p, hoje) && "adiamento";
+  if (pedeTroca(p) && ["decidir", "programada"].includes(p.situacao)) return ["troca"];
+  const programada =
+    !p.so_corretiva && !soComDocumento(p) && temData("programada", p, hoje) && "programada";
+  const adiamento =
+    !p.adiado && !p.so_troca && p.data_limite && temData("adiamento", p, hoje) && "adiamento";
   const mesmo = p.iguais?.length > 0 && "mesmo";
   const citado = p.telefone?.quem_email;
   // só a pessoa citada nega; se ela não decide mais, quem decide hoje pode dizer que não houve
@@ -51,6 +58,10 @@ export function botoesDe(p, { euDecido, meuEmail, hoje = "" }) {
   const negou = podeNegar && "negou_telefone";
   const dito =
     p.telefone?.disse === "nao_defeito" ? ["nao_defeito", "conserto"] : ["conserto", "nao_defeito"];
+  if (doSistema(p))
+    return [
+      { decidir: programada, programada: adiamento, confirmar_telefone: negou }[p.situacao],
+    ].filter(Boolean);
   const botoes = {
     decidir: [programada, "corretiva", "conserto", "nao_defeito", mesmo],
     conserto: ["conserto", "corretiva", programada, "nao_defeito", mesmo],
@@ -62,6 +73,9 @@ export function botoesDe(p, { euDecido, meuEmail, hoje = "" }) {
 
 /** Por que falta um botão que o gestor vai procurar. */
 export function porQueNao(p, hoje) {
+  if (resolveEmGuias(p))
+    return "Este aviso fecha sozinho quando o documento ou a data nova entra em Guias.";
+  if (doSistema(p)) return null;
   if (["decidir", "conserto"].includes(p.situacao)) {
     if (p.so_corretiva) return "Programada não vale aqui: este defeito compromete a segurança.";
     if (!temData("programada", p, hoje))
@@ -101,6 +115,10 @@ export function conferirDecisao(tipo, dados, p, hoje) {
   if (tipo === "corretiva" && !QUEM_CONSERTA[dados.quem_conserta])
     return "Escolha quem vai consertar.";
   if (tipo === "mesmo" && !dados.mesmo_que) return "Escolha qual é o outro aviso.";
+  if (tipo === "troca" && !(dados.data_limite > hoje))
+    return "Escolha o dia da troca, de amanhã em diante.";
+  if (tipo === "troca" && dados.data_limite > somarDias(hoje, 3650))
+    return "Confira o ano da troca.";
   if (tipo === "programada" || tipo === "adiamento") {
     const { de, ate } = datasDe(tipo, p, hoje);
     const data = dados.data_limite;
@@ -153,23 +171,27 @@ export const resumoDoAcerto = ({ km, litros, encheu }) =>
 export const outrosParados = (p, problemas) =>
   problemas.filter((o) => o.id !== p.id && o.caminhao_id === p.caminhao_id && o.parado);
 
-const nomeDaParte = (p) => nomeDoMunck(p.area_nome);
-const genero = (p) => (p.area === "escada" ? "a" : "o");
+// a escada do caminhão vem com o nome dele junto, e a frase já diz de qual é
+const nomeDaParte = (p) => (p.area === "escada" ? "escada" : nomeDoMunck(p.area_nome));
+const genero = (p) => (p.area.startsWith("escada") ? "a" : "o");
 const parteInteira = (p) =>
-  ({ caminhao: `O ${p.caminhao}`, escada: `A escada do ${p.caminhao}` })[p.area] ??
-  `O ${nomeDaParte(p)} do ${p.caminhao}`;
+  p.area === "caminhao"
+    ? `O ${p.caminhao}`
+    : `${genero(p).toUpperCase()} ${nomeDaParte(p)} do ${p.caminhao}`;
 const titulos = (problemas) => problemas.map((o) => o.titulo).join("; ");
 
 /** Como fica a parte quando este problema deixa de segurar: outro defeito pode continuar parando. */
 function semEste(p, outros) {
   const nome = parteInteira(p);
-  const segura = outros.filter((o) => ["caminhao", p.area].includes(o.area));
+  // o cesto vai na ponta do munck: munck parado segura os dois
+  const seguram = ["caminhao", p.area, p.area === "cesto" && "munck"];
+  const segura = outros.filter((o) => seguram.includes(o.area));
   if (segura.length) {
     const por = segura.length > 1 ? "outros defeitos" : "outro defeito";
     return `${nome} continua parad${genero(p)} por ${por}: ${titulos(segura)}.`;
   }
   if (!p.parado) return `${nome} continua em uso.`;
-  const presas = outros.map((o) => (o.area === "escada" ? "a escada" : `o ${nomeDaParte(o)}`));
+  const presas = outros.map((o) => `${genero(o)} ${nomeDaParte(o)}`);
   const sem = presas.length ? `, sem usar ${[...new Set(presas)].join(" e ")}` : "";
   return `${nome} pode voltar a ser usad${genero(p)}${p.area === "caminhao" ? sem : ""}.`;
 }
@@ -182,7 +204,9 @@ export function resumoDe(tipo, dados, p, outros = []) {
     case "corretiva":
       return `${nome} fica ${parado} até você registrar o conserto.`;
     case "programada":
-      return `${semEste(p, outros)} Consertar até ${formatarDataBR(dados.data_limite)}.`;
+      return `${semEste(p, outros)} ${doSistema(p) ? "Resolver" : "Consertar"} até ${formatarDataBR(dados.data_limite)}.`;
+    case "troca":
+      return `Fica em Programadas até ${formatarDataBR(dados.data_limite)}. Dá para mudar a data depois.`;
     case "adiamento":
       return `A data passa de ${formatarDataBR(p.data_limite)} para ${formatarDataBR(dados.data_limite)}. Só dá para adiar esta vez.`;
     case "nao_defeito":
@@ -205,10 +229,11 @@ const MARCOU = {
   true: " Marcou: dá para usar até o conserto.",
   false: " Marcou: não dá para usar.",
 };
+const ONDE = { checklist: ", no checklist", guia: ", no guia do mês" };
 export function quemViu(p) {
+  if (doSistema(p)) return "Visto pelo Sistema, nos laudos e datas.";
   const quem = quemFez({ por: p.visto_por, celular_de: p.celular_de });
-  const onde = p.origem === "checklist" ? ", no checklist" : "";
-  return `Visto por ${quem}${onde}.${MARCOU[p.da_para_usar] ?? ""}`;
+  return `Visto por ${quem}${ONDE[p.origem] ?? ""}.${MARCOU[p.da_para_usar] ?? ""}`;
 }
 
 export function porQueParado(p, outros, hoje) {
@@ -224,16 +249,20 @@ export function porQueParado(p, outros, hoje) {
 
 /** O que já foi decidido, e por quem. Vazio = ninguém decidiu ainda. */
 export function comoEsta(p, hoje) {
+  // o motivo já diz tudo: "Laudo de 20/12/2026, vale até 20/12/2027"
+  if (doSistema(p) && p.situacao === "fechado")
+    return `${p.motivo}. Fechado ${p.decidido_por === "Sistema" ? "pelo" : "por"} ${p.decidido_por}, ${quando(p.decidido_em, hoje)}.`;
   if (p.situacao === "confirmar_telefone") {
     const { disse, quem, anotado_por, em } = p.telefone;
-    const motivo = disse === "nao_defeito" ? "não é defeito" : "já consertou";
+    const consertou = doSistema(p) ? "já está em dia" : "já consertou";
+    const motivo = disse === "nao_defeito" ? "não é defeito" : consertou;
     return `${quem} disse por telefone que ${motivo}. Quem anotou: ${anotado_por}, ${quando(em, hoje)}.`;
   }
   const decisao = {
     conserto: p.quem_conserta
       ? `Corretiva: ${QUEM_CONSERTA[p.quem_conserta]}`
       : "O conserto ainda não resolveu",
-    programada: `Programada até ${formatarDataBR(p.data_limite)}${p.adiado ? ", já adiada" : ""}`,
+    programada: `${p.so_troca ? "Troca marcada para" : "Programada até"} ${formatarDataBR(p.data_limite)}${p.adiado ? ", já adiada" : ""}`,
     fechado: FECHADO[p.fechado_como]?.palavra,
   }[p.situacao];
   if (!decisao) return "";
@@ -246,7 +275,7 @@ export function marcasDe(p) {
   const deNovo = p.avisos - 1;
   return [
     p.piorou && "Piorou",
-    deNovo > 0 && `Avisaram de novo ${deNovo} ${deNovo === 1 ? "vez" : "vezes"}`,
+    deNovo > 0 && !doSistema(p) && `Avisaram de novo ${deNovo} ${deNovo === 1 ? "vez" : "vezes"}`,
     p.rodou?.texto,
     p.tel_negada && "Anotaram uma liberação por telefone que não houve",
     p.repetido_de && "Já tinha sido resolvido e apareceu de novo",
@@ -263,16 +292,21 @@ const HISTORICO = {
   corretiva: (h) => `Corretiva: ${QUEM_CONSERTA[h.quem_conserta]}`,
   programada: (h) => `Programada até ${formatarDataBR(h.data_limite)}`,
   adiamento: (h) => `Adiada até ${formatarDataBR(h.data_limite)}`,
+  troca: (h) => `Troca marcada para ${formatarDataBR(h.data_limite)}`,
   nao_defeito: () => "Não é defeito",
   mesmo: () => "É o mesmo que outro",
-  tel_consertado: () => "Disse por telefone que já consertou",
+  tel_consertado: (_, p) =>
+    `Disse por telefone que já ${doSistema(p) ? "está em dia" : "consertou"}`,
   tel_nao_defeito: () => "Disse por telefone que não é defeito",
   negou_telefone: () => "Disse que não houve liberação por telefone",
   conserto: (h) =>
     h.pode_voltar ? "Consertado, pode voltar a usar" : "Conserto, ainda não pode voltar",
 };
-export function linhaDoHistorico(h) {
-  const titulo = HISTORICO[h.tipo]?.(h);
+/** `p`: o problema. O que o Sistema viu, ninguém avisou de novo nem consertou. */
+export function linhaDoHistorico(h, p) {
+  if (doSistema(p) && h.tipo === "conserto") return { titulo: "Fechado", texto: h.texto };
+  if (doSistema(p) && h.tipo === "de_novo") return { titulo: h.texto };
+  const titulo = HISTORICO[h.tipo]?.(h, p);
   if (!titulo) return { titulo: h.texto }; // "Rodou 12 km sem liberação" já vem pronto do banco
   if (h.tipo === "conserto")
     return {
@@ -284,11 +318,16 @@ export function linhaDoHistorico(h) {
 
 // ─── A lista ────────────────────────────────────────────────────────────────
 
-/** Os grupos da lista: o que está parado na frente, as programadas pela data. */
+/**
+ * Os grupos da lista: o que está parado na frente, as programadas pela data. `documentos`: o que só fecha em Guias, com o
+ * laudo ou a data nova.
+ */
 export function gruposDe(problemas) {
   const de = (situacao) => problemas.filter((p) => p.situacao === situacao);
+  const abertos = de("decidir").sort((a, b) => b.parado - a.parado);
   return {
-    decidir: de("decidir").sort((a, b) => b.parado - a.parado),
+    decidir: abertos.filter((p) => !soComDocumento(p)),
+    documentos: abertos.filter(soComDocumento),
     telefone: de("confirmar_telefone"),
     conserto: de("conserto"),
     programadas: de("programada").sort((a, b) => a.data_limite.localeCompare(b.data_limite)),
@@ -300,8 +339,15 @@ const FECHADO = {
   nao_defeito: { cor: "cinza", palavra: "Não é defeito" },
   mesmo: { cor: "cinza", palavra: "Junto com outro" },
 };
+// documento novo não é conserto; e o que deixou de valer (guias desligados, munck tirado) não está em dia
+function fechadoDe(p) {
+  if (!doSistema(p)) return FECHADO[p.fechado_como];
+  return p.motivo?.startsWith("Não se aplica mais")
+    ? { cor: "cinza", palavra: "Não se aplica mais" }
+    : { cor: "verde", palavra: "Em dia" };
+}
 export function seloDe(p, hoje) {
-  if (p.situacao === "fechado") return FECHADO[p.fechado_como];
+  if (p.situacao === "fechado") return fechadoDe(p);
   if (p.situacao === "confirmar_telefone")
     return { cor: "amarelo", palavra: "Liberado por telefone" };
   if (p.situacao === "programada") {
@@ -312,8 +358,7 @@ export function seloDe(p, hoje) {
     return { cor: "cinza", palavra: `Até ${data}` };
   }
   if (!p.parado) return { cor: "amarelo", palavra: "Pode esperar" };
-  const nome = p.area === "escada" ? "escada" : nomeDaParte(p);
-  return { cor: "vermelho", palavra: `${maiuscula(nome)} parad${genero(p)}` };
+  return { cor: "vermelho", palavra: `${maiuscula(nomeDaParte(p))} parad${genero(p)}` };
 }
 
 /** O resultado de uma vistoria que ficou separada, com o nome do que veio ruim. */
@@ -332,6 +377,7 @@ const SEPARADO = {
   registro: ["Aviso sobre um defeito", (d) => [d.tipo, d.texto]],
   liberacao: ["Liberação por telefone", (d) => [d.quem, d.disse]],
   vistoria: ["Vistoria das ferramentas", daVistoria],
+  guia: ["Guia do mês", (d, ruins) => [d.terminado ? "Terminado" : "Não terminou", ruins]],
 };
 /** O que dá para dizer de um registro que não entrou: ele pode ter vindo torto, e a tela não pode cair por isso. */
 export function descreverSeparado({ tipo, dados, itens_ruins = [] }) {

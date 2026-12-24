@@ -19,13 +19,21 @@ import {
   quemViu,
   resumoDe,
 } from "@/lib/caminhoes/decisao";
-import { nomeDaFoto, quando } from "@/lib/caminhoes/semaforo";
+import {
+  nomeDaFoto,
+  quando,
+  resolveEmGuias,
+  soComDocumento,
+  textoAoLadoDoNome,
+} from "@/lib/caminhoes/semaforo";
+import { somarDias } from "@/lib/data-calendario";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
 import {
   Arquivos,
   BotaoGrande,
   Carregando,
+  ComOAlmoxarife,
   Faixa,
   Folha,
   Gravar,
@@ -63,13 +71,14 @@ function Data({ tipo, p, hoje, dados, mudar }) {
   const [outra, setOutra] = useState(false);
   const { de, ate, atalhos } = datasDe(tipo, p, hoje);
   const adia = tipo === "adiamento";
+  const fazer = p.origem === "documento" ? "Resolver" : "Consertar";
   const escolher = (data_limite, digitada = false) => {
     setOutra(digitada);
     mudar({ data_limite });
   };
   return (
     <>
-      <Pergunta>{adia ? "Adiar até quando?" : "Consertar até quando?"}</Pergunta>
+      <Pergunta>{adia ? "Adiar" : fazer} até quando?</Pergunta>
       <div className="grid grid-cols-2 gap-2">
         {atalhos.map(({ dias, data }) => (
           <Opcao
@@ -101,6 +110,20 @@ function Data({ tipo, p, hoje, dados, mudar }) {
   );
 }
 
+/** A troca do equipamento que passou da idade não tem prazo: é só o dia. */
+const Troca = ({ hoje, dados, mudar }) => (
+  <label className="block space-y-4">
+    <Pergunta>Quando vai trocar?</Pergunta>
+    <Input
+      type="date"
+      className="h-12 text-base"
+      min={somarDias(hoje, 1)}
+      value={dados.data_limite ?? ""}
+      onChange={(e) => mudar({ data_limite: e.target.value })}
+    />
+  </label>
+);
+
 function Mesmo({ p, hoje, dados, mudar }) {
   return (
     <>
@@ -122,7 +145,7 @@ function Mesmo({ p, hoje, dados, mudar }) {
   );
 }
 
-const PASSO = { corretiva: Quem, programada: Data, adiamento: Data, mesmo: Mesmo };
+const PASSO = { corretiva: Quem, programada: Data, adiamento: Data, troca: Troca, mesmo: Mesmo };
 
 export function Decisao({ tipo, p, outros, hoje, gravou }) {
   const [dados, setDados] = useState({});
@@ -162,13 +185,16 @@ const ROTULO = {
   corretiva: "Corretiva: consertar agora",
   programada: "Programada: marcar a data",
   adiamento: "Adiar o conserto",
+  troca: "Marcar a troca",
   conserto: "Registrar o conserto",
   nao_defeito: "Conferi, e não é defeito",
   mesmo: "É o mesmo que outro",
   negou_telefone: "Não foi liberado",
 };
-const rotuloDe = (tipo, { situacao, quem_conserta, telefone }, meuEmail) =>
+const rotuloDe = (tipo, { situacao, quem_conserta, telefone, origem }, meuEmail) =>
   ({
+    "programada troca": "Mudar a data da troca",
+    "programada adiamento": origem === "documento" && "Adiar a data",
     "decidir conserto": "Já consertou",
     "conserto corretiva": quem_conserta && "Trocar quem conserta",
     "confirmar_telefone conserto": "Confirmo: já consertou",
@@ -176,13 +202,13 @@ const rotuloDe = (tipo, { situacao, quem_conserta, telefone }, meuEmail) =>
     "confirmar_telefone negou_telefone": telefone?.quem_email === meuEmail && "Não liberei",
   })[`${situacao} ${tipo}`] || ROTULO[tipo];
 
-function Historico({ historico, hoje }) {
+function Historico({ p, historico, hoje }) {
   return (
     <section className="space-y-3">
       <h3 className="font-semibold">Histórico</h3>
       <ol className="space-y-4 border-l-2 pl-4 text-sm">
         {historico.map((h, i) => {
-          const { titulo, texto } = linhaDoHistorico(h);
+          const { titulo, texto } = linhaDoHistorico(h, p);
           const doConserto = { id: "conserto", ref: h.foto_ref, nome: "Foto do conserto" };
           return (
             <li key={i} className="space-y-1">
@@ -203,15 +229,19 @@ function Historico({ historico, hoje }) {
   );
 }
 
-function Detalhes({ p, outros, irregular, pedir }) {
+function Detalhes({ p, outros, irregular, pedir, abrirGuias }) {
   const { hoje, meu_email } = irregular;
   const parado = porQueParado(p, outros, hoje);
   const marcas = marcasDe(p);
   const botoes = botoesDe(p, { euDecido: p.eu_decido, meuEmail: meu_email, hoje });
+  const emGuias = resolveEmGuias(p);
   return (
     <>
       <Arquivos arquivos={p.arquivos} nomeDe={nomeDaFoto} />
-      <p className="text-lg font-medium">“{p.texto}”</p>
+      <p className="text-lg font-medium">
+        {p.origem === "documento" ? p.texto : `“${textoAoLadoDoNome(p)}”`}
+      </p>
+      <ComOAlmoxarife p={p} />
       <p>
         {quemViu(p)}
         {p.km > 0 && ` KM ${formatNumber(p.km)}.`}
@@ -227,8 +257,8 @@ function Detalhes({ p, outros, irregular, pedir }) {
         </ul>
       )}
       <p className="empty:hidden">{comoEsta(p, hoje)}</p>
-      <Faixa>{p.situacao !== "fechado" && quemDecide(irregular)}</Faixa>
-      {botoes.length > 0 && (
+      <Faixa>{p.situacao !== "fechado" && !soComDocumento(p) && quemDecide(irregular)}</Faixa>
+      {(botoes.length > 0 || emGuias) && (
         <div className="space-y-2">
           {botoes.map((tipo, i) => (
             <BotaoGrande
@@ -240,16 +270,28 @@ function Detalhes({ p, outros, irregular, pedir }) {
               {rotuloDe(tipo, p, meu_email)}
             </BotaoGrande>
           ))}
+          {emGuias && (
+            <BotaoGrande
+              variant={botoes.length ? "outline" : "default"}
+              className="w-full"
+              onClick={abrirGuias}
+            >
+              Abrir laudos e datas
+            </BotaoGrande>
+          )}
           <p className="text-sm text-slate-600 empty:hidden">{porQueNao(p, hoje)}</p>
         </div>
       )}
-      {p.historico?.length > 0 && <Historico historico={p.historico} hoje={hoje} />}
+      {p.historico?.length > 0 && <Historico p={p} historico={p.historico} hoje={hoje} />}
     </>
   );
 }
 
-/** `aberto`: o problema como veio na lista. A folha mostra logo o que tem e lê o resto. */
-export default function Problema({ aberto, irregular, recarregar, aoFechar }) {
+/**
+ * `aberto`: o problema como veio na lista. A folha mostra logo o que tem e lê o resto. `abrirGuias()` leva à parte onde
+ * o laudo e a data entram.
+ */
+export default function Problema({ aberto, irregular, recarregar, abrirGuias, aoFechar }) {
   const { hoje } = irregular;
   const { dados, erro } = useDados(() => verProblema(aberto.id), [aberto.id]);
   const [passo, setPasso] = useState(null);
@@ -281,7 +323,13 @@ export default function Problema({ aberto, irregular, recarregar, aoFechar }) {
         <Passo tipo={passo} p={p} outros={outros} hoje={hoje} gravou={gravou} />
       ) : (
         <>
-          <Detalhes p={p} outros={outros} irregular={irregular} pedir={setPasso} />
+          <Detalhes
+            p={p}
+            outros={outros}
+            irregular={irregular}
+            pedir={setPasso}
+            abrirGuias={abrirGuias}
+          />
           {!dados && !erro && <Carregando />}
         </>
       )}

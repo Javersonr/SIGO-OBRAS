@@ -65,6 +65,28 @@ function faltaVistoria(c) {
   return faltam > 0 && `Falta a vistoria de ${faltam} eletricista${faltam > 1 ? "s" : ""}`;
 }
 
+/** Laudo ou data que o Sistema achou ruim: ninguém conserta aqui, o aviso fecha quando o documento novo entra em Guias. */
+export const doSistema = (p) => p.origem === "documento";
+
+/** O aviso do guia diz de novo qual é o pneu, que já está no nome. Ao lado do nome, basta uma vez. */
+export function textoAoLadoDoNome({ titulo, texto }) {
+  const [qual, ...resto] = String(texto ?? "").split(": ");
+  const repete = resto.length > 0 && titulo.toLowerCase().endsWith(qual.toLowerCase());
+  return repete ? resto.join(": ") : texto;
+}
+
+/** Passou da idade: só trocando. Sem o ano no cadastro ninguém sabe a idade, e o que falta é escrever o ano em Guias. */
+export const pedeTroca = (p) => p.so_troca && p.texto !== "Falta o ano";
+
+export const resolveEmGuias = (p) => doSistema(p) && !pedeTroca(p) && p.situacao !== "fechado";
+
+/** O laudo ou a data segura o caminhão, ou falta só um ano: não há o que decidir. */
+export const soComDocumento = (p) => resolveEmGuias(p) && Boolean(p.para || p.parado || p.so_troca);
+
+const parou = (c, area) => c.parado.some((p) => p.area === area);
+/** Em caminhão que só tem o cesto, ele é o que se confere no lugar do munck: o laudo do cesto para tudo. */
+const munckParado = (c) => parou(c, "munck") || (c.munck_nome === "cesto" && parou(c, "cesto"));
+
 /** O que leva o gestor à lista: o que está parado e o que espera por ele. */
 export const pendentesDe = (c, problemas) =>
   problemas.filter(
@@ -75,9 +97,16 @@ export const pendentesDe = (c, problemas) =>
 
 /** A cor e a palavra do caminhão AGORA. `problemas`: os abertos da empresa. */
 export function situacaoDe(c, trabalha, problemas) {
-  const para = (area) => c.parado.some((p) => p.area === area);
+  const para = (area) => parou(c, area);
+  const semMunck = munckParado(c);
+  // sem decisão a tomar, o laudo que falta não esconde o checklist: o que ele para já entra na palavra
   const espera = (situacao) =>
-    problemas.some((p) => p.caminhao_id === c.id && p.situacao === situacao);
+    problemas.some(
+      (p) =>
+        p.caminhao_id === c.id &&
+        p.situacao === situacao &&
+        !(situacao === "decidir" && soComDocumento(p))
+    );
   const amarelo = (palavra) => ({ cor: "amarelo", palavra });
 
   if (para("caminhao")) return { cor: "vermelho", palavra: "Não sair" };
@@ -86,12 +115,15 @@ export function situacaoDe(c, trabalha, problemas) {
   if (c.sem_uso) return { cor: "cinza", palavra: "Sem uso" };
   if (!trabalha) return { cor: "cinza", palavra: "Sem trabalho" };
   if (!doMotorista(c)[0]?.terminado) return amarelo("Falta o checklist");
-  if (c.tem_munck && !para("munck") && !doMunck(c))
-    return amarelo(`Falta conferir o ${c.munck_nome}`);
+  if (c.tem_munck && !semMunck && !doMunck(c)) return amarelo(`Falta conferir o ${c.munck_nome}`);
   // ferramenta que falta não segura o caminhão; a vistoria que ninguém fez pede atenção
   const falta = faltaVistoria(c);
   if (falta) return amarelo(falta);
-  const sem = [para("munck") && `o ${c.munck_nome}`, para("escada") && "a escada"].filter(Boolean);
+  const sem = [
+    semMunck ? `o ${c.munck_nome}` : para("cesto") && "o cesto",
+    para("escada") && "a escada",
+    para("escada_mao") && "a escada de mão",
+  ].filter(Boolean);
   return { cor: "verde", palavra: ["Pode sair", ...sem].join(", sem ") };
 }
 export const semaforo = (c, trabalha, problemas) => situacaoDe(c, trabalha, problemas).cor;
@@ -148,10 +180,11 @@ export function respostaDe({ parte, terminado, resposta }, munck = "munck") {
 /** O munck no dia: parado agora ou o que respondeu quem conferiu (`k`). Vazio: não chegou nada dele. */
 export function munckDoDia(c, eHoje) {
   const k = doMunck(c) ?? c.checklists.filter((x) => x.parte === "operador").pop();
-  if (eHoje && c.parado.some((p) => p.area === "munck"))
-    return { k, cor: "vermelho", palavra: "Parado" };
+  if (eHoje && munckParado(c)) return { k, cor: "vermelho", palavra: "Parado" };
   if (!k) return {};
   const cor = corDaResposta(k);
+  if (eHoje && cor === "verde" && parou(c, "cesto"))
+    return { k, cor: "vermelho", palavra: "Cesto parado" };
   return { k, cor, palavra: cor === "verde" ? "Conferido" : respostaDe(k, c.munck_nome) };
 }
 

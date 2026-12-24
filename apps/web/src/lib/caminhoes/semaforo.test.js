@@ -25,6 +25,7 @@ import {
   seloDoDia,
   semaforo,
   situacaoDe,
+  textoAoLadoDoNome,
   textoDasFotos,
   vistoriaDoCaminhao,
 } from "./semaforo";
@@ -186,6 +187,46 @@ describe("semáforo do caminhão, hoje", () => {
     );
   });
 
+  it("cesto ou escada de mão parados também entram na palavra", () => {
+    const operador = checklist({ id: "k2", parte: "operador" });
+    const com = (extra, ...areas) =>
+      caminhao({
+        ...COM_MUNCK,
+        munck_nome: "munck com cesto", // como o Hoje entrega
+        checklists: [checklist(), operador],
+        parado: areas.map((area) => ({ area })),
+        ...extra,
+      });
+    const diz = (extra, ...areas) => palavra(com(extra, ...areas), true, []);
+    expect(diz({}, "cesto")).toBe("Pode sair, sem o cesto");
+    expect(diz({}, "escada_mao")).toBe("Pode sair, sem a escada de mão");
+    expect(diz({}, "cesto", "escada", "escada_mao")).toBe(
+      "Pode sair, sem o cesto, sem a escada, sem a escada de mão"
+    );
+    // munck parado já leva o cesto junto
+    expect(diz({}, "munck", "cesto")).toBe("Pode sair, sem o munck com cesto");
+    // só o cesto parado: o munck ainda tem de ser conferido
+    expect(diz({ checklists: [checklist()] }, "cesto")).toBe("Falta conferir o munck com cesto");
+    // caminhão que só tem cesto: parado, não há o que conferir
+    const soCesto = { munck_nome: "cesto", checklists: [checklist()] };
+    expect(diz(soCesto, "cesto")).toBe("Pode sair, sem o cesto");
+    expect(diz(soCesto, "munck", "cesto")).toBe("Pode sair, sem o cesto");
+  });
+
+  it("laudo que falta não é decisão: não esconde o checklist nem o que está parado", () => {
+    const doSistema = (extra) => problema("decidir", { origem: "documento", ...extra });
+    const laudo = doSistema({ para: true, parado: true, area: "cesto" });
+    const semAno = doSistema({ so_troca: true, texto: "Falta o ano" });
+    const c = (extra) => caminhao({ parado: [{ area: "cesto" }], ...extra });
+    expect(palavra(c({ checklists: [] }), true, [laudo, semAno])).toBe("Falta o checklist");
+    expect(palavra(c(), true, [laudo, semAno])).toBe("Pode sair, sem o cesto");
+    // o que tem botão continua esperando o gestor: revisão vencida e a troca do que passou da idade
+    expect(palavra(c(), true, [laudo, doSistema({ para: false })])).toBe("Falta decidir");
+    expect(palavra(c(), true, [doSistema({ so_troca: true, texto: "Fez 15 anos" })])).toBe(
+      "Falta decidir"
+    );
+  });
+
   it("cinza: caminhão sem uso ou dia sem trabalho", () => {
     expect(situacaoDe(caminhao({ sem_uso: true, checklists: [] }), true, [])).toEqual({
       cor: "cinza",
@@ -321,6 +362,16 @@ describe("os checklists do dia", () => {
     const metade = { ...operador, terminado: false };
     expect(munckDoDia(com([metade]), false).palavra).toBe("Não terminou");
     expect(munckDoDia(com([checklist()]), true)).toEqual({});
+    // o cesto parado não fica verde, e não esconde o que quem opera respondeu
+    const semCesto = [{ area: "cesto" }];
+    expect(munckDoDia(com([operador], semCesto), true)).toEqual({
+      k: operador,
+      cor: "vermelho",
+      palavra: "Cesto parado",
+    });
+    expect(munckDoDia(com([operador], semCesto), false).palavra).toBe("Conferido");
+    expect(munckDoDia(com([ruim], semCesto), true).palavra).toBe("Não usar o munck e cesto");
+    expect(munckDoDia(com([checklist()], semCesto), true)).toEqual({});
   });
 
   it("a resposta em palavras, do motorista e de quem opera", () => {
@@ -531,6 +582,17 @@ describe("o abastecimento", () => {
     expect(depois({ media: 3.43 })).toBe("");
     expect(depois({ media_dita: null })).toBe("");
   });
+});
+
+it("o nome do pneu não sai duas vezes; o resto do texto fica como veio", () => {
+  const texto = (titulo, texto) => textoAoLadoDoNome({ titulo, texto });
+  const pneu = "Pneus de trás, lado do passageiro";
+  expect(texto(pneu, "De trás, lado do passageiro: Arame aparecendo")).toBe("Arame aparecendo");
+  expect(texto(pneu, "Careca")).toBe("Careca");
+  expect(texto("Braço do munck", "Soldas do munck: Trinca na solda")).toBe(
+    "Soldas do munck: Trinca na solda"
+  );
+  expect(texto("Freio", null)).toBeNull();
 });
 
 describe("nomes das fotos", () => {

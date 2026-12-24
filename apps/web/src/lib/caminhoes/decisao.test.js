@@ -27,6 +27,7 @@ import {
   resumoDoAcerto,
   seloDe,
 } from "./decisao";
+import { resolveEmGuias, soComDocumento } from "./semaforo";
 
 const HOJE = "2026-12-23";
 const GESTOR = "gestor@um.test";
@@ -61,6 +62,36 @@ const leve = (extra) =>
     ...extra,
   });
 const programado = (extra) => leve({ situacao: "programada", data_limite: "2026-12-29", ...extra });
+/** Laudo que o Sistema achou ruim: para o munck. */
+const laudo = (extra) =>
+  problema({
+    titulo: "Laudo do munck",
+    texto: "Venceu em 10/06/2026",
+    so_corretiva: false,
+    origem: "documento",
+    item: "doc:laudo_munck",
+    para: true,
+    ...extra,
+  });
+/** Revisão ou óleo vencido: não para nada. */
+const revisao = (extra) =>
+  leve({
+    titulo: "Revisão do caminhão",
+    texto: "Venceu em 10/12/2026",
+    origem: "documento",
+    item: "doc:revisao_veiculo",
+    para: false,
+    ...extra,
+  });
+/** Passou da idade: só trocando. */
+const idade = (extra) =>
+  revisao({
+    titulo: "Idade do munck",
+    texto: "Fez 15 anos",
+    item: "doc:idade_munck",
+    so_troca: true,
+    ...extra,
+  });
 const porTelefone = (telefone) =>
   problema({
     situacao: "confirmar_telefone",
@@ -151,6 +182,53 @@ describe("os botões seguem o que o banco aceita", () => {
     for (const p of [leve(), programado(), porTelefone(), problema({ situacao: "fechado" })])
       expect(porQueNao(p, HOJE)).toBeNull();
   });
+
+  it("laudo ou data que para: nada a decidir, só o documento novo resolve", () => {
+    const sozinho = "Este aviso fecha sozinho quando o documento ou a data nova entra em Guias.";
+    for (const p of [laudo(), laudo({ para: undefined }), laudo({ parado: false })]) {
+      expect(botoes(p)).toEqual([]);
+      expect(soComDocumento(p)).toBe(true);
+      expect(porQueNao(p, HOJE)).toBe(sozinho);
+    }
+    // a liberação por telefone continua sendo desmentida só por quem foi citado
+    const { telefone } = porTelefone();
+    const liberado = laudo({ situacao: "confirmar_telefone", parado: false, telefone });
+    expect(botoes(liberado)).toEqual(["negou_telefone"]);
+    expect(botoes(liberado, { meuEmail: "substituto@um.test" })).toEqual([]);
+  });
+
+  it("documento que não para: dá para programar e adiar, e nunca vai para o conserto", () => {
+    expect(botoes(revisao())).toEqual(["programada"]);
+    expect(botoes(revisao({ situacao: "programada", data_limite: "2026-12-29" }))).toEqual([
+      "adiamento",
+    ]);
+    const adiada = { situacao: "programada", data_limite: "2026-12-29", adiado: true };
+    expect(botoes(revisao(adiada))).toEqual([]);
+    expect(botoes(revisao({ iguais: [{ id: "p2" }] }))).toEqual(["programada"]);
+    expect(resolveEmGuias(revisao())).toBe(true);
+    expect(soComDocumento(revisao())).toBe(false);
+  });
+
+  it("idade do equipamento: só marcar a troca, e remarcar", () => {
+    expect(botoes(idade())).toEqual(["troca"]);
+    expect(botoes(idade({ situacao: "programada", data_limite: "2026-11-01" }))).toEqual(["troca"]);
+    expect(botoes(idade(), { euDecido: false })).toEqual([]);
+    expect(botoes(idade({ situacao: "fechado" }))).toEqual([]);
+    expect(resolveEmGuias(idade())).toBe(false);
+    expect(porQueNao(idade(), HOJE)).toBeNull();
+    // a liberação por telefone vem antes da troca
+    const { telefone } = porTelefone();
+    expect(botoes(idade({ situacao: "confirmar_telefone", telefone }))).toEqual(["negou_telefone"]);
+  });
+
+  it("sem o ano ninguém sabe a idade: falta escrever o ano em Guias, e não marcar a troca", () => {
+    for (const extra of [{}, { situacao: "programada", data_limite: "2026-12-29" }]) {
+      const semAno = idade({ texto: "Falta o ano", ...extra });
+      expect(botoes(semAno)).toEqual([]);
+      expect(resolveEmGuias(semAno)).toBe(true);
+      expect(soComDocumento(semAno)).toBe(true);
+    }
+  });
 });
 
 describe("as datas", () => {
@@ -228,6 +306,18 @@ describe("o que falta na decisão", () => {
       "Escreva por que precisa adiar."
     );
     expect(falta("adiamento", { data_limite: "2027-01-05", motivo }, programado())).toBeNull();
+  });
+
+  it("a troca pede só o dia, de amanhã em diante, em até 10 anos", () => {
+    const pede = "Escolha o dia da troca, de amanhã em diante.";
+    for (const data_limite of [undefined, "", "2026-12-22", HOJE])
+      expect(falta("troca", { data_limite }, idade())).toBe(pede);
+    for (const data_limite of ["2026-12-24", "2029-06-30", "2036-12-20"])
+      expect(falta("troca", { data_limite }, idade())).toBeNull();
+    // o banco vai até 3650 dias: depois disso, só pode ser o ano errado
+    for (const data_limite of ["2036-12-21", "2099-01-01"])
+      expect(falta("troca", { data_limite }, idade())).toBe("Confira o ano da troca.");
+    expect(perguntaDoMotivo("troca", idade({ exige_motivo: true }))).toBeNull();
   });
 
   it("não é defeito pede o motivo; é o mesmo pede qual; não liberei não pede nada", () => {
@@ -369,6 +459,34 @@ describe("o resumo do que vai acontecer", () => {
     expect(resumo(false, leve())).toBe("O Caminhão 2 fica parado.");
   });
 
+  it("documento se resolve, não se conserta; a troca não muda o que está em uso", () => {
+    expect(resumoDe("programada", { data_limite: "2027-01-07" }, revisao())).toBe(
+      "O Caminhão 2 continua em uso. Resolver até 07/01/2027."
+    );
+    expect(resumoDe("troca", { data_limite: "2027-06-30" }, idade())).toBe(
+      "Fica em Programadas até 30/06/2027. Dá para mudar a data depois."
+    );
+  });
+
+  it("cesto e escada de mão: o nome certo, e o cesto não volta com o munck parado", () => {
+    const cesto = problema({ id: "p5", titulo: "Trava", area: "cesto", area_nome: "cesto" });
+    const escada = problema({ area: "escada_mao", area_nome: "escada de mão" });
+    const volta = (p, outros) => resumoDe("conserto", { pode_voltar: true }, p, outros);
+    expect(volta(cesto)).toBe("Sai da lista. O cesto do Caminhão 2 pode voltar a ser usado.");
+    expect(volta(cesto, [munck])).toBe(
+      "Sai da lista. O cesto do Caminhão 2 continua parado por outro defeito: Óleo e mangueiras."
+    );
+    expect(volta(munck, [cesto])).toBe(
+      "Sai da lista. O munck do Caminhão 2 pode voltar a ser usado."
+    );
+    expect(volta(escada)).toBe(
+      "Sai da lista. A escada de mão do Caminhão 2 pode voltar a ser usada."
+    );
+    expect(volta(pneu, [cesto, escada])).toBe(
+      "Sai da lista. O Caminhão 2 pode voltar a ser usado, sem usar o cesto e a escada de mão."
+    );
+  });
+
   it("os outros que param: do mesmo caminhão, parados, menos ele mesmo", () => {
     const deOutro = problema({ id: "p7", caminhao_id: "c1" });
     const solto = leve({ id: "p6" });
@@ -388,6 +506,10 @@ describe("o problema em palavras", () => {
     );
     expect(visto({ origem: "avulso", da_para_usar: false })).toBe(
       "Visto por João Motorista. Marcou: não dá para usar."
+    );
+    expect(visto({ origem: "guia" })).toBe("Visto por João Motorista, no guia do mês.");
+    expect(quemViu(laudo({ visto_por: "Sistema" }))).toBe(
+      "Visto pelo Sistema, nos laudos e datas."
     );
   });
 
@@ -428,9 +550,23 @@ describe("o problema em palavras", () => {
     expect(comoEsta(porTelefone({ disse: "nao_defeito", em: cedo }), HOJE)).toMatch(
       /^Gil Gestor disse por telefone que não é defeito\./
     );
+    // laudo não se conserta: ou está em dia, ou não está
+    const doLaudo = { ...porTelefone({ em: cedo }), origem: "documento" };
+    expect(comoEsta(doLaudo, HOJE)).toMatch(/^Gil Gestor disse por telefone que já está em dia\./);
     const fechado = { situacao: "fechado", fechado_como: "conserto", motivo: "Trocou a mangueira" };
     expect(comoEsta(problema({ ...fechado, ...decidido }), HOJE)).toBe(
       "Consertado: Trocou a mangueira. Decidido por Gil Gestor, ontem às 10:00."
+    );
+    const emDia = { ...fechado, ...decidido, motivo: "Laudo de 20/12/2026, vale até 20/12/2027" };
+    expect(comoEsta(laudo(emDia), HOJE)).toBe(
+      "Laudo de 20/12/2026, vale até 20/12/2027. Fechado por Gil Gestor, ontem às 10:00."
+    );
+    expect(comoEsta(laudo({ ...emDia, decidido_por: "Sistema" }), HOJE)).toContain(
+      "Fechado pelo Sistema"
+    );
+    const marcada = idade({ situacao: "programada", data_limite: "2027-06-30", ...decidido });
+    expect(comoEsta(marcada, HOJE)).toBe(
+      "Troca marcada para 30/06/2027. Decidido por Gil Gestor, ontem às 10:00."
     );
   });
 });
@@ -444,10 +580,15 @@ describe("a lista do gestor", () => {
       programado({ id: "antes" }),
       problema({ id: "oficina", situacao: "conserto" }),
       { ...porTelefone(), id: "telefone" },
+      idade({ id: "sem ano", texto: "Falta o ano" }),
+      laudo({ id: "laudo" }),
+      revisao({ id: "revisão" }),
+      idade({ id: "idade" }),
     ]);
     const ids = Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((p) => p.id)]));
     expect(ids).toEqual({
-      decidir: ["parado", "solto"],
+      decidir: ["parado", "solto", "revisão", "idade"],
+      documentos: ["laudo", "sem ano"], // só fecham em Guias: não há o que decidir
       telefone: ["telefone"],
       conserto: ["oficina"],
       programadas: ["antes", "depois"],
@@ -475,6 +616,17 @@ describe("a lista do gestor", () => {
     expect(fechado("conserto")).toBe("verde: Consertado");
     expect(fechado("nao_defeito")).toBe("cinza: Não é defeito");
     expect(fechado("mesmo")).toBe("cinza: Junto com outro");
+    // documento novo não é conserto
+    const documento = (motivo) =>
+      selo(laudo({ situacao: "fechado", fechado_como: "conserto", motivo }));
+    expect(documento("Laudo de 20/12/2026, vale até 20/12/2027")).toBe("verde: Em dia");
+    expect(documento("Não se aplica mais: os guias foram desligados")).toBe(
+      "cinza: Não se aplica mais"
+    );
+    expect(selo(problema({ area: "cesto", area_nome: "cesto" }))).toBe("vermelho: Cesto parado");
+    expect(selo(problema({ area: "escada_mao", area_nome: "escada de mão" }))).toBe(
+      "vermelho: Escada de mão parada"
+    );
   });
 
   it("marca o que pesa na decisão", () => {
@@ -521,7 +673,8 @@ describe("a lista do gestor", () => {
 
 describe("histórico e registros separados em palavras", () => {
   it("cada linha do histórico", () => {
-    const linha = (h) => Object.values(linhaDoHistorico(h)).filter(Boolean).join(" | ");
+    const linha = (h, p = problema()) =>
+      Object.values(linhaDoHistorico(h, p)).filter(Boolean).join(" | ");
     expect(linha({ tipo: "piorou", texto: "Abriu mais" })).toBe("Piorou | Abriu mais");
     expect(linha({ tipo: "km", km: 84562 })).toBe("KM 84.562");
     expect(linha({ tipo: "rodou", texto: "Rodou 12 km sem liberação" })).toBe(
@@ -531,8 +684,23 @@ describe("histórico e registros separados em palavras", () => {
     expect(linha({ tipo: "programada", data_limite: "2026-12-30", texto: "roda de dia" })).toBe(
       "Programada até 30/12/2026 | roda de dia"
     );
+    expect(linha({ tipo: "troca", data_limite: "2027-06-30" })).toBe(
+      "Troca marcada para 30/06/2027"
+    );
+    // o que o Sistema viu, ninguém avisou de novo nem consertou
+    expect(linha({ tipo: "de_novo", texto: "Falta o laudo" }, laudo())).toBe("Falta o laudo");
+    expect(linha({ tipo: "piorou", texto: "Vencido em 22/12/2026" }, laudo())).toBe(
+      "Piorou | Vencido em 22/12/2026"
+    );
+    const prova = "Laudo de 20/12/2026, vale até 20/12/2027";
+    expect(linha({ tipo: "conserto", texto: prova, pecas: "Nenhuma" }, laudo())).toBe(
+      `Fechado | ${prova}`
+    );
     expect(linha({ tipo: "tel_consertado", anotado_por: "João Motorista" })).toBe(
       "Disse por telefone que já consertou | Quem anotou: João Motorista"
+    );
+    expect(linha({ tipo: "tel_consertado", anotado_por: "João Motorista" }, laudo())).toBe(
+      "Disse por telefone que já está em dia | Quem anotou: João Motorista"
     );
     expect(linha({ tipo: "negou_telefone" })).toBe("Disse que não houve liberação por telefone");
     expect(
@@ -586,6 +754,11 @@ describe("histórico e registros separados em palavras", () => {
     expect(frase("liberacao", { quem: "gestor", disse: "consertado" })).toBe(
       "Liberação por telefone | Gestor: consertado"
     );
+    expect(frase("guia", { terminado: true }, "Rolamento do giro", "Freio")).toBe(
+      "Guia do mês | Terminado: Rolamento do giro, Freio"
+    );
+    expect(frase("guia", { terminado: false })).toBe("Guia do mês | Não terminou");
+    expect(frase("guia", null)).toBe("Guia do mês | Não terminou");
     expect(frase("invencao", null)).toBe("Registro | ");
     expect(frase("problema", { item: 7, texto: { a: 1 } })).toBe("Defeito | ");
     expect(descreverSeparado({ tipo: "problema", dados: null }).titulo).toBe("Defeito");

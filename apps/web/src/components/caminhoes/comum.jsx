@@ -1,7 +1,8 @@
-// O que as quatro partes da aba Caminhões usam igual: ler do banco, fazer uma ação, faixa, selo e fotos.
+// O que as partes da aba Caminhões usam igual: ler do banco, fazer uma ação, faixa, selo e fotos.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Camera,
   Check,
   CheckCircle2,
   CircleDashed,
@@ -13,7 +14,7 @@ import {
 import { resolveStorageUrl } from "@/api/sigoClient";
 import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import SheetModal from "@/components/ui/sheet-modal";
 import { cn } from "@/lib/utils";
 
@@ -136,6 +137,10 @@ export const CpfNaoConfere = ({ quem, explica }) =>
     </>
   );
 
+/** A escada de mão com defeito sai do caminhão e fica guardada com quem cuida das ferramentas. */
+export const ComOAlmoxarife = ({ p }) =>
+  p.area === "escada_mao" && p.situacao !== "fechado" && <Selo cor="cinza">Com o almoxarife</Selo>;
+
 function Audio({ arquivo }) {
   const [url, setUrl] = useState(null);
   useEffect(() => {
@@ -238,6 +243,32 @@ export const Folha = ({ titulo, detalhe, voltar, rodape, children }) => (
   >
     {children}
   </SheetModal>
+);
+
+export const Campo = ({ nome, children }) => (
+  <label className="block space-y-1.5">
+    <span className="font-medium">{nome}</span>
+    {children}
+  </label>
+);
+
+/** O botão que abre a câmera ou os arquivos. `children`: o que ele diz enquanto nada foi escolhido. */
+export const EscolherArquivo = ({ tipos, arquivo, escolher, icone: Icone = Camera, children }) => (
+  <label
+    className={cn(
+      buttonVariants({ variant: "outline" }),
+      "h-12 w-full cursor-pointer text-base focus-within:ring-2 focus-within:ring-ring"
+    )}
+  >
+    <Icone />
+    <span className="truncate">{arquivo ? arquivo.name : children}</span>
+    <input
+      type="file"
+      accept={tipos}
+      className="sr-only"
+      onChange={(e) => escolher(e.target.files[0] ?? null)}
+    />
+  </label>
 );
 
 const MARCADA = {
