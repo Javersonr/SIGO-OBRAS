@@ -131,8 +131,12 @@ Outro}, `data_vencimento`, `status` ∈ {OK, A Vencer, Vencido}, `alerta_dias`
 - `checklist_inspecao_campo` — modelos de checklist (`itens` JSONB; ex.: "NR-35 Altura").
 - `inspecao_campo` — execução: `checklist_id`, `data_inspecao`, `local`, `itens_inspecao` (JSONB com conforme/não-conforme), `total_conformes`/`total_nao_conformes`, `status` ∈ {Em Andamento, Concluída, Não Conforme}.
 - `inspecao_ferramenta` — inspeção diária por funcionário: `funcionario_id`, `ferramentas_inspecionadas` (JSONB com foto/status), `status` ∈ {em_andamento, concluida, cancelada}.
-- `inspecao_caminhao` — inspeção de veículo: `caminhao_id`, `data_inspecao`, `status` ∈ {em_andamento, concluida, reprovada}.
+- `inspecao_caminhao` — inspeção de veículo do modelo antigo, só para consulta: `caminhao_id`, `data_inspecao`, `status` ∈ {em_andamento, concluida, reprovada}.
 - `entrega_ferramental` — entrega de EPI/ferramentas/caminhão (ver fluxo 5.3): `funcionario_id` ou `caminhao_id`, `tipo` ∈ {Ferramentas, EPIs, Ferramentas e EPIs}, `tipo_destinatario` ∈ {Funcionário, Caminhão}, `itens` (JSONB), `status` ∈ {Pendente, Entregue, Cancelada}, `biometria_capturada`, `data_entrega`.
+- `cam_*` (0196 e 0199) — caminhões: ficha, pessoas, checklist, vistoria, problema, decisão, conserto, guia do mês e
+  documento (laudo, revisão, óleo, licenciamento). RLS ligada e sem policy: a tela só chama as funções `cam_*`, e o
+  celular só chega nelas pela função `portal-campo`. O que chegou do celular nunca muda; a situação de cada problema é
+  calculada (`_cam_situacao`).
 
 ---
 
@@ -170,7 +174,11 @@ Outro}, `data_vencimento`, `status` ∈ {OK, A Vencer, Vencido}, `alerta_dias`
 ### 5.5 Inspeção de Ferramental / Caminhão
 
 - **Ferramental**: funcionário fotografa e registra status de cada ferramenta da função → `inspecao_ferramenta`.
-- **Caminhão**: aba **Inspeção de Caminhão** → checklist do veículo → `inspecao_caminhao`.
+- **Caminhões** (0196 e 0199): aba **Caminhões**. A equipe responde no celular, em `/campo/`, sem usuário do SIGO e com
+  ou sem internet: o checklist do dia, a vistoria das ferramentas, o abastecimento e, uma vez por mês, os guias da
+  concessionária (Anexos 10 e 16). O que impede o uso para o caminhão, o munck, o cesto ou a escada até o gestor decidir.
+  Na parte **Guias** ficam os laudos e as datas (laudo vencido para o equipamento sozinho), quem inspeciona e a impressão
+  das duas folhas. Checklist, avisos e guias nascem desligados: cada empresa liga na tela.
 - Laudo de ferramenta com vencimento entra no alerta de ferramental.
 
 ### 5.6 Documentação da Empresa + Vencimentos
