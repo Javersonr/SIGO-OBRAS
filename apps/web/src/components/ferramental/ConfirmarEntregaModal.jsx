@@ -8,6 +8,7 @@ import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { recebimentoDeEPI } from "@/lib/declaracao-epi";
 import { escaparHtml } from "@/lib/html-seguro";
 
 export default function ConfirmarEntregaModal({
@@ -323,9 +324,7 @@ export default function ConfirmarEntregaModal({
         }}
       >
         <p style={{ textAlign: "justify", marginBottom: "8px", lineHeight: "1.4" }}>
-          Recebo da Empresa ELETRO ENERGIA LTDA, CNPJ nº 30.694.170/0001-84, para meu uso
-          obrigatório os EPI's (documentos de proteção individual) constantes nesta ficha, o qual
-          cumpri a utiliza-los corretamente durante o tempo que permanece ao meu dispor.
+          {recebimentoDeEPI(empresaAtiva)}.
         </p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px" }}>
           <div style={{ borderBottom: "1px solid #000", paddingBottom: "2px" }}>

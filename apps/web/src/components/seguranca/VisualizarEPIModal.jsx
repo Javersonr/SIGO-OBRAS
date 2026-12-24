@@ -9,6 +9,7 @@ import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { escaparHtml } from "@/lib/html-seguro";
 import { toast } from "sonner";
+import { declaracaoDeEPI } from "@/lib/declaracao-epi";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function VisualizarEPIModal({
@@ -418,14 +419,7 @@ export default function VisualizarEPIModal({
       {/* Informativo - apenas na primeira página */}
       {!isSecondPage && (
         <div className="mb-3 text-xs bg-gray-50 p-2 border border-gray-300">
-          <p className="text-justify mb-3">
-            Recebo da Empresa ELETRO ENERGIA LTDA, CNPJ nº 30.694.170/0001-84, para meu uso
-            obrigatório os EPI's (documentos de proteção individual) constantes nesta ficha, o qual
-            cumpri a utiliza-los corretamente durante o tempo que permanece ao meu dispor, observado
-            o mesmo padrão de disciplina e uso que integram o KR-06 - Equipamento de Proteção
-            Individual - EPI's da portaria nº 3.214 de 08/junho/1970. Declaro saber também que
-            tenhore-lo no meu desembarque, da empresa.
-          </p>
+          <p className="text-justify mb-3">{declaracaoDeEPI(empresaAtiva)}</p>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px" }}>
             <div style={{ borderBottom: "1px solid #000", paddingBottom: "2px" }}>
               <div style={{ fontWeight: "bold", fontSize: "10px" }}>LOCAL:</div>

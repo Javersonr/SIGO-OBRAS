@@ -3,6 +3,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Button } from "@/components/ui/button";
 import { Printer } from "lucide-react";
 import { format } from "date-fns";
+import { declaracaoDeEPI } from "@/lib/declaracao-epi";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { safeParseJSON } from "@/lib/json-utils";
 import { resolveStorageUrl } from "@/api/sigoClient";
@@ -278,7 +279,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
 
           <div style="margin-bottom:12px;font-size:9px;background:#f9f9f9;padding:8px;border:1px solid #ccc">
             <p style="text-align:justify;margin-bottom:8px;line-height:1.4">
-              Recebo da Empresa ELETRO ENERGIA LTDA, CNPJ nº 30.694.170/0001-84, para meu uso obrigatório os EPI's (documentos de proteção individual) constantes nesta ficha, o qual cumpri a utiliza-los corretamente durante o tempo que permanece ao meu dispor, observado o mesmo padrão de disciplina e uso que integram o KR-06 - Equipamento de Proteção Individual - EPI's da portaria nº 3.214 de 08/junho/1970. Declaro saber também que tenhore-lo no meu desembarque, da empresa.
+              ${escaparHtml(declaracaoDeEPI(empresaAtiva))}
             </p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
               <div style="border-bottom:1px solid #000;padding-bottom:2px"><strong style="font-size:10px">LOCAL:</strong></div>

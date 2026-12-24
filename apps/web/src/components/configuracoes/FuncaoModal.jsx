@@ -32,6 +32,7 @@ import SelecionarTreinamentoModal from "./SelecionarTreinamentoModal";
 import OrdenServicoCEMIGModal from "./OrdenServicoCEMIGModal";
 import SalarioInput from "./SalarioInput";
 import EPIListaModelo from "./EPIListaModelo";
+import { declaracaoDeEPI } from "@/lib/declaracao-epi";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 
 export default function FuncaoModal({
@@ -2260,15 +2261,7 @@ export default function FuncaoModal({
                         Assinatura do Funcionário:X_____________________________________________
                       </span>
                     </div>
-                    <p className="text-justify leading-relaxed">
-                      Recebi da Empresa ELETRO E ENERGIA LTDA, CNPJ Nº 30.694.170/0001-84, para meu
-                      uso obrigatório os EPI´s (Equipamentos de proteção Individual) constantes
-                      nesta ficha, o qual obrigou-me a utilizá-los corretamente durante o tempo que
-                      permanecerem ao meu dispor, observando as medidas gerais de disciplina e uso
-                      que integram a NR-06 – Equipamento de Proteção Individual – EPI´s – da
-                      portaria nº 3.214 de 06/jun/1970. Declaro saber também que terei que
-                      devolvê-los no ato de meu desligamento da empresa.
-                    </p>
+                    <p className="text-justify leading-relaxed">{declaracaoDeEPI(empresaAtiva)}</p>
                   </div>
 
                   {/* Tabela de EPIs */}
