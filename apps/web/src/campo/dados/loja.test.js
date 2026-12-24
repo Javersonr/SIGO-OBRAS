@@ -21,6 +21,7 @@ import {
   cpfDe,
   FERRAMENTAS,
   idDe,
+  lerGuia,
   lerModelo,
   naEquipe,
   PESSOAS,
@@ -542,6 +543,275 @@ describe("sem internet", () => {
     await assentar();
     expect(tipos()).toEqual(["problema"]);
     expect(e().rascunhos).toHaveLength(1);
+  });
+});
+
+describe("guia do mês", () => {
+  const ligar = async (guia = lerGuia([caio])) => {
+    servidor.base = { ...servidor.base, guia, caminhoes: [caminhao(SEM_MUNCK)] };
+    await loja.baixar();
+  };
+  const SEM_MUNCK = { tem_munck: false, tem_cesto: false, tem_cabine: false }; // 23 perguntas
+  /** Fechou a página e abriu de novo. */
+  const reabrir = async (semente) => {
+    abrir({ semente });
+    await loja.iniciar();
+  };
+  const entrar = async (pessoa = ana) => {
+    await digitou(pessoa);
+    await loja.escolherCaminhao(CAMINHAO);
+  };
+  const escolher = (valor) => loja.tocar({ tipo: "escolher", valor });
+  /** BOM em tudo até acabar, fechando a página depois de cada resposta quando `morrer`. */
+  const terminar = async ({ morrer = false } = {}) => {
+    let respostas = 0;
+    for (let n = 0; n < 120 && e().rota.nome === "trabalho"; n += 1) {
+      const t = tela();
+      if (t.id === "guia/tecnico") await escolher(caio.id);
+      else if (t.tipo === "lista") await escolher(t.opcoes.find((o) => o.forte).valor);
+      else await loja.tocar(t.botoes.at(-1).acao);
+      respostas += t.tipo === "pergunta" ? 1 : 0;
+      if (morrer) await reabrir(100 + n);
+    }
+    return respostas;
+  };
+  const guias = () => servidor.recebidos.filter((r) => r.tipo === "guia");
+  const doGuia = () => vistoDe(e(), CAMINHAO, hora).guia;
+
+  beforeEach(() => ligar());
+
+  it("inteiro, com sinal: vai um registro só, e a tela diz que está pronto", async () => {
+    await loja.comecar("guia");
+    expect(await terminar()).toBe(23);
+    await assentar();
+    expect(tipos()).toEqual(["guia"]);
+    expect(e()).toMatchObject({
+      rascunhos: [],
+      rota: { nome: "resposta", parte: "guia", ruins: 0, caminhao_id: CAMINHAO },
+    });
+    expect(guias()[0].dados).toMatchObject({ terminado: true, tecnico_id: caio.id });
+  });
+
+  it("sem internet, com a página morrendo a cada resposta: nada se perde, nada vai duas vezes", async () => {
+    servidor.fora = true;
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("fora");
+    await ate("guia/16.02");
+    await loja.tocar({ tipo: "ruim" });
+    await reabrir(50);
+    await loja.tocar({ tipo: "foto", arquivo: await foto() });
+    await reabrir(51);
+    await escolher("Falta cinta");
+    await reabrir(52);
+    expect(tela().titulo).toBe("NÃO SAIA"); // o vermelho não some porque a página fechou
+    await loja.tocar({ tipo: "continuar" });
+    await terminar({ morrer: true });
+    expect(e().fila.map((f) => f.registro.tipo)).toEqual(["problema", "guia"]);
+    expect(doGuia()).toMatchObject({ por: ana.nome });
+    servidor.fora = false;
+    await loja.enviar();
+    await loja.enviar();
+    expect(tipos()).toEqual(["problema", "guia"]);
+    expect(servidor.enviadas).toHaveLength(1);
+    const [{ dados }] = guias();
+    expect(dados).toMatchObject({ terminado: true, sem_internet: true, tecnico_id: caio.id });
+    expect(dados.itens).toHaveLength(23);
+    expect(new Set(dados.itens.map((i) => i.chave)).size).toBe(23);
+    expect(dados.itens.find((i) => i.chave === "16.02")).toMatchObject({
+      resposta: "nao_conforme",
+      problema_id: servidor.recebidos[0].id,
+    });
+  });
+
+  it("morreu na tela vermelha da última: o guia já foi, e abrir de novo não manda outro", async () => {
+    await loja.comecar("guia");
+    await escolher(null);
+    await ate("guia/lugares");
+    for (const lugar of ["fora", "cabine", "escadas"]) {
+      await escolher(lugar);
+      if (lugar !== "escadas") await ate("guia/lugares");
+    }
+    await ate("guia/16.16");
+    await loja.tocar({ tipo: "ruim" });
+    await loja.tocar({ tipo: "foto", arquivo: await foto() });
+    await escolher("Não trava");
+    await assentar();
+    expect(tipos()).toEqual(["problema", "guia"]);
+    hora = "2026-04-02T10:00:00.000Z";
+    await reabrir(60);
+    await assentar();
+    expect(tipos()).toEqual(["problema", "guia"]);
+    expect(e().rascunhos).toEqual([]);
+  });
+
+  it("para hoje e continua no dia seguinte, na mesma pergunta", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await ate("guia/16.08");
+    const { id } = e().rota;
+    hora = "2026-03-03T10:00:00.000Z";
+    await reabrir(61);
+    expect(quem()).toBeNull(); // o dia virou: pergunta de novo quem é
+    await entrar(beto);
+    await loja.comecar("guia");
+    expect(e().rota.id).not.toBe(id); // o de Beto é outro
+    await entrar(ana);
+    await loja.comecar("guia");
+    expect(e().rota.id).toBe(id);
+    expect(tela().id).toBe("guia/16.08");
+    await terminar();
+    await assentar();
+    expect(guias()).toHaveLength(1);
+    expect(guias()[0].dados).toMatchObject({
+      terminado: true,
+      inicio: "2026-03-02T10:00:00.000Z",
+      fim: "2026-03-03T10:00:00.000Z",
+    });
+  });
+
+  it("virou o mês: vai como não terminado, e o do mês novo começa do zero", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await ate("guia/16.08");
+    hora = "2026-04-01T10:00:00.000Z";
+    await reabrir(62);
+    await assentar();
+    expect(guias()).toHaveLength(1);
+    expect(guias()[0].dados).toMatchObject({ terminado: false, fim: null, tecnico_id: caio.id });
+    expect(guias()[0].dados.itens).toHaveLength(2);
+    expect(e().rascunhos).toEqual([]);
+    await entrar();
+    expect(doGuia()).toBeNull();
+    await loja.comecar("guia");
+    expect(tela().id).toBe("guia/tecnico");
+  });
+
+  it("virou o mês com a página aberta: o que estava na tela também fecha", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await loja.tocar({ tipo: "bom" });
+    hora = "2026-04-01T10:00:00.000Z";
+    await loja.acordar();
+    await assentar();
+    expect(guias().map((g) => g.dados.terminado)).toEqual([false]);
+    expect(e()).toMatchObject({ rascunhos: [], rota: { nome: "inicio" } });
+  });
+
+  it("largou o RUIM no meio: no dia seguinte o aviso vai, com a hora do toque, e o guia continua", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await loja.tocar({ tipo: "ruim" }); // 16.03, o freio
+    await loja.tocar({ tipo: "foto", arquivo: await foto() });
+    hora = "2026-03-02T18:00:00.000Z";
+    await loja.acordar();
+    expect(tipos()).toEqual([]); // no mesmo dia ela ainda pode acabar de contar
+    hora = "2026-03-03T10:00:00.000Z";
+    await loja.acordar();
+    await assentar();
+    expect(tipos()).toEqual(["problema"]);
+    expect(servidor.recebidos[0].dados).toMatchObject({
+      item: "freio",
+      guia_item: "16.03",
+      texto: "Freio de pé e de mão: Avisou e não disse o que é",
+      feito_em: "2026-03-02T10:00:00.000Z",
+      arquivos: [{ ponto: "dano" }],
+    });
+    expect(servidor.enviadas).toHaveLength(1);
+    await entrar(ana);
+    await loja.comecar("guia");
+    expect(tela().id).toBe("guia/16.09"); // sem vermelho velho: o que está parado aparece no início
+    await terminar();
+    await assentar();
+    expect(tipos()).toEqual(["problema", "guia"]);
+    expect(guias()[0].dados.itens.find((i) => i.chave === "16.03")).toMatchObject({
+      resposta: "nao_conforme",
+      problema_id: servidor.recebidos[0].id,
+      em: "2026-03-02T10:00:00.000Z",
+    });
+  });
+
+  it("largou o RUIM do último item: no dia seguinte vão o aviso e o guia inteiro", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    for (const lugar of ["fora", "cabine", "escadas"]) {
+      await escolher(lugar);
+      if (lugar !== "escadas") await ate("guia/lugares");
+    }
+    await ate("guia/16.16");
+    await loja.tocar({ tipo: "ruim" });
+    hora = "2026-03-03T10:00:00.000Z";
+    await reabrir(63);
+    await assentar();
+    expect(tipos()).toEqual(["problema", "guia"]);
+    expect(guias()[0].dados).toMatchObject({ terminado: true, fim: "2026-03-02T10:00:00.000Z" });
+    expect(e()).toMatchObject({ rascunhos: [], aberto: null, rota: { nome: "inicio" } });
+  });
+
+  it("virou o mês com um RUIM largado: o aviso leva a hora em que ela viu", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await loja.tocar({ tipo: "ruim" });
+    hora = "2026-04-01T10:00:00.000Z";
+    await reabrir(64);
+    await assentar();
+    expect(tipos()).toEqual(["problema", "guia"]);
+    expect(servidor.recebidos[0].dados.feito_em).toBe("2026-03-02T10:00:00.000Z");
+  });
+
+  it("o relógio do celular voltou para trás e depois acertou: as respostas continuam", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await ate("guia/16.08");
+    for (const quando of ["2024-01-01T10:00:00.000Z", "2026-03-05T10:00:00.000Z"]) {
+      hora = quando;
+      await reabrir(65);
+      await assentar();
+    }
+    expect(guias()).toEqual([]);
+    await entrar();
+    await loja.comecar("guia");
+    expect(tela().id).toBe("guia/16.08");
+  });
+
+  it("estava sozinha e disse NENHUM: ao tocar em CONTINUAR, pergunta de novo quem é o técnico", async () => {
+    await loja.comecar("guia");
+    await escolher(null);
+    await escolher("cabine");
+    await loja.tocar({ tipo: "bom" });
+    hora = "2026-03-10T10:00:00.000Z";
+    await reabrir(66);
+    await entrar();
+    await loja.comecar("guia");
+    expect(tela().id).toBe("guia/tecnico");
+    await terminar();
+    await assentar();
+    expect(guias()[0].dados).toMatchObject({ terminado: true, tecnico_id: caio.id });
+  });
+
+  it("outra pessoa terminou antes: aparece feito para todos", async () => {
+    servidor.base.caminhoes[0].guia = { por: "Pedro Souza", em: "2026-03-02T09:00:00Z" };
+    await loja.baixar();
+    expect(doGuia().por).toBe("Pedro Souza");
+  });
+
+  it("o escritório desligou os guias no meio: o que foi respondido vai, e a página segue", async () => {
+    await loja.comecar("guia");
+    await escolher(caio.id);
+    await escolher("cabine");
+    await loja.tocar({ tipo: "bom" });
+    await ligar(null);
+    await loja.enviar();
+    expect(guias().map((g) => g.dados.terminado)).toEqual([false]);
+    expect(e()).toMatchObject({ rascunhos: [], rota: { nome: "inicio" } });
+    await loja.comecar("motorista");
+    expect(e().rota.nome).toBe("trabalho");
   });
 });
 

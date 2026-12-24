@@ -7,75 +7,16 @@ import {
   progresso,
   respostaPresa,
 } from "./checklist.js";
-import { etapaDoDefeito, fotosDoDefeito } from "./defeito.js";
 import { itensDoLugar, lugares } from "./aviso.js";
 import { etapaDaLeitura } from "./leitura.js";
 import { itemDoModelo, nomeDaArea } from "./modelo.js";
 import { comVirgula, conferirKm, kmTexto, litrosTexto } from "./numeros.js";
-import { oQueParou, problemasDoItem, respostaDoCaminhao } from "./situacao.js";
+import { AREAS, oQueParou, problemasDoItem, respostaDoCaminhao } from "./situacao.js";
 import { anotado, BOM, camera, NAO, pergunta, RUIM, SEGUIR, SIM } from "./telas-base.js";
+import { telaDoDefeito, telaParou } from "./telas-defeito.js";
+import { telaDoGuia } from "./telas-guia.js";
 import { telaDaVistoria } from "./telas-vistoria.js";
-import { diaCurto, quandoCurto } from "./tempo.js";
-import { defeitoCurto, naoUse, primeiroNome, SEM_COMPROVANTE, SEM_FOTO } from "./textos.js";
-
-const jaAvisado = (p, agora) =>
-  p.situacao === "programada" && p.data_limite
-    ? `Conserto marcado até ${diaCurto(p.data_limite)}`
-    : `Avisado ${quandoCurto(p.visto_em, agora)}${p.visto_por ? ` por ${primeiroNome(p.visto_por)}` : ""}`;
-
-function telaDoDefeito(d, ctx, id) {
-  const item = d.chave ? itemDoModelo(ctx.modelo, d.chave) : null;
-  const desenho = d.chave ?? "outra_coisa";
-  const etapa = etapaDoDefeito(d, ctx.modelo);
-  const nome = item?.nome ?? "Outra coisa";
-  const base = `${id}/${etapa}`;
-  switch (etapa) {
-    case "mesmo": {
-      const p = d.abertos[0];
-      return pergunta(`${base}/${p.id}`, "É este mesmo defeito?", {
-        desenho,
-        destaque: p.texto ?? p.titulo,
-        dica: jaAvisado(p, ctx.agora),
-      });
-    }
-    case "foto":
-      return camera(`${base}/${d.fotos.length}`, "Tire foto do defeito, de perto", { desenho });
-    case "o_que_tem": {
-      const defeitos = item?.defeitos ?? [];
-      return {
-        tipo: "defeitos",
-        id: base,
-        titulo: defeitos.length ? "O que tem?" : "Fale o que tem",
-        sub: nome,
-        opcoes: defeitos,
-        fotos: fotosDoDefeito(d),
-        voltar: true,
-      };
-    }
-    case "falar":
-      return {
-        tipo: "falar",
-        id: base,
-        titulo: "Fale o que tem",
-        so_foto: fotosDoDefeito(d).length ? "MANDAR SÓ A FOTO" : "MANDAR ASSIM",
-        voltar: true,
-      };
-    case "consertou":
-      return pergunta(base, "Já consertou agora?", { desenho, destaque: d.texto });
-    case "noite":
-      return pergunta(base, "Vai rodar de noite ou na chuva hoje?", { desenho: "noite_chuva" });
-    case "piorou":
-      return pergunta(base, "Piorou?", {
-        desenho,
-        destaque: d.mesmo.texto,
-        dica: jaAvisado(d.mesmo, ctx.agora),
-      });
-    default:
-      return pergunta(base, d.mesmo ? "Dá para usar até consertar?" : "Dá para rodar assim?", {
-        desenho,
-      });
-  }
-}
+import { defeitoCurto, naoUse, SEM_COMPROVANTE, SEM_FOTO } from "./textos.js";
 
 /** O que muda de um número para o outro: a foto, o teclado e o que a IA procura. */
 const NUMEROS = {
@@ -147,22 +88,6 @@ function telaDaLeitura(chave, l, ctx, { id = chave, alerta }) {
   });
 }
 
-function telaParou(area, ctx, problemaId, botoes) {
-  const p = ctx.caminhao.problemas.find((x) => x.id === problemaId);
-  const titulo = naoUse(ctx.caminhao, area);
-  return {
-    tipo: "resultado",
-    id: `parou/${problemaId}`,
-    tom: "vermelho",
-    icone: "pare",
-    titulo,
-    linhas: p ? [defeitoCurto(p)] : [],
-    ligar: true,
-    problemas: [problemaId],
-    botoes,
-  };
-}
-
 const RECADOS = {
   sem_media: "A média sai na próxima vez que encher o tanque.",
   gestor_confere: "O gestor vai conferir os litros.",
@@ -187,7 +112,7 @@ function telaDoItem(r, passo, ctx, andamento) {
     desenho: item.chave,
     titulo: item.nome,
     dica: item.dica,
-    faixa: aberto ? defeitoCurto({ ...aberto, titulo: "Já avisado" }) : null,
+    faixa: aberto ? defeitoCurto({ ...aberto, titulo: "Já avisado", origem: null }) : null,
     botoes: [RUIM, BOM],
     voltar: true,
     progresso: andamento,
@@ -223,10 +148,7 @@ function telaDaMedia(r, ctx, andamento) {
 }
 
 function telaDoChecklist(r, ctx) {
-  if (r.parou) {
-    const area = itemDoModelo(ctx.modelo, r.parou.chave)?.area ?? "caminhao";
-    return telaParou(area, ctx, r.parou.problema_id, [SEGUIR]);
-  }
+  if (r.parou) return telaParou(r.parou, ctx);
   if (r.recado) return anotado(r.recado, RECADOS[r.recado]);
   const { passo } = passoAtual(r, ctx);
   const andamento = progresso(r, ctx);
@@ -327,14 +249,24 @@ function telaDoAviso(r, ctx) {
   };
 }
 
-/** A tela do trabalho em andamento. ctx: { modelo, caminhao (visto), pessoa, agora, online } */
-export function telaDoTrabalho(r, ctx) {
-  if (r.tipo === "checklist") return telaDoChecklist(r, ctx);
-  return r.tipo === "vistoria" ? telaDaVistoria(r, ctx) : telaDoAviso(r, ctx);
-}
+const TELA = {
+  checklist: telaDoChecklist,
+  vistoria: telaDaVistoria,
+  aviso: telaDoAviso,
+  guia: telaDoGuia,
+};
 
-/** A resposta em tela inteira. `parte`: motorista, operador, ou a área que acabou de parar. */
-export function telaDaResposta(visto, parte) {
+/** A tela do trabalho em andamento. ctx: { modelo, caminhao (visto), pessoa, agora, online } */
+export const telaDoTrabalho = (r, ctx) => TELA[r.tipo](r, ctx);
+
+/** Uma frase por área parada. A do munck já leva o cesto junto. */
+const oQueNaoUsar = (visto) =>
+  AREAS.filter((a) => visto.parado[a] && !(a === "cesto" && visto.parado.munck)).map((a) =>
+    naoUse(visto, a)
+  );
+
+/** A resposta em tela inteira. `parte`: motorista, operador, guia, ou a área parada. `ruins`: quantos no guia. */
+export function telaDaResposta(visto, parte, ruins = 0) {
   const linhasDe = (area) => oQueParou(visto, area).map(defeitoCurto);
   const pare = (area) => {
     const titulo = naoUse(visto, area);
@@ -350,23 +282,27 @@ export function telaDaResposta(visto, parte) {
       liberar: true,
     };
   };
-  if (parte === "escada" && visto.parado.escada) return pare("escada");
-  if ((parte === "operador" || parte === "munck") && visto.parado.munck) return pare("munck");
+  const certo = { tipo: "resultado", tom: "verde", icone: "certo", avisos: oQueNaoUsar(visto) };
+  if (parte === "guia")
+    return {
+      ...certo,
+      id: "resposta/guia",
+      tom: ruins ? "amarelo" : "verde",
+      titulo: "GUIA DO MÊS PRONTO",
+      linhas: ruins ? [ruins > 1 ? `${ruins} coisas ruins` : "1 coisa ruim"] : [],
+    };
+  const munck = parte === "operador" || parte === "munck";
+  if (munck && visto.parado.munck) return pare("munck");
+  // caminhão só com cesto: "pode usar o cesto" depende também do laudo dele
+  if ((parte === "cesto" || (munck && !visto.tem_munck)) && visto.parado.cesto)
+    return pare("cesto");
+  if ((parte === "escada" || parte === "escada_mao") && visto.parado[parte]) return pare(parte);
   const resposta = respostaDoCaminhao(visto);
   if (resposta === "nao_saia") return pare("caminhao");
-  const munck = parte === "operador" || parte === "munck";
-  const titulo = munck ? `PODE USAR O ${nomeDaArea(visto, "munck").toUpperCase()}` : "PODE SAIR";
-  const avisos = [
-    resposta === "sem_munck" && naoUse(visto, "munck"),
-    visto.parado.escada && naoUse(visto, "escada"),
-  ].filter(Boolean);
   return {
-    tipo: "resultado",
+    ...certo,
     id: `resposta/${resposta}`,
-    tom: "verde",
-    icone: "certo",
-    titulo,
+    titulo: munck ? `PODE USAR O ${nomeDaArea(visto, "munck").toUpperCase()}` : "PODE SAIR",
     linhas: [],
-    avisos,
   };
 }

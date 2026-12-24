@@ -1,5 +1,5 @@
-// Depois de "RUIM": uma pergunta por vez, até virar registro. Serve ao checklist e ao "Avisar defeito".
-import { impede, itemDoModelo } from "./modelo.js";
+// Depois de "RUIM": uma pergunta por vez, até virar registro. Serve ao checklist, ao "Avisar defeito" e ao guia do mês.
+import { impede, itemDoGuia, itemDoModelo } from "./modelo.js";
 
 const copia = ({
   id,
@@ -26,11 +26,14 @@ const copia = ({
 /**
  * `abertos`: os defeitos já avisados neste item, para perguntar "é este mesmo?" antes de abrir outro.
  * `foto`: a do toque em RUIM, { id, sha256, tirada_em } ou { motivo }. Num defeito novo ela já é a dele: não se pede outra.
+ * `guia_item`: o item do guia do mês. Se ele serve a mais de uma coisa ("Qual pneu?"), a `chave` só vem com a escolha.
  */
-export function novoDefeito({ origem, chave = null, abertos = [], foto = null }) {
+export function novoDefeito({ origem, chave = null, guia_item = null, abertos = [], foto = null }) {
   return {
     origem,
     chave,
+    guia_item,
+    qual: null, // o que ela escolheu: "Estepe"
     abertos: abertos.map(copia),
     mesmo: null,
     toque: foto,
@@ -58,10 +61,13 @@ const semFotoPor = (d) => d.sem_foto ?? (d.mesmo ? null : (d.toque?.motivo ?? nu
 
 const temFoto = (d) => (fotosDoDefeito(d).length > 0 || semFotoPor(d) !== null) && !d.mais_foto;
 
+const opcoesDoGuia = (d, modelo) => itemDoGuia(modelo, d.guia_item)?.qual?.opcoes;
+
 /** A pergunta de agora; null quando já dá para gravar. */
 export function etapaDoDefeito(d, modelo) {
   const item = d.chave ? itemDoModelo(modelo, d.chave) : null;
   const dependeDoTempo = item?.pergunta === "noite_ou_chuva";
+  if (!d.chave && opcoesDoGuia(d, modelo)) return "qual";
   if (!d.mesmo && d.abertos.length) return "mesmo";
   if (d.mesmo) {
     if (d.mesmo.parado) return null;
@@ -77,9 +83,9 @@ export function etapaDoDefeito(d, modelo) {
   if (d.texto === null && !d.audio) return "o_que_tem";
   if (d.origem === "checklist" && d.consertou === null) return "consertou";
   if (d.consertou) return null;
-  if (!d.chave && d.da === null) return "da_para_usar";
-  if (dependeDoTempo && d.noite === null) return "noite";
-  return null;
+  if (dependeDoTempo) return d.noite === null ? "noite" : null;
+  const naoPara = !d.chave || (d.origem === "guia" && !item?.para);
+  return naoPara && d.da === null ? "da_para_usar" : null;
 }
 
 const RESPOSTAS = {
@@ -89,6 +95,18 @@ const RESPOSTAS = {
   piorou: (_, sim) => ({ piorou: sim }),
   da_para_usar: (_, sim) => ({ da: sim }),
 };
+
+/** "Qual pneu?": a escolha diz a chave do defeito, e só o que está aberto nela interessa. */
+function escolherQual(d, rotulo, modelo) {
+  const opcao = opcoesDoGuia(d, modelo).find((o) => o.rotulo === rotulo);
+  return (
+    opcao && {
+      qual: rotulo,
+      chave: opcao.item,
+      abertos: d.abertos.filter((p) => p.item === opcao.item),
+    }
+  );
+}
 
 /** Devolve o defeito depois do toque; null quando "voltar" sai da primeira pergunta. */
 export function agirNoDefeito(d, acao, modelo) {
@@ -105,6 +123,7 @@ export function agirNoDefeito(d, acao, modelo) {
   else if (acao.tipo === "sem_foto" && etapa === "foto")
     novo = { sem_foto: fotosDoDefeito(d).length ? null : acao.motivo, mais_foto: false };
   else if (acao.tipo === "mais_foto" && fotosDoDefeito(d).length < 3) novo = { mais_foto: true };
+  else if (acao.tipo === "escolher" && etapa === "qual") novo = escolherQual(d, acao.valor, modelo);
   else if (acao.tipo === "escolher" && etapa === "o_que_tem") novo = { texto: acao.valor };
   else if (acao.tipo === "outra_coisa" && etapa === "o_que_tem") novo = { falando: true };
   else if (acao.tipo === "audio" && etapa === "falar")
@@ -135,15 +154,22 @@ function arquivosDoDefeito(d, ponto, novoId) {
 
 /**
  * Tocou em RUIM e largou no meio: vai o que já contou, porque calar seria pior. Sem responder "é este mesmo?", vale o que
- * já estava avisado.
+ * já estava avisado; sem responder "Qual pneu?", não, porque os avisados são os de todos os pneus.
  */
 export const largado = (d) => ({
   ...d,
-  mesmo: d.mesmo ?? d.abertos[0] ?? null,
+  mesmo: d.mesmo ?? (d.guia_item && !d.chave ? null : d.abertos[0]) ?? null,
   abertos: [],
   texto: d.texto ?? (d.audio ? null : NAO_DISSE),
 });
 export const NAO_DISSE = "Avisou e não disse o que é";
+
+/** No guia, vários itens têm a mesma chave do dia: a frase diz de qual se trata. Em "guia:10.05" o título já diz. */
+function textoDoDefeito(d, modelo) {
+  if (d.origem !== "guia" || d.chave?.startsWith("guia:")) return d.texto;
+  const nome = d.qual ?? itemDoGuia(modelo, d.guia_item)?.nome ?? "Guia do mês";
+  return `${nome}: ${d.texto ?? "Falou no áudio"}`;
+}
 
 /**
  * O defeito respondido vira: a resposta do item no checklist e, se for o caso, um registro que vai na hora.
@@ -199,8 +225,9 @@ export function fecharDefeito(
     ...(d.da !== null ? { da_para_usar: d.da } : {}),
     ...(d.noite !== null ? { noite_ou_chuva: d.noite } : {}),
   };
+  const texto = textoDoDefeito(d, modelo);
   const comum = {
-    texto: d.texto,
+    texto,
     ...respostas,
     modelo_versao: modelo.versao,
     feito_em: agora,
@@ -209,11 +236,17 @@ export function fecharDefeito(
   };
   const id = novoId();
   return {
-    item: { resposta: "problema", problema_id: id, texto: d.texto, ...respostas },
+    item: { resposta: "problema", problema_id: id, texto, ...respostas },
     registro: {
       id,
       tipo: "problema",
-      dados: { caminhao_id: caminhao.id, origem: d.origem, item: d.chave, ...comum },
+      dados: {
+        caminhao_id: caminhao.id,
+        origem: d.origem,
+        ...(d.guia_item ? { guia_item: d.guia_item } : {}),
+        item: d.chave,
+        ...comum,
+      },
     },
     parou: impede(item, respostas),
     foto_foi: Boolean(d.toque),

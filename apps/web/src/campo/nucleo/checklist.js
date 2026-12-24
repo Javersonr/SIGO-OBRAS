@@ -14,7 +14,6 @@ import { agirNaLeitura, leituraPronta, lerDaFoto, novaLeitura, reabrir } from ".
 import { itensDaParte, perguntaQuemOpera, temMunck } from "./modelo.js";
 import { conferirKm } from "./numeros.js";
 import { problemasDoItem } from "./situacao.js";
-import { diaBrasilia } from "./tempo.js";
 
 export const novoChecklist = ({ id, parte, caminhao, pessoa, agora }) => ({
   tipo: "checklist",
@@ -321,8 +320,6 @@ export function registroDoChecklist(r, ctx, resposta) {
     },
   };
 }
-
-export const passouDoDia = (r, agora) => diaBrasilia(r.inicio) !== diaBrasilia(agora);
 
 /** Ficou pela metade: vai como "não terminado", se a pessoa respondeu alguma coisa. Os registros, na ordem. */
 export function checklistPelaMetade(r, ctx) {

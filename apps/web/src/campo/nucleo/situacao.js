@@ -8,8 +8,9 @@ function problemaLocal(registro, modelo) {
   const item = d.item ? itemDoModelo(modelo, d.item) : null;
   return {
     id: registro.id,
+    origem: d.origem ?? null,
     item: d.item ?? "dano",
-    titulo: item?.aviso ?? "Outra coisa",
+    titulo: item?.aviso ?? item?.nome ?? "Outra coisa", // o do guia só tem nome
     texto: d.texto ?? null,
     area: item?.area ?? "caminhao",
     parado: impede(item, d),
@@ -23,6 +24,8 @@ function problemaLocal(registro, modelo) {
 }
 
 const mudar = (problemas, id, novo) => problemas.map((p) => (p.id === id ? { ...p, ...novo } : p));
+
+const mesmoMes = (a, b) => a?.slice(0, 7) === b.slice(0, 7);
 
 const RUINS = ["falta", "quebrada"];
 
@@ -72,6 +75,11 @@ function aplicar(caminhao, registro, { modelo, hoje }) {
     return { ...caminhao, problemas: [...caminhao.problemas, problemaLocal(registro, modelo)] };
   }
   if (registro.tipo === "vistoria") return aplicarVistoria(caminhao, registro, hoje);
+  if (registro.tipo === "guia") {
+    // vale o primeiro do mês
+    if (!d.terminado || caminhao.guia || !mesmoMes(diaBrasilia(d.inicio), hoje)) return caminhao;
+    return { ...caminhao, guia: { por: d.feito_por?.nome ?? null, em: d.fim } };
+  }
   if (registro.tipo === "registro" && d.tipo === "piorou") {
     const parado = d.da_para_usar === false ? { parado: true } : {};
     return {
@@ -121,12 +129,16 @@ function aplicar(caminhao, registro, { modelo, hoje }) {
   return caminhao;
 }
 
-/** `diaDaBase`: o dia em que a base foi baixada. O "feito hoje" de ontem não vale. */
+/** Tudo o que pode parar, na ordem em que a tela mostra. */
+export const AREAS = ["caminhao", "munck", "cesto", "escada", "escada_mao"];
+
+/** `diaDaBase`: o dia em que a base foi baixada. O "feito hoje" de ontem não vale, nem o guia do mês passado. */
 export function caminhaoVisto(caminhao, registros, { modelo, diaDaBase, hoje }) {
   let visto = {
     ...caminhao,
     problemas: caminhao.problemas ?? [],
     hoje: diaDaBase === hoje ? (caminhao.hoje ?? {}) : {},
+    guia: mesmoMes(diaDaBase, hoje) ? (caminhao.guia ?? null) : null,
   };
   const meus = new Set(visto.problemas.map((p) => p.id));
   for (const r of registros) {
@@ -139,10 +151,7 @@ export function caminhaoVisto(caminhao, registros, { modelo, diaDaBase, hoje }) 
     visto = aplicar(visto, r, { modelo, hoje });
   }
   const parado = (area) => visto.problemas.some((p) => p.parado && p.area === area);
-  return {
-    ...visto,
-    parado: { caminhao: parado("caminhao"), munck: parado("munck"), escada: parado("escada") },
-  };
+  return { ...visto, parado: Object.fromEntries(AREAS.map((area) => [area, parado(area)])) };
 }
 
 /** O que a tela responde no fim, e o que vai gravado no checklist. */
@@ -153,6 +162,10 @@ export function respostaDoCaminhao(visto) {
 
 export const oQueParou = (visto, area) =>
   visto.problemas.filter((p) => p.parado && p.area === area);
+
+/** Munck com defeito não se mexe até o conserto. O laudo ou a data vencida também para o munck, mas ele anda. */
+export const munckComDefeito = (visto) =>
+  oQueParou(visto, "munck").some((p) => p.origem !== "documento");
 
 /** O aviso que chegou atrasado, depois de alguém ter visto o item bom: devia impedir, e não impede. */
 const chegouTarde = (p) => Boolean(p.atrasado && p.para && !p.parado) && p.situacao === "decidir";

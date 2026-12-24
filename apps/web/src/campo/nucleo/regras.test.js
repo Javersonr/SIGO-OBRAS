@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { descreverAparelho, ehIphone, lerEndereco } from "./entrada.js";
 import { esperaDepoisDe, faltaEnviar, lerFalha, proximoArquivo, proximoLote } from "./fila.js";
-import { caminhoesDaPessoa, paradasDeHoje, tarefasDeHoje } from "./inicio.js";
+import { lugaresDoGuia, novoGuia } from "./guia.js";
+import { caminhoesDaPessoa, paradasDeHoje, proximaTarefa, tarefasDeHoje } from "./inicio.js";
 import { consumo, depoisDeAbastecer } from "./abastecimento.js";
-import { impede, itemDoModelo, perguntaQuemOpera, tarefasDaPessoa } from "./modelo.js";
+import { fazOGuia, impede, itemDoModelo, perguntaQuemOpera, tarefasDaPessoa } from "./modelo.js";
 import { comVirgula, conferirKm, kmTexto, litrosTexto, numeroDigitado } from "./numeros.js";
 import { caminhaoVisto } from "./situacao.js";
-import { diaBrasilia, diaCurto, horaCurta, quandoCurto } from "./tempo.js";
-import { caminhao, FERRAMENTAS, lerModelo, naEquipe, PESSOAS } from "./testes/passeio.js";
+import { telaLiberou } from "./telas-defeito.js";
+import { diaBrasilia, diaCurto, horaCurta, quandoCurto, ultimoDiaDoMes } from "./tempo.js";
+import { defeitoCurto } from "./textos.js";
+import { caminhao, FERRAMENTAS, lerGuia, lerModelo, naEquipe, PESSOAS } from "./testes/passeio.js";
 
 const modelo = lerModelo();
 const { ana, beto, caio } = PESSOAS;
@@ -180,11 +183,187 @@ describe("quem faz o quê", () => {
     const equipe = [naEquipe(ana, "dirige", "opera")];
     expect(tarefasDaPessoa(caminhao({ equipe }), ana.id)).toEqual(["motorista", "ferramentas"]);
   });
-  it("pergunta quem opera só a quem pode responder eu", () => {
+  it("pergunta quem opera a todos que podem conferir o munck", () => {
     const soDirige = [naEquipe(ana, "dirige"), naEquipe(beto, "opera")];
-    expect(perguntaQuemOpera(caminhao({ equipe: soDirige }), ana.id)).toBe(false);
+    expect(perguntaQuemOpera(caminhao({ equipe: soDirige }), ana.id)).toBe(true);
     expect(perguntaQuemOpera(caminhao({ equipe: soDirige.slice(0, 1) }), ana.id)).toBe(true);
     expect(perguntaQuemOpera(caminhao({ tem_munck: false, tem_cesto: false }), ana.id)).toBe(false);
+  });
+});
+
+describe("quem faz o quê, papel por papel", () => {
+  // com outra pessoa cadastrada como técnica na empresa, e sem ninguém cadastrado
+  const TODAS = "motorista ferramentas guia eu";
+  it.each([
+    [["dirige"], "motorista guia eu", "motorista guia eu"],
+    [["encarregado"], "motorista guia eu", TODAS],
+    [["opera"], "operador guia", "operador guia"],
+    [["dirige", "encarregado"], "motorista guia eu", TODAS],
+    [["dirige", "opera"], "motorista guia eu", "motorista guia eu"],
+    [["turma"], "", "ferramentas"],
+    [["eletricista"], "", "ferramentas"],
+    [["tecnico"], TODAS, TODAS],
+    [["engenheiro"], TODAS, TODAS],
+    [["supervisor"], TODAS, TODAS],
+    [["almoxarife"], "ferramentas", "ferramentas"],
+    [["turma", "almoxarife"], "ferramentas", "ferramentas"],
+    [[], "motorista operador guia eu", "motorista operador ferramentas guia eu"],
+  ])("%j: %s", (papeis, comTecnico, semNinguem) => {
+    const pode = (outros) => {
+      const equipe = [naEquipe(caio, "turma", "dirige"), ...outros];
+      const c = caminhao({
+        equipe: papeis.length ? [...equipe, naEquipe(ana, ...papeis)] : equipe,
+      });
+      return [
+        ...tarefasDaPessoa(c, ana.id),
+        fazOGuia(c, ana.id) && "guia",
+        perguntaQuemOpera(c, ana.id) && "eu",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    };
+    expect(pode([naEquipe(beto, "tecnico")])).toBe(comTecnico);
+    expect(pode([])).toBe(semNinguem);
+  });
+  it.each(["dirige", "encarregado", "tecnico", "engenheiro", "supervisor"])(
+    "%s disse que outra pessoa opera: o botão do munck volta para ele",
+    (papel) => {
+      const mudar = (opera_tambem) => ({
+        equipe: [naEquipe(ana, papel)],
+        hoje: { motorista: { por: ana.nome, em: "2026-03-02T10:00:00Z", opera_tambem } },
+      });
+      expect(tarefasDaPessoa(caminhao(mudar(false)), ana.id)).toContain("operador");
+      expect(tarefasDaPessoa(caminhao(mudar(true)), ana.id)).not.toContain("operador");
+      const semMunck = { tem_munck: false, tem_cesto: false };
+      const outro = caminhao({ ...mudar(false), ...semMunck });
+      expect(tarefasDaPessoa(outro, ana.id)).not.toContain("operador");
+      expect(perguntaQuemOpera(outro, ana.id)).toBe(false);
+    }
+  );
+  it("sem ninguém que confira o caminhão na lista, o guia é de todos", () => {
+    const equipe = [naEquipe(ana, "turma")];
+    expect(fazOGuia(caminhao({ equipe }), ana.id)).toBe(true);
+    expect(fazOGuia(caminhao({ equipe: [...equipe, naEquipe(beto, "dirige")] }), ana.id)).toBe(
+      false
+    );
+  });
+});
+
+describe("cartão do guia do mês", () => {
+  const guia = lerGuia();
+  const cartoes = (pessoa, agora, { mudar = {}, ...resto } = {}) => {
+    const visto = caminhaoVisto(caminhao(mudar), [], {
+      modelo: { ...modelo, guia },
+      diaDaBase: diaBrasilia(agora),
+      hoje: diaBrasilia(agora),
+    });
+    return tarefasDeHoje({
+      visto,
+      caminhoes: [visto],
+      ferramentas: FERRAMENTAS,
+      guia,
+      pessoa,
+      rascunhos: [],
+      agora,
+      ...resto,
+    });
+  };
+  const doGuia = (...a) => cartoes(...a).at(-1);
+  const feito = { por: ana.nome, em: "2026-03-02T10:00:00Z", opera_tambem: true };
+
+  it("vem depois das tarefas do dia, e só com os guias ligados", () => {
+    const agora = "2026-03-10T12:00:00Z";
+    expect(cartoes(ana, agora).map((t) => t.tarefa)).toEqual(["motorista", "guia"]);
+    expect(cartoes(caio, agora).map((t) => t.tarefa)).toEqual(["ferramentas", "minhas"]);
+    expect(cartoes(ana, agora, { guia: null }).map((t) => t.tarefa)).toEqual(["motorista"]);
+  });
+  it("só chama perto do fim do mês, ou se já começou", () => {
+    const proxima = (agora, mais) =>
+      proximaTarefa(cartoes(ana, agora, { mudar: { hoje: { motorista: feito } }, ...mais }))
+        ?.tarefa;
+    expect(doGuia(ana, "2026-03-10T12:00:00Z")).toMatchObject({
+      estado: "fazer",
+      falta: "Até o dia 31",
+    });
+    expect(proxima("2026-03-23T12:00:00Z")).toBeUndefined();
+    expect(proxima("2026-03-24T12:00:00Z")).toBe("guia");
+    const agora = "2026-03-10T12:00:00Z";
+    const r = novoGuia({ id: "g", caminhao: caminhao(), pessoa: ana, agora });
+    expect(proxima(agora, { rascunhos: [r] })).toBe("guia");
+    expect(proximaTarefa(cartoes(ana, "2026-03-31T12:00:00Z")).tarefa).toBe("motorista"); // o do dia vem antes
+  });
+  it("começou: diz quantos faltam; o de outra pessoa não conta", () => {
+    const agora = "2026-03-10T12:00:00Z";
+    const r = novoGuia({ id: "g", caminhao: caminhao(), pessoa: ana, agora });
+    const rascunhos = [{ ...r, itens: { 10.05: { resposta: "conforme", em: agora } } }];
+    expect(doGuia(ana, agora, { rascunhos })).toMatchObject({
+      estado: "continuar",
+      falta: "Faltam 78",
+    });
+    expect(doGuia(beto, agora, { rascunhos }).estado).toBe("fazer");
+  });
+  it("só falta o que pede para mexer no munck com defeito: não chama, e volta quando consertar", () => {
+    const agora = "2026-03-30T12:00:00Z";
+    const itens = lugaresDoGuia({ modelo: { guia }, caminhao: caminhao() }).flatMap((l) => l.itens);
+    const respondidos = itens
+      .filter((i) => !i.mexe)
+      .map((i) => [i.chave, { resposta: "conforme", em: agora }]);
+    const r = novoGuia({ id: "g", caminhao: caminhao(), pessoa: ana, agora });
+    const rascunhos = [{ ...r, itens: Object.fromEntries(respondidos) }];
+    const oleo = { id: "p", area: "munck", parado: true, situacao: "decidir" };
+    const hoje = { motorista: feito };
+    const parado = { mudar: { hoje, problemas: [oleo] }, rascunhos };
+    expect(doGuia(ana, agora, parado)).toMatchObject({
+      estado: "esperar",
+      falta: "Depois do conserto",
+    });
+    expect(proximaTarefa(cartoes(ana, agora, parado))).toBeUndefined();
+    const consertado = { mudar: { hoje }, rascunhos };
+    expect(doGuia(ana, agora, consertado)).toMatchObject({
+      estado: "continuar",
+      falta: "Faltam 21",
+    });
+    expect(proximaTarefa(cartoes(ana, agora, consertado)).tarefa).toBe("guia");
+  });
+  it("feito por um, está feito para todos, até virar o mês", () => {
+    const mudar = { guia: { por: "Pedro Souza", em: "2026-03-12T10:00:00Z" } };
+    const r = novoGuia({ id: "g", caminhao: caminhao(), pessoa: ana, agora: "2026-03-02T12:00Z" });
+    expect(doGuia(ana, "2026-03-20T12:00:00Z", { mudar, rascunhos: [r] })).toMatchObject({
+      estado: "feito",
+      detalhe: "Feito dia 12 por Pedro",
+    });
+    expect(
+      doGuia({ ...ana, nome: "Pedro Souza" }, "2026-03-20T12:00:00Z", { mudar })
+    ).toMatchObject({ detalhe: "Feito dia 12" });
+    const visto = caminhaoVisto(caminhao(mudar), [], {
+      modelo,
+      diaDaBase: "2026-03-31",
+      hoje: "2026-04-01",
+    });
+    expect(visto.guia).toBeNull();
+  });
+  it("sabe onde o mês acaba", () => {
+    expect(["2026-02-10", "2028-02-10", "2026-12-23", "2026-04-01"].map(ultimoDiaDoMes)).toEqual([
+      28, 29, 31, 30,
+    ]);
+  });
+});
+
+describe("o gestor liberou por telefone", () => {
+  const botoes = (p) => telaLiberou(p, "Paulo").botoes.map((b) => [b.rotulo, b.acao.tipo]);
+  const p = { id: "1", titulo: "Freio", texto: "Não segura" };
+  it("de um defeito, ele diz se não é defeito ou se já consertou", () => {
+    expect(telaLiberou(p, "Paulo")).toMatchObject({
+      titulo: "O que Paulo disse?",
+      destaque: "Freio: Não segura",
+    });
+    expect(botoes({ ...p, origem: "guia" })).toEqual([
+      ["NÃO É DEFEITO", "nao_defeito"],
+      ["JÁ CONSERTOU", "consertado"],
+    ]);
+  });
+  it("de laudo ou data, só se já está em dia", () => {
+    expect(botoes({ ...p, origem: "documento" })).toEqual([["JÁ ESTÁ EM DIA", "consertado"]]);
   });
 });
 
@@ -289,6 +468,80 @@ describe("tela de início", () => {
     const visto = caminhaoVisto(base, [], { modelo, diaDaBase: "2026-03-01", hoje });
     expect(visto.hoje).toEqual({});
   });
+});
+
+describe("a frase do defeito", () => {
+  it.each([
+    ["Pneu da frente, lado do motorista", "Careca", "Pneu da frente, lado do motorista: Careca"],
+    [
+      "Pneus de trás, lado do passageiro",
+      "De trás, lado do passageiro: Arame aparecendo",
+      "Pneus de trás, lado do passageiro: Arame aparecendo",
+    ],
+    [
+      "Freio de pé e de mão",
+      "Freio de pé e de mão: Não segura",
+      "Freio de pé e de mão: Não segura",
+    ],
+    [
+      "Freio de pé e de mão",
+      "Óleo de freio: Está baixo",
+      "Freio de pé e de mão: Óleo de freio: Está baixo",
+    ],
+    ["Laudo do munck", "Falta o laudo", "Laudo do munck: Falta o laudo"],
+    [
+      "Laudo do munck",
+      "Não traz: Válvula de alívio, Limitador de carga",
+      "Laudo do munck: Faltam testes",
+    ],
+    ["Outra coisa", null, "Outra coisa"],
+  ])("%s | %s", (titulo, texto, frase) => {
+    expect(defeitoCurto({ titulo, texto })).toBe(frase);
+  });
+
+  it("o do guia já vem com o nome dele, mais certeiro que o do checklist: não diz os dois", () => {
+    const doGuia = (p) => defeitoCurto({ origem: "guia", ...p });
+    const solda = {
+      titulo: "Braço, lança, torre e cesto",
+      texto: "Soldas do munck: Trinca na solda",
+      item: "munck_estrutura",
+    };
+    expect(doGuia(solda)).toBe("Soldas do munck: Trinca na solda");
+    expect(defeitoCurto({ ...solda, origem: "checklist" })).toBe(
+      "Braço, lança, torre e cesto: Soldas do munck: Trinca na solda"
+    );
+    // o que só existe no guia não traz o nome no texto
+    const banco = { titulo: "Estado dos bancos", texto: "Rasgado", item: "guia:16.25" };
+    expect(doGuia(banco)).toBe("Estado dos bancos: Rasgado");
+    // "De trás, lado do passageiro" sozinho não diz que é o pneu
+    const pneu = {
+      titulo: "Pneus de trás, lado do passageiro",
+      texto: "De trás, lado do passageiro: Arame aparecendo",
+      item: "pneu_tras_passageiro",
+    };
+    expect(doGuia(pneu)).toBe("Pneus de trás, lado do passageiro: Arame aparecendo");
+  });
+});
+
+it("com mais de dois defeitos, só o nome do que parou: a tarefa do dia tem de aparecer", () => {
+  const parar = (...areas) => {
+    const problemas = areas.map((area, i) => ({
+      id: `${area}${i}`,
+      titulo: "Laudo",
+      texto: "Falta o laudo",
+      area,
+      parado: true,
+    }));
+    const parado = Object.fromEntries(areas.map((area) => [area, true]));
+    return paradasDeHoje({ ...caminhao(), problemas, parado }).map((p) => p.linhas);
+  };
+  const laudo = "Laudo: Falta o laudo";
+  expect(parar("munck", "cesto")).toEqual([[laudo], [laudo]]);
+  expect(parar("munck", "munck")).toEqual([[laudo, laudo]]);
+  expect(parar("munck", "cesto", "escada")).toEqual([[], [], []]);
+  // conta os defeitos, e não as partes: no guia, dois ou três no munck são comuns
+  expect(parar("munck", "munck", "caminhao")).toEqual([[], []]);
+  expect(parar("munck", "munck", "munck")).toEqual([[]]);
 });
 
 describe("fila de envio", () => {

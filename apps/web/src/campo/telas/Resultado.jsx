@@ -3,7 +3,8 @@ import React, { useEffect, useState } from "react";
 import { vistoDe } from "../dados/loja.js";
 import { faltaEnviar } from "../nucleo/fila.js";
 import { telaDaResposta } from "../nucleo/telas.js";
-import { defeitoCurto, primeiroNome } from "../nucleo/textos.js";
+import { telaLiberou } from "../nucleo/telas-defeito.js";
+import { primeiroNome } from "../nucleo/textos.js";
 import Desenho from "../desenhos/Desenho.jsx";
 import { Botao, BotaoPequeno, Dupla, Topo, usePagina } from "../pecas/base.jsx";
 import Icone from "../pecas/Icone.jsx";
@@ -59,6 +60,15 @@ export function Resultado({ tela, aoVoltar, botoes, guardado = false }) {
   useEffect(() => {
     if (tela.tom === "vermelho") navigator.vibrate?.([200, 100, 200]);
   }, [tela.id, tela.tom]);
+  // o que não pode ser usado tem de caber sem rolar
+  const avisos = tela.avisos?.length ?? 0;
+  const cheia = tela.ligar || avisos > 1;
+  const lotada = avisos > 2;
+  const faixa = lotada
+    ? "mt-3 py-1 text-[20px]"
+    : avisos > 1
+      ? "mt-4 py-2 text-[24px]"
+      : "mt-4 py-3 text-[26px]";
   const aviso = tela.ligar ? situacaoDoAviso(estado, tela.problemas) : espera && GUARDADO;
   return (
     <main className={`h-tela flex flex-col ${TOM[tela.tom]}`}>
@@ -69,30 +79,41 @@ export function Resultado({ tela, aoVoltar, botoes, guardado = false }) {
             {tela.desenho ? (
               <Desenho nome={tela.desenho} className="mx-auto w-[60%] rounded-2xl bg-white" />
             ) : (
-              <Icone
-                nome={tela.icone}
-                className={`mx-auto ${tela.ligar ? "h-20 w-20" : "h-32 w-32"}`}
-              />
+              !lotada && (
+                <Icone
+                  nome={tela.icone}
+                  className={`mx-auto ${cheia ? "h-12 w-12 min-[360px]:h-20 min-[360px]:w-20" : "h-32 w-32"}`}
+                />
+              )
             )}
             <h1
-              className={`mt-2 text-balance font-black leading-none ${tela.titulo.length > 18 ? "text-[34px]" : "text-[42px]"}`}
+              className={`mt-2 text-balance font-black leading-none ${tela.titulo.length > 17 ? "text-[28px] min-[360px]:text-[34px]" : "text-[42px]"}`}
             >
               {tela.titulo}
             </h1>
             {tela.linhas.map((l) => (
-              <p key={l} className="mt-3 text-balance text-[25px] font-bold leading-tight">
+              <p
+                key={l}
+                className={`text-balance text-[25px] font-bold leading-tight ${avisos > 1 ? "mt-1" : "mt-3"}`}
+              >
                 {l}
               </p>
             ))}
             {tela.avisos?.map((a) => (
               <p
                 key={a}
-                className="mt-4 rounded-2xl bg-ruim px-3 py-3 text-[26px] font-black leading-tight text-white ring-4 ring-white"
+                className={`text-balance rounded-2xl bg-ruim px-3 font-black leading-tight text-white ring-4 ring-white ${faixa}`}
               >
                 {a}
               </p>
             ))}
-            {aviso && <p className="mt-4 text-[19px] font-semibold leading-snug">{aviso}</p>}
+            {aviso && (
+              <p
+                className={`font-semibold leading-snug ${avisos > 1 ? "mt-2 text-[17px]" : "mt-4 text-[19px]"}`}
+              >
+                {aviso}
+              </p>
+            )}
           </div>
         </div>
         <footer className="rodape shrink-0 space-y-3 px-3 pt-2">
@@ -127,7 +148,7 @@ export function Resposta({ rota }) {
   const { loja, estado, agora } = usePagina();
   const [liberando, setLiberando] = useState(false);
   const visto = vistoDe(estado, rota.caminhao_id, agora);
-  const tela = visto && telaDaResposta(visto, rota.parte);
+  const tela = visto && telaDaResposta(visto, rota.parte, rota.ruins);
   const parado = tela?.tom === "vermelho";
   const inicio = () => loja.irPara({ nome: "inicio" });
   // já falhou uma vez: tentar de novo por trás não faz a frase sumir e voltar
@@ -174,7 +195,13 @@ export function Resposta({ rota }) {
             <BotaoPequeno rotulo="Voltar ao início" aoTocar={inicio} />
           </>
         ) : (
-          <Botao deitado icone="certo" cor="branco" rotulo="PRONTO" aoTocar={inicio} />
+          <Botao
+            deitado
+            icone="certo"
+            cor={tela.tom === "amarelo" ? "escuro" : "branco"}
+            rotulo="PRONTO"
+            aoTocar={inicio}
+          />
         )
       }
     />
@@ -227,22 +254,7 @@ function Liberar({ rota, problemas, aoSair }) {
   return (
     <Pergunta
       key={p.id}
-      tela={{
-        id: `liberar/${p.id}`,
-        titulo: `O que ${nome} disse?`,
-        desenho: "ligou",
-        destaque: defeitoCurto(p),
-        voltar: true,
-        botoes: [
-          {
-            acao: { tipo: "nao_defeito" },
-            rotulo: "NÃO É DEFEITO",
-            icone: "polegar_cima",
-            cor: "claro",
-          },
-          { acao: { tipo: "consertado" }, rotulo: "JÁ CONSERTOU", icone: "certo", cor: "escuro" },
-        ],
-      }}
+      tela={telaLiberou(p, nome)}
       tocar={(acao) => (acao.tipo === "voltar" ? aoSair() : responder(acao.tipo))}
       extra={<BotaoPequeno rotulo="Ele não liberou este" aoTocar={() => responder(null)} />}
     />

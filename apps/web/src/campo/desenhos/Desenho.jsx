@@ -3,11 +3,20 @@ import { cabine } from "./cabine";
 import { caminhao } from "./caminhao";
 import { ferramentas } from "./ferramentas";
 import { CLARO, TRACO } from "./formas";
+import { guia } from "./guia";
 import { instalar } from "./instalar";
 import { munck } from "./munck";
 import { perguntas } from "./perguntas";
 
-const DESENHOS = { ...caminhao, ...cabine, ...munck, ...ferramentas, ...perguntas, ...instalar };
+const DESENHOS = {
+  ...caminhao,
+  ...cabine,
+  ...munck,
+  ...ferramentas,
+  ...perguntas,
+  ...instalar,
+  ...guia,
+};
 
 /** Todos os nomes que têm desenho. */
 export const NOMES = Object.keys(DESENHOS);

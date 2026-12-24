@@ -19,6 +19,13 @@ const versoes = readdirSync(MIGRACOES)
   )
   .map((sql) => JSON.parse(sql.split("$json$")[1]).map((i) => i.chave));
 
+/** Os dos guias do mês, na 0199: um por item que a pessoa responde e um por lugar. */
+const sqlDosGuias = readFileSync(new URL("0199_campo_guias.sql", MIGRACOES), "utf8");
+const dosGuias = ["$lugares$", "$json$"]
+  .flatMap((marca) => JSON.parse(sqlDosGuias.split(marca)[1]))
+  .flatMap((i) => [i.desenho, ...(i.qual?.opcoes ?? []).map((o) => o.item)])
+  .filter(Boolean);
+
 /** Os nomes escritos no código das telas: desenho: "x", desenho="x" e <Desenho nome="x" />. */
 const nasTelas = readdirSync(CAMPO, { recursive: true })
   .filter((arquivo) => /\.jsx?$/.test(arquivo) && !/^desenhos|test/.test(arquivo))
@@ -31,6 +38,7 @@ const DAS_TELAS = [
   "inicio:munck",
   "inicio:ferramentas",
   "inicio:minhas",
+  "inicio:guia",
   "inicio:defeito",
   "instalar:android",
   "instalar:iphone1",
@@ -63,13 +71,19 @@ describe("desenhos do campo", () => {
     for (const itens of versoes) expect(semDesenho(itens)).toEqual([]);
   });
 
+  it("todo item e todo lugar dos guias do mês tem desenho", () => {
+    expect(dosGuias.length).toBeGreaterThan(83);
+    expect(semDesenho(dosGuias)).toEqual([]);
+  });
+
   it("nenhuma tela pede desenho que não existe", () => {
     expect(nasTelas).toContain("inicio:caminhao"); // a busca ainda acha os nomes
     expect(semDesenho(nasTelas)).toEqual([]);
   });
 
   it("as outras telas têm os desenhos delas, e não sobra nome sem uso", () => {
-    expect([...NOMES].sort()).toEqual([...new Set([...versoes.flat(), ...DAS_TELAS])].sort());
+    const usados = new Set([...versoes.flat(), ...dosGuias, ...DAS_TELAS]);
+    expect([...NOMES].sort()).toEqual([...usados].sort());
   });
 
   it("nome desconhecido vira outra coisa", () => {
@@ -106,11 +120,11 @@ describe("desenhos do campo", () => {
     }
   );
 
-  it("cabem em 25 KB comprimidos, já contando os comentários", () => {
+  it("cabem em 32 KB comprimidos, já contando os comentários", () => {
     const pasta = new URL("./", import.meta.url);
     const fontes = readdirSync(pasta).filter((arquivo) => arquivo.endsWith(".jsx"));
     const tudo = fontes.map((arquivo) => readFileSync(new URL(arquivo, pasta), "utf8")).join("");
-    expect(gzipSync(tudo).length).toBeLessThan(25 * 1024);
+    expect(gzipSync(tudo).length).toBeLessThan(32 * 1024);
   });
 
   it("o lado do motorista aponta para a esquerda, e o do passageiro é o espelho", () => {

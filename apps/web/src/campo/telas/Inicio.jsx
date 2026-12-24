@@ -3,63 +3,35 @@ import React, { useEffect, useState } from "react";
 import { caminhaoAgora, pessoaDe, todosVistos, vistoDe } from "../dados/loja.js";
 import { faltaBaixar } from "../dados/referencias.js";
 import { faltaEnviar } from "../nucleo/fila.js";
-import { paradasDeHoje, tarefasDeHoje } from "../nucleo/inicio.js";
+import { paradasDeHoje, proximaTarefa, tarefasDeHoje } from "../nucleo/inicio.js";
 import { NAO, SIM } from "../nucleo/telas-base.js";
 import { primeiroNome } from "../nucleo/textos.js";
-import Desenho from "../desenhos/Desenho.jsx";
 import { Botao, Topo, usePagina, useToque } from "../pecas/base.jsx";
+import { Cartao } from "../pecas/cartao.jsx";
 import Icone from "../pecas/Icone.jsx";
-import { Pergunta } from "./Pergunta.jsx";
+import { Pergunta, Recado } from "./Pergunta.jsx";
 
-function Cartao({ desenho, rotulo, detalhe, feito, forte, aoTocar }) {
-  const tocar = useToque(aoTocar);
-  return (
-    <button
-      type="button"
-      onClick={tocar}
-      className={`flex min-h-[104px] w-full items-center gap-3 rounded-2xl border-4 p-2 text-left ${forte ? "border-tinta bg-tinta text-white active:bg-slate-700" : "border-slate-300 bg-white active:bg-slate-200"}`}
-    >
-      <span className="relative w-[84px] shrink-0 min-[360px]:w-[112px]">
-        <Desenho nome={desenho} className="w-full rounded-xl bg-white" />
-        {feito && (
-          <span className="absolute -bottom-1 -right-1 rounded-full border-4 border-white bg-bom p-1 text-white">
-            <Icone nome="certo" className="h-8 w-8" />
-          </span>
-        )}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-balance text-[20px] font-extrabold leading-tight min-[360px]:text-[22px]">
-          {rotulo}
-        </span>
-        {detalhe && (
-          <span
-            className={`block text-[18px] font-semibold ${forte ? "text-amber-300" : "text-bom"}`}
-          >
-            {detalhe}
-          </span>
-        )}
-      </span>
-    </button>
-  );
-}
-
+/** Só com o nome (são muitas), a faixa é baixa. */
 function Parado({ parada, aoTocar }) {
+  const baixa = !parada.linhas.length;
   return (
     <button
       type="button"
       onClick={useToque(aoTocar)}
-      className="flex w-full items-center gap-3 rounded-2xl bg-ruim p-3 text-left text-white active:bg-red-900"
+      className={`flex w-full items-center rounded-2xl bg-ruim text-left text-white active:bg-red-900 ${baixa ? "min-h-[56px] shrink-0 gap-2 px-3 py-1" : "gap-3 p-3"}`}
     >
-      <Icone nome="pare" className="h-14 w-14 shrink-0" />
+      <Icone nome="pare" className={`shrink-0 ${baixa ? "h-9 w-9" : "h-14 w-14"}`} />
       <span className="min-w-0 flex-1">
-        <span className="block text-[25px] font-black leading-tight">{parada.titulo}</span>
+        <span className={`block font-black leading-tight ${baixa ? "text-[20px]" : "text-[25px]"}`}>
+          {parada.titulo}
+        </span>
         {parada.linhas.map((l) => (
           <span key={l} className="block text-[19px] font-semibold leading-tight">
             {l}
           </span>
         ))}
       </span>
-      <Icone nome="telefone" className="h-10 w-10 shrink-0" />
+      <Icone nome="telefone" className={`shrink-0 ${baixa ? "h-7 w-7" : "h-10 w-10"}`} />
     </button>
   );
 }
@@ -106,13 +78,23 @@ export function Inicio({ rota, instalar }) {
     visto,
     caminhoes: todosVistos(estado, agora),
     ferramentas: estado.base.ferramentas,
+    guia: estado.base.guia,
     pessoa,
     rascunhos: estado.rascunhos,
+    agora,
   });
   const paradas = paradasDeHoje(visto);
-  const proxima = tarefas.find((t) => t.estado !== "feito");
+  const proxima = proximaTarefa(tarefas);
   const variosCaminhoes = estado.base.caminhoes.length > 1;
 
+  // o guia do mês é um só: feito, não recomeça
+  if (deNovo?.tarefa === "guia")
+    return (
+      <Recado
+        tela={{ titulo: deNovo.rotulo, texto: deNovo.detalhe }}
+        tocar={() => setDeNovo(null)}
+      />
+    );
   if (deNovo)
     return (
       <Pergunta
@@ -171,6 +153,7 @@ export function Inicio({ rota, instalar }) {
             desenho={t.desenho}
             rotulo={t.rotulo}
             detalhe={t.estado === "continuar" ? "CONTINUAR" : t.detalhe}
+            falta={t.falta}
             feito={t.estado === "feito"}
             forte={t === proxima}
             aoTocar={() => (t.estado === "feito" ? setDeNovo(t) : loja.comecar(t.tarefa))}

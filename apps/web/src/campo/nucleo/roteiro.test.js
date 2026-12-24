@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { telaDaResposta, telaDoTrabalho } from "./telas.js";
+import { munckComDefeito } from "./situacao.js";
 import { agir, arquivosDoRascunho, fecharPelaMetade } from "./trabalho.js";
 import { passos } from "./checklist.js";
 import {
@@ -7,6 +8,7 @@ import {
   celular,
   comecarNo,
   FERRAMENTAS,
+  lerGuia,
   lerModelo,
   passear,
   PESSOAS,
@@ -1165,6 +1167,7 @@ describe("andando ao acaso", () => {
     "falar",
     "foto",
     "lendo",
+    "lista",
     "numeros",
     "olhar",
     "pergunta",
@@ -1173,10 +1176,16 @@ describe("andando ao acaso", () => {
     "recado",
     "resultado",
   ];
-  const defeitoDaTela = (tela, rascunho) => {
+  const MEXE = new Set(
+    lerGuia()
+      .itens.filter((i) => i.mexe)
+      .map((i) => `guia/${i.chave}`)
+  );
+  const defeitoDaTela = (tela, rascunho, visto) => {
     if (!TIPOS.includes(tela.tipo)) return "tipo desconhecido";
     if ((tela.botoes?.length ?? 0) > 2) return "mais de dois botões";
     if (!tela.titulo) return "sem título";
+    if (MEXE.has(tela.id) && munckComDefeito(visto)) return "manda mexer no munck com defeito";
     if (JSON.stringify(rascunho) !== JSON.stringify(structuredClone(rascunho))) return "não guarda";
     return null;
   };
@@ -1184,7 +1193,9 @@ describe("andando ao acaso", () => {
   /** O que há de errado nos registros de um celular, sem depender do servidor. */
   const defeitosDosRegistros = (registros) => {
     const ids = new Set(registros.map((x) => x.id));
-    const problemas = new Set(registros.filter((x) => x.tipo !== "checklist").map((x) => x.id));
+    const problemas = new Set(
+      registros.filter((x) => !["checklist", "guia"].includes(x.tipo)).map((x) => x.id)
+    );
     const erros = ids.size === registros.length ? [] : ["id repetido"];
     for (const { tipo, dados } of registros) {
       for (const a of dados.arquivos ?? [])
@@ -1197,6 +1208,12 @@ describe("andando ao acaso", () => {
         if (i.resposta === "problema" && !problemas.has(i.problema_id))
           erros.push("item sem defeito");
       }
+      for (const i of tipo === "guia" ? dados.itens : []) {
+        if (!["conforme", "nao_conforme", "nao_se_aplica"].includes(i.resposta))
+          erros.push(`${i.chave} sem resposta`);
+        if (i.resposta === "nao_conforme" && !problemas.has(i.problema_id))
+          erros.push("item do guia sem defeito");
+      }
     }
     return erros;
   };
@@ -1205,6 +1222,7 @@ describe("andando ao acaso", () => {
     const vistas = new Set();
     const erros = [];
     let terminou = 0;
+    let esperou = 0;
     const falta = () => TIPOS.some((t) => !vistas.has(t));
     // as telas raras só saem no sorteio de vez em quando: anda até ter passado por todas
     for (let semente = 1; semente <= 24 || (falta() && semente <= 200); semente += 1) {
@@ -1216,9 +1234,10 @@ describe("andando ao acaso", () => {
         tem_escada: semente % 5 !== 0,
         tem_banheiro: semente % 2 === 0,
         tem_tacografo: semente % 3 !== 0,
+        tem_cabine: semente % 2 !== 0,
       });
       const cel = celular({
-        modelo,
+        modelo: { ...modelo, guia: lerGuia([PESSOAS.beto]) },
         base,
         pessoa,
         agora: AGORA,
@@ -1226,13 +1245,16 @@ describe("andando ao acaso", () => {
         aleatorio,
       });
       const tarefas = ["motorista", "operador", "ferramentas", "minhas", "aviso", "motorista"];
+      if (semente <= 24) tarefas.push("guia");
       for (const tarefa of tarefas) {
         if (tarefa === "operador" && !base.tem_munck && !base.tem_cesto) continue;
         const { fim } = passear(cel, comecarNo(cel, tarefa, { pessoa }), {
           aleatorio,
+          limite: 1500,
           olhar: (tela, rascunho) => {
             vistas.add(tela.tipo);
-            const defeito = defeitoDaTela(tela, rascunho);
+            const defeito = defeitoDaTela(tela, rascunho, cel.visto());
+            if (tela.id === "guia/espera") esperou += 1;
             if (defeito) erros.push(`${semente}/${tarefa}/${tela.id}: ${defeito}`);
           },
         });
@@ -1244,6 +1266,7 @@ describe("andando ao acaso", () => {
     expect(erros.slice(0, 10)).toEqual([]);
     expect([...vistas].sort()).toEqual(TIPOS);
     expect(terminou).toBeGreaterThan(60);
+    expect(esperou).toBeGreaterThan(0);
   }, 30_000);
 });
 

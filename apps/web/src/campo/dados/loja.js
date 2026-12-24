@@ -2,6 +2,7 @@
 // Não sabe de React nem de navegador: quem cria passa o banco, o servidor e o relógio.
 import { rascunhoDa } from "../nucleo/inicio.js";
 import { registroDoChecklist } from "../nucleo/checklist.js";
+import { soltarDefeito } from "../nucleo/guia.js";
 import { equipeInteira, reconhecer } from "../nucleo/pessoa.js";
 import { caminhaoVisto, respostaDoCaminhao } from "../nucleo/situacao.js";
 import { diaBrasilia } from "../nucleo/tempo.js";
@@ -10,7 +11,9 @@ import {
   arquivosDoRascunho,
   comecar as comecarTrabalho,
   fecharPelaMetade,
-  passouDoDia,
+  largouRuim,
+  passouDoPrazo,
+  retomar,
 } from "../nucleo/trabalho.js";
 import { esperaDepoisDe } from "../nucleo/fila.js";
 import { ferramentasDa } from "../nucleo/vistoria.js";
@@ -49,13 +52,16 @@ export const linkDe = (e) =>
 /** Quem está com o celular hoje. `id` nulo: não está na lista, vai pelo nome e pelo CPF que digitou. */
 export const pessoaDe = (e, agora) => (e.quem?.dia === diaBrasilia(agora) ? e.quem.pessoa : null);
 
+/** O modelo dos guias, quando estão ligados, vai junto com o do checklist: um defeito pode ser de qualquer um dos dois. */
+const modeloDe = ({ modelo, guia }) => ({ ...modelo, guia });
+
 export function vistoDe(e, caminhaoId, agora) {
   const c = e.base?.caminhoes?.find((x) => x.id === caminhaoId);
   if (!c) return null;
   return caminhaoVisto(
     c,
     e.fila.filter((f) => !f.recusado).map((f) => f.registro),
-    { modelo: e.base.modelo, diaDaBase: c.dia, hoje: diaBrasilia(agora) }
+    { modelo: modeloDe(e.base), diaDaBase: c.dia, hoje: diaBrasilia(agora) }
   );
 }
 
@@ -75,9 +81,10 @@ export function contextoDe(e, r, { agora, novoId, online }) {
   const { ferramentas } = e.base;
   const vistoria = r.tipo === "vistoria";
   if (vistoria && !ferramentasDa(r.de, { ferramentas, caminhao }).length) return null;
+  if (r.tipo === "guia" && !e.base.guia) return null; // o escritório desligou os guias
   return {
     ...(vistoria ? { ferramentas, caminhoes: todosVistos(e, agora) } : {}),
-    modelo: e.base.modelo,
+    modelo: modeloDe(e.base),
     caminhao,
     pessoa: r.feito_por,
     agora: new Date(agora).toISOString(),
@@ -187,9 +194,23 @@ export function criarLoja({
     await recarregar(ids.includes(estado.rota.id) ? { rota: INICIO } : {});
   }
 
-  /** O que ficou de ontem vai como "não terminado", e a foto que ninguém usa sai do celular. */
+  /** O gestor fica sabendo do que apareceu no guia, mesmo que a pessoa não volte a ele. */
+  async function soltarLargados() {
+    for (const r of estado.rascunhos.filter((x) => largouRuim(x, agora()) && ctx(x))) {
+      const { r: rascunho, registros, feito } = soltarDefeito(r, ctx(r));
+      const meta = estado.aberto === r.id ? { aberto: null } : {};
+      await banco.gravarToque({
+        ...(feito ? { apagar: [r.id], meta } : { rascunho }),
+        registros: comSegredo(registros),
+      });
+      await recarregar(feito && estado.rota.id === r.id ? { rota: INICIO } : {});
+    }
+  }
+
+  /** O que passou do prazo vai como "não terminado", e a foto que ninguém usa sai do celular. */
   async function virarODia() {
-    await fecharRascunhos((r) => passouDoDia(r, agora()));
+    await fecharRascunhos((r) => passouDoPrazo(r, agora()));
+    await soltarLargados();
     const usados = new Set(estado.rascunhos.flatMap((r) => [...arquivosDoRascunho(r)]));
     const hoje = diaBrasilia(agora());
     const sobras = estado.arquivos.filter(
@@ -396,9 +417,12 @@ export function criarLoja({
   }
 
   const rotaDepoisDe = (r, feito) => {
+    const { caminhao_id } = r;
     if (r.tipo === "vistoria") return { nome: "inicio", recado: "Ferramentas conferidas." };
+    if (r.tipo === "guia")
+      return { nome: "resposta", parte: "guia", ruins: feito.ruins, caminhao_id };
     return feito.parou
-      ? { nome: "resposta", parte: feito.area, caminhao_id: r.caminhao_id }
+      ? { nome: "resposta", parte: feito.area, caminhao_id }
       : { nome: "inicio", recado: "Anotado. O gestor vai ver." };
   };
 
@@ -448,7 +472,7 @@ export function criarLoja({
     async acordar() {
       if (!estado.pronto) return;
       await naVez(() => recarregar()); // o sw.js pode ter enviado enquanto a página dormia
-      if (estado.rascunhos.some((r) => passouDoDia(r, agora())))
+      if (estado.rascunhos.some((r) => passouDoPrazo(r, agora()) || largouRuim(r, agora())))
         await naVez(() => porTras(virarODia));
       const velha = Date.parse(estado.base?.baixada_em ?? 0) < agora() - 10 * 60_000;
       if (velha && estado.rota.nome !== "trabalho") await baixar();
@@ -506,14 +530,15 @@ export function criarLoja({
         if (!pessoa || !caminhao) return por({ rota: INICIO });
         const aviso = tarefa === "aviso";
         if (aviso) await fecharRascunhos((r) => r.tipo === "aviso"); // o que largou no meio vai como está
-        const r =
-          (!aviso && rascunhoDa(estado.rascunhos, tarefa, caminhao.id, pessoa)) ||
-          comecarTrabalho(tarefa, {
-            id: novoId(),
-            caminhao: vistoDe(estado, caminhao.id, agora()),
-            pessoa,
-            agora: agora().toISOString(),
-          });
+        const parado = !aviso && rascunhoDa(estado.rascunhos, tarefa, caminhao.id, pessoa);
+        const r = parado
+          ? retomar(parado)
+          : comecarTrabalho(tarefa, {
+              id: novoId(),
+              caminhao: vistoDe(estado, caminhao.id, agora()),
+              pessoa,
+              agora: agora().toISOString(),
+            });
         await banco.gravarToque({ rascunho: r, meta: { aberto: r.id } });
         await recarregar({ rota: { nome: "trabalho", id: r.id } });
         enviar();

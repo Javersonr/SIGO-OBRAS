@@ -49,7 +49,9 @@ export function Botao({
   marcado = false,
 }) {
   const tocar = useToque(aoTocar ?? (() => {}));
-  const classes = `${aparenciaDoBotao(cor, formato)} ${marcado ? "ring-4 ring-amber-400 ring-offset-4" : ""}`;
+  // "CONSERTOU" não cabe em meia tela de celular pequeno
+  const aperta = formato === "quadrado" && /\S{9}/.test(rotulo) ? "max-[359px]:text-[20px]" : "";
+  const classes = `${aparenciaDoBotao(cor, formato)} ${aperta} ${marcado ? "ring-4 ring-amber-400 ring-offset-4" : ""}`;
   const dentro = (
     <>
       {icone && <Icone nome={icone} className={ICONE[formato]} />}

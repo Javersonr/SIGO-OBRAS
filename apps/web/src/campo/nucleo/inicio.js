@@ -1,8 +1,9 @@
-// A tela de início: o caminhão da pessoa, o que está parado e o que falta fazer hoje.
-import { ehEletricista, nomeDaArea, tarefasDaPessoa } from "./modelo.js";
-import { oQueParou } from "./situacao.js";
-import { defeitoCurto, primeiroNome } from "./textos.js";
-import { horaCurta } from "./tempo.js";
+// A tela de início: o caminhão da pessoa, o que está parado, o que falta fazer hoje e o guia do mês.
+import { esperamNoGuia, faltamNoGuia } from "./guia.js";
+import { ehEletricista, fazOGuia, nomeDaArea, tarefasDaPessoa } from "./modelo.js";
+import { AREAS, oQueParou } from "./situacao.js";
+import { DEPOIS_DO_CONSERTO, defeitoCurto, faltam, primeiroNome } from "./textos.js";
+import { diaBrasilia, horaCurta, ultimoDiaDoMes } from "./tempo.js";
 import { ferramentasDa } from "./vistoria.js";
 
 /** Os caminhões em que a pessoa trabalha; se não está em nenhum, todos. */
@@ -43,6 +44,7 @@ const TAREFA = {
     ehDela: (r) => r.de === "eletricista",
     feito: ({ caminhoes, pessoa }) => minhaDeHoje(caminhoes, pessoa.id),
   },
+  guia: { ehDela: (r) => r.tipo === "guia" },
 };
 
 /** O rascunho desta pessoa, nesta tarefa. As ferramentas dela vão junto quando ela troca de caminhão. */
@@ -64,32 +66,71 @@ function tarefasDa(pessoa, { visto, caminhoes, ferramentas }) {
   return minhas ? [...tarefas, "minhas"] : tarefas;
 }
 
-/** `visto`: o caminhão de agora; `caminhoes`: todos, também vistos; `ferramentas`: as da base. */
-export function tarefasDeHoje({ visto, caminhoes, ferramentas, pessoa, rascunhos }) {
-  return tarefasDa(pessoa, { visto, caminhoes, ferramentas }).map((tarefa) => {
+/** " por Pedro", quando não foi a própria pessoa. */
+const porQuem = (feito, pessoa) =>
+  feito?.por && feito.por !== pessoa.nome ? ` por ${primeiroNome(feito.por)}` : "";
+
+const PERTO_DO_FIM = 7; // dias
+
+/** O guia do mês é um só: feito por um, está feito para todos. Longe do fim do mês, o que não começou não chama. */
+function tarefaDoGuia({ visto, guia, pessoa, rascunhos, agora }) {
+  const cartao = { tarefa: "guia", rotulo: "GUIA DO MÊS", desenho: "inicio:guia" };
+  if (visto.guia) {
+    const dia = Number(diaBrasilia(visto.guia.em).slice(8));
+    const detalhe = `Feito dia ${dia}${porQuem(visto.guia, pessoa)}`;
+    return { ...cartao, estado: "feito", detalhe };
+  }
+  const r = rascunhoDa(rascunhos, "guia", visto.id, pessoa);
+  if (r) {
+    const ctx = { modelo: { guia }, caminhao: visto };
+    const n = faltamNoGuia(r, ctx);
+    if (n || !esperamNoGuia(r, ctx)) return { ...cartao, estado: "continuar", falta: faltam(n) };
+    return { ...cartao, estado: "esperar", falta: DEPOIS_DO_CONSERTO, espera: true };
+  }
+  const hoje = diaBrasilia(agora);
+  const ultimo = ultimoDiaDoMes(hoje);
+  const espera = ultimo - Number(hoje.slice(8)) > PERTO_DO_FIM;
+  return { ...cartao, estado: "fazer", falta: `Até o dia ${ultimo}`, espera };
+}
+
+/**
+ * `visto`: o caminhão de agora; `caminhoes`: todos, também vistos; `ferramentas` e `guia`: os da base. Com os guias
+ * ligados, o do mês vem depois das tarefas do dia. `falta`: quanto falta, ou até quando.
+ */
+export function tarefasDeHoje({ visto, caminhoes, ferramentas, guia, pessoa, rascunhos, agora }) {
+  const doDia = tarefasDa(pessoa, { visto, caminhoes, ferramentas }).map((tarefa) => {
     const feito = TAREFA[tarefa].feito({ visto, caminhoes, pessoa });
     const estado = rascunhoDa(rascunhos, tarefa, visto.id, pessoa)
       ? "continuar"
       : feito
         ? "feito"
         : "fazer";
-    const quem = feito?.por && feito.por !== pessoa.nome ? ` por ${primeiroNome(feito.por)}` : "";
     return {
       tarefa,
       rotulo: TAREFA[tarefa].rotulo(visto),
       desenho: TAREFA[tarefa].desenho,
       estado,
-      detalhe: estado === "feito" ? `Feito às ${horaCurta(feito.em)}${quem}` : null,
+      detalhe:
+        estado === "feito" ? `Feito às ${horaCurta(feito.em)}${porQuem(feito, pessoa)}` : null,
     };
   });
+  return guia && fazOGuia(visto, pessoa.id)
+    ? [...doDia, tarefaDoGuia({ visto, guia, pessoa, rascunhos, agora })]
+    : doDia;
 }
 
-/** O que está parado agora, uma faixa por área. */
-export const paradasDeHoje = (visto) =>
-  ["caminhao", "munck", "escada"]
-    .filter((area) => visto.parado[area])
-    .map((area) => ({
-      area,
-      titulo: `${nomeDaArea(visto, area).toUpperCase()} ${area === "escada" ? "PARADA" : "PARADO"}`,
-      linhas: oQueParou(visto, area).map(defeitoCurto),
-    }));
+/** A que fica escura: a primeira que falta. */
+export const proximaTarefa = (tarefas) => tarefas.find((t) => t.estado !== "feito" && !t.espera);
+
+const CABEM = 2; // defeitos escritos nas faixas: com mais, a tarefa do dia sairia da tela
+
+/** O que está parado agora, uma faixa por área. Com muitos defeitos, só o nome dela: o toque abre a tela com eles. */
+export function paradasDeHoje(visto) {
+  const paradas = AREAS.filter((area) => visto.parado[area]).map((area) => ({
+    area,
+    titulo: `${nomeDaArea(visto, area).toUpperCase()} ${area.startsWith("escada") ? "PARADA" : "PARADO"}`,
+    linhas: oQueParou(visto, area).map(defeitoCurto),
+  }));
+  const muitos = paradas.flatMap((p) => p.linhas).length > CABEM;
+  return muitos ? paradas.map((p) => ({ ...p, linhas: [] })) : paradas;
+}

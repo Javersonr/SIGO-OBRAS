@@ -15,6 +15,13 @@ const HORA = new Intl.DateTimeFormat("pt-BR", {
 
 export const diaBrasilia = (quando = new Date()) => DIA.format(new Date(quando));
 
+/** "2026-12" */
+export const mesBrasilia = (quando) => diaBrasilia(quando).slice(0, 7);
+
+/** 28, 29, 30 ou 31: onde acaba o mês deste dia (AAAA-MM-DD). */
+export const ultimoDiaDoMes = (dia) =>
+  new Date(Date.UTC(Number(dia.slice(0, 4)), Number(dia.slice(5, 7)), 0)).getUTCDate();
+
 /** "7:05" */
 export const horaCurta = (quando) => HORA.format(new Date(quando)).replace(/^0/, "");
 

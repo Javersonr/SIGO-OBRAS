@@ -14,15 +14,21 @@ import {
 } from "../pecas/base.jsx";
 import Icone from "../pecas/Icone.jsx";
 
-function Cartao({ opcao, aoTocar }) {
+const ALTURA_DO_DESENHO = "max-h-[max(48px,calc(40dvh_-_175px))]"; // três linhas de cartões cabem sem rolar
+
+/** `baixo`: só tantos quantos cabem na tela; o que sobra sozinho na última linha fica `deitado`. */
+function Cartao({ opcao, baixo, deitado, aoTocar }) {
   const tocar = useToque(aoTocar);
   return (
     <button
       type="button"
       onClick={tocar}
-      className="flex flex-col items-center rounded-2xl border-4 border-slate-300 bg-white p-2 active:bg-slate-200"
+      className={`flex items-center rounded-2xl border-4 border-slate-300 bg-white p-2 active:bg-slate-200 ${deitado ? "col-span-2 justify-center gap-4" : "flex-col"}`}
     >
-      <Desenho nome={opcao.desenho} className="w-full" />
+      <Desenho
+        nome={opcao.desenho}
+        className={deitado ? "w-20" : `w-full ${baixo ? ALTURA_DO_DESENHO : ""}`}
+      />
       <span className="mt-1 text-balance text-[20px] font-extrabold leading-tight">
         {opcao.rotulo}
       </span>
@@ -30,8 +36,9 @@ function Cartao({ opcao, aoTocar }) {
   );
 }
 
-/** Um desenho por opção, dois por linha. */
+/** Um desenho por opção, dois por linha. `compacta`: são poucas, e nenhuma pode ficar escondida embaixo. */
 export function Escolha({ tela, tocar }) {
+  const sobra = tela.compacta && tela.opcoes.length % 2 === 1 ? tela.opcoes.length - 1 : null;
   return (
     <Moldura
       aoVoltar={tela.voltar ? () => tocar({ tipo: "voltar" }) : null}
@@ -40,10 +47,12 @@ export function Escolha({ tela, tocar }) {
       <Titulo>{tela.titulo}</Titulo>
       <Dica>{tela.dica}</Dica>
       <div className="mt-3 grid grid-cols-2 gap-3 pb-4">
-        {tela.opcoes.map((o) => (
+        {tela.opcoes.map((o, i) => (
           <Cartao
             key={o.rotulo}
             opcao={o}
+            baixo={tela.compacta}
+            deitado={i === sobra}
             aoTocar={() => tocar(o.acao ?? { tipo: "escolher", valor: o.valor })}
           />
         ))}
@@ -97,7 +106,7 @@ function Defeito({ texto, aoTocar }) {
     <button
       type="button"
       onClick={tocar}
-      className="min-h-[64px] w-full rounded-2xl border-4 border-slate-300 bg-white px-4 py-2 text-left text-[23px] font-bold leading-tight active:bg-slate-200"
+      className="min-h-[56px] w-full rounded-2xl border-4 border-slate-300 bg-white px-3 py-1 text-left text-[21px] font-bold leading-tight active:bg-slate-200 min-[360px]:min-h-[64px] min-[360px]:px-4 min-[360px]:py-2 min-[360px]:text-[23px]"
     >
       {texto}
     </button>
@@ -120,8 +129,12 @@ export function Defeitos({ tela, tocar }) {
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[30px] font-extrabold leading-tight">{tela.titulo}</h1>
-          <p className="text-[19px] font-medium text-slate-600">{tela.sub}</p>
+          <h1 className="text-[24px] font-extrabold leading-tight min-[360px]:text-[30px]">
+            {tela.titulo}
+          </h1>
+          <p className="text-[19px] font-medium leading-tight text-slate-600 min-[360px]:leading-normal">
+            {tela.sub}
+          </p>
         </div>
         <div className="flex shrink-0 gap-2">
           {tela.fotos.slice(0, 1).map((f) => (
@@ -139,7 +152,7 @@ export function Defeitos({ tela, tocar }) {
           )}
         </div>
       </div>
-      <div className="mt-3 space-y-3 pb-2">
+      <div className="mt-2 space-y-2 pb-2 min-[360px]:mt-3 min-[360px]:space-y-3">
         {tela.opcoes.map((o) => (
           <Defeito key={o} texto={o} aoTocar={() => tocar({ tipo: "escolher", valor: o })} />
         ))}

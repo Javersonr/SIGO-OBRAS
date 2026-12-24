@@ -4,15 +4,37 @@ export const primeiroNome = (nome) =>
     .trim()
     .split(/\s+/)[0] ?? "";
 
-const NAO_USE = { caminhao: "NÃO SAIA", munck: "NÃO USE O MUNCK", escada: "NÃO USE A ESCADA" };
+const NAO_USE = {
+  caminhao: "NÃO SAIA",
+  munck: "NÃO USE O MUNCK",
+  cesto: "NÃO USE O CESTO",
+  escada: "NÃO USE A ESCADA",
+  escada_mao: "SEPARE A ESCADA DE MÃO. NÃO USE",
+};
 
 export function naoUse(caminhao, area) {
   if (area !== "munck" || !caminhao.tem_cesto) return NAO_USE[area];
   return caminhao.tem_munck ? "NÃO USE O MUNCK NEM O CESTO" : "NÃO USE O CESTO";
 }
 
-/** "Pneus e porcas: Careca" */
-export const defeitoCurto = (p) => (p.texto ? `${p.titulo}: ${p.texto}` : p.titulo);
+/**
+ * "Pneus e porcas: Careca". O defeito do guia já traz o nome dele, mais certeiro que o do checklist: "Soldas do munck:
+ * Trinca na solda". Menos o do pneu, que só diz qual é. O laudo a que faltam testes vem com o nome de todos eles.
+ */
+export function defeitoCurto({ titulo, texto, origem, item }) {
+  if (!texto) return titulo;
+  if (texto.startsWith("Não traz: ")) return `${titulo}: Faltam testes`;
+  const [nome, ...resto] = texto.split(": ");
+  if (resto.length && titulo.toLowerCase().endsWith(nome.toLowerCase()))
+    return `${titulo}: ${resto.join(": ")}`;
+  const jaTemNome = origem === "guia" && !item?.startsWith("guia:");
+  return jaTemNome ? texto : `${titulo}: ${texto}`;
+}
+
+export const faltam = (n) => (n === 1 ? "Falta 1" : `Faltam ${n}`);
+
+/** O que só dá para olhar mexendo no munck, e ele está com defeito. */
+export const DEPOIS_DO_CONSERTO = "Depois do conserto";
 
 export const SEM_FOTO = [
   { valor: "Está escuro", desenho: "escuro" },

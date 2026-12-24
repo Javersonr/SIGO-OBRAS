@@ -28,6 +28,7 @@ import {
 import { Defeitos, Escolha, Falar, Quantas } from "./telas/Escolha.jsx";
 import Foto from "./telas/Foto.jsx";
 import { Inicio } from "./telas/Inicio.jsx";
+import Lugares from "./telas/Lugares.jsx";
 import { Lendo, Numeros, Quadro } from "./telas/Numero.jsx";
 import Olhar from "./telas/Olhar.jsx";
 import { Espera, Pergunta, Recado } from "./telas/Pergunta.jsx";
@@ -37,6 +38,7 @@ import { Resposta, ResultadoDoTrabalho } from "./telas/Resultado.jsx";
 const TELAS = {
   pergunta: Pergunta,
   escolha: Escolha,
+  lista: Lugares,
   quantas: Quantas,
   defeitos: Defeitos,
   falar: Falar,

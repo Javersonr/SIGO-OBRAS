@@ -21,29 +21,35 @@ export function Pergunta({ tela, tocar, extra = null }) {
   const foto = useFoto(tela.arquivo?.id);
   const referencia = useReferencia(tela.referencia);
   const temExemplo = tela.desenho || (tela.referencia && !tela.arquivo);
+  const botoes = tela.botoes.map((b) => (
+    <Botao
+      key={b.rotulo}
+      rotulo={b.rotulo}
+      icone={b.icone}
+      cor={b.cor}
+      marcado={marcado(tela, b)}
+      aoTocar={() => tocar(b.acao)}
+    />
+  ));
   return (
     <Moldura
       aoVoltar={referencia.fechar ?? (tela.voltar ? () => tocar({ tipo: "voltar" }) : null)}
       progresso={tela.progresso}
       rodape={
         <>
-          <Dupla>
-            {tela.botoes.map((b) => (
-              <Botao
-                key={b.rotulo}
-                rotulo={b.rotulo}
-                icone={b.icone}
-                cor={b.cor}
-                marcado={marcado(tela, b)}
-                aoTocar={() => tocar(b.acao)}
-              />
-            ))}
-          </Dupla>
+          {botoes.length > 1 ? <Dupla>{botoes}</Dupla> : botoes}
           {tela.outra_foto && (
             <BotaoPequeno
               icone="camera"
               rotulo={tela.arquivo ? "Tirar outra foto" : "Tirar foto"}
               aoTocar={() => tocar({ tipo: "outra_foto" })}
+            />
+          )}
+          {tela.nao_tem && (
+            <BotaoPequeno
+              icone={tela.resposta === "nao_tem" ? "certo" : null}
+              rotulo="NÃO TEM"
+              aoTocar={() => tocar({ tipo: "nao_tem" })}
             />
           )}
           {extra}
@@ -74,6 +80,12 @@ export function Pergunta({ tela, tocar, extra = null }) {
         </p>
       )}
       <Dica alerta={tela.alerta}>{tela.dica}</Dica>
+      {/* o nome do item na folha da concessionária: é para o técnico */}
+      {tela.oficial && (
+        <p className="mt-1 text-balance text-center text-[14px] leading-tight text-slate-600">
+          {tela.oficial}
+        </p>
+      )}
       <FotoGrande referencia={referencia} nome={tela.titulo} />
     </Moldura>
   );

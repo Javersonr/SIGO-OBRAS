@@ -7,16 +7,31 @@ import { caminhaoVisto, respostaDoCaminhao } from "../situacao.js";
 import { telaDoTrabalho } from "../telas.js";
 import { diaBrasilia } from "../tempo.js";
 
-const MIGRACAO = new URL(
-  "../../../../../../supabase/migrations/0196_campo_checklist_caminhao.sql",
-  import.meta.url
-);
+const lerMigracao = (nome) =>
+  readFileSync(
+    new URL(`../../../../../../supabase/migrations/${nome}.sql`, import.meta.url),
+    "utf8"
+  );
 
 export function lerModelo() {
-  const sql = readFileSync(MIGRACAO, "utf8");
+  const sql = lerMigracao("0196_campo_checklist_caminhao");
   const inicio = sql.indexOf("insert into public.cam_checklist_modelo");
   const [, itens] = sql.slice(inicio).match(/\$json\$([\s\S]*?)\$json\$/);
   return { versao: 1, itens: JSON.parse(itens) };
+}
+
+/** O modelo dos guias como o celular recebe: só os itens que a pessoa responde. */
+export function lerGuia(tecnicos = []) {
+  const sql = lerMigracao("0199_campo_guias");
+  const bloco = (marca) => JSON.parse(sql.split(marca)[1]);
+  return {
+    mes: "2026-03",
+    ultimo_dia: "2026-03-31",
+    versao: 1,
+    lugares: bloco("$lugares$"),
+    itens: bloco("$json$").filter((i) => i.lugar),
+    tecnicos: tecnicos.map(({ id, nome }) => ({ id, nome })),
+  };
 }
 
 /** Um CPF inventado que fecha a conta: os nove primeiros algarismos são o próprio `n`. */
@@ -185,6 +200,9 @@ export function toques(tela, { cel, aleatorio }) {
   }
   if (["escolha", "quantas"].includes(tela.tipo))
     tela.opcoes.forEach((o) => por(o.acao ?? { tipo: "escolher", valor: o.valor }));
+  if (tela.tipo === "lista")
+    tela.opcoes.forEach((o) => por({ tipo: "escolher", valor: o.valor }, o.forte ? 5 : 0.5));
+  if (tela.nao_tem) por({ tipo: "nao_tem" });
   if (tela.tipo === "lendo")
     NUMEROS[tela.ler].lidos.forEach((numero) => por({ tipo: "numero_lido", numero }));
   if (tela.tipo === "numeros") {
