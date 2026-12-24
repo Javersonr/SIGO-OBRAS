@@ -1,16 +1,17 @@
-import React, { useRef, useState, useEffect, useMemo } from "react";
+import React, { useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Download, Settings, Upload, Send, Loader2 } from "lucide-react";
+import { Download, Settings, Upload } from "lucide-react";
 import EPIEditorPanel from "./EPIEditorPanel";
 import ImportarTreinamentosZip from "./ImportarTreinamentosZip";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { escaparHtml } from "@/lib/html-seguro";
-import { toast } from "sonner";
 import { declaracaoDeEPI } from "@/lib/declaracao-epi";
+import { dataOuEspaco, entregasDe, linhasDaFicha, paginasDaFicha } from "@/lib/ferramental-ficha";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { toast } from "sonner";
 
 export default function VisualizarEPIModal({
   open,
@@ -22,28 +23,6 @@ export default function VisualizarEPIModal({
   const printRef = useRef(null);
   const [showEditor, setShowEditor] = useState(false);
   const [showImportarZip, setShowImportarZip] = useState(false);
-  const [enviandoAssinatura, setEnviandoAssinatura] = useState(false);
-
-  const handleEnviarParaAssinar = async () => {
-    if (!funcionario?.telefone) {
-      toast.error("Funcionário não possui telefone cadastrado");
-      return;
-    }
-    setEnviandoAssinatura(true);
-    try {
-      await sigo.functions.invoke("enviarDocumentoAssinafy", {
-        tipo: "epi",
-        funcionario_id: funcionario.id,
-        empresa_id: empresaAtiva?.id,
-      });
-      toast.success(`Ficha de EPI enviada via WhatsApp para ${funcionario.telefone}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.error || "Erro ao enviar para assinatura");
-    } finally {
-      setEnviandoAssinatura(false);
-    }
-  };
-  const [episEntregues, setEpisEntregues] = useState([]);
   const [settings, setSettings] = useState(() => {
     return safeParseJSON(localStorage.getItem("epi-modal-settings"), {
       fontSizeTitulo: 14,
@@ -68,55 +47,22 @@ export default function VisualizarEPIModal({
     localStorage.setItem("epi-modal-settings", JSON.stringify(settings));
   }, [settings]);
 
-  // Buscar EPIs entregues para o funcionário
+  // Tudo o que a pessoa recebeu. Nulo: ainda não carregou, e a ficha não pode ser impressa sem isso.
+  const [entregas, setEntregas] = useState(null);
   useEffect(() => {
-    const carregarEpisEntregues = async () => {
-      if (!funcionario?.id || !empresaAtiva?.id) return;
-
-      try {
-        // Buscar movimentações de entrega
-        const movimentacoes = await sigo.entities.MovimentacaoFerramenta.filter({
-          empresa_id: empresaAtiva.id,
-          funcionario_id: funcionario.id,
-          tipo_movimentacao: "Entrega para Funcionário",
-          status: "Realizada",
-        });
-
-        if (movimentacoes.length === 0) {
-          setEpisEntregues([]);
-          return;
-        }
-
-        // Buscar todas as ferramentas entregues que são do tipo EPI
-        const ferramentasIds = movimentacoes.map((m) => m.ferramenta_id).filter(Boolean);
-        const ferramentas = await sigo.entities.Ferramenta.filter({
-          empresa_id: empresaAtiva.id,
-          tipo: "EPI",
-          ativo: true,
-        });
-
-        // Mapear apenas os EPIs que foram entregues
-        const episMapeados = [];
-        for (const mov of movimentacoes) {
-          const ferramenta = ferramentas.find((f) => f.id === mov.ferramenta_id);
-          if (ferramenta) {
-            episMapeados.push({
-              quantidade: mov.quantidade || 1,
-              descricao: ferramenta.descricao,
-              ca: ferramenta.ca || "",
-            });
-          }
-        }
-
-        setEpisEntregues(episMapeados);
-      } catch (error) {
-        console.error("Erro ao carregar EPIs entregues:", error);
-        setEpisEntregues([]);
-      }
+    if (!open || !funcionario?.id || !empresaAtiva?.id) return;
+    let aberta = true;
+    setEntregas(null);
+    entregasDe(sigo.entities, funcionario.id, empresaAtiva.id)
+      .then((lidas) => aberta && setEntregas(lidas))
+      .catch((erro) => {
+        console.error("Erro ao carregar as entregas:", erro);
+        toast.error("Não deu para carregar o que já foi entregue. Feche e abra de novo.");
+      });
+    return () => {
+      aberta = false;
     };
-
-    carregarEpisEntregues();
-  }, [funcionario?.id, empresaAtiva?.id, open]);
+  }, [open, funcionario?.id, empresaAtiva?.id]);
 
   const handleImprimir = () => {
     const printRef = document.getElementById("epi-print-content");
@@ -264,41 +210,9 @@ export default function VisualizarEPIModal({
     }
   };
 
-  // Mesclar EPIs do modelo com EPIs entregues
-  const episMerged = useMemo(() => {
-    const todosEpis = [...epis];
+  const paginas = paginasDaFicha(linhasDaFicha("EPI", epis, entregas ?? []));
 
-    // Adicionar EPIs entregues que não estão no modelo
-    episEntregues.forEach((epiEntregue) => {
-      const jaExiste = todosEpis.some((e) => (e.descricao || e.item) === epiEntregue.descricao);
-      if (!jaExiste) {
-        todosEpis.push(epiEntregue);
-      }
-    });
-
-    // Atualizar quantidades dos EPIs que já existem
-    return todosEpis.map((epi) => {
-      const epiEntregue = episEntregues.find((e) => e.descricao === (epi.descricao || epi.item));
-      if (epiEntregue) {
-        return {
-          ...epi,
-          quantidade: epiEntregue.quantidade,
-          ca: epiEntregue.ca || epi.ca || "",
-        };
-      }
-      return epi;
-    });
-  }, [epis, episEntregues]);
-
-  const episOrdenados = [...episMerged].sort((a, b) =>
-    (a.item || a.descricao || "").localeCompare(b.item || b.descricao || "")
-  );
-
-  // Dividir EPIs em 2 páginas (máximo 45 por página)
-  const episPagina1 = episOrdenados.slice(0, 45);
-  const episPagina2 = episOrdenados.slice(45);
-
-  const renderPage = (epicsPage, isSecondPage = false) => (
+  const renderPage = (pagina, isSecondPage = false) => (
     <div style={{ pageBreakAfter: "always", marginBottom: 0 }}>
       {/* Cabeçalho com Logo */}
       <div
@@ -506,7 +420,7 @@ export default function VisualizarEPIModal({
           </tr>
         </thead>
         <tbody>
-          {epicsPage.map((epi, idx) => (
+          {pagina.map((linha, idx) => (
             <tr key={idx} style={{ height: `${settings.alturaLinhaTabela}px` }}>
               <td
                 className="border border-gray-800"
@@ -515,7 +429,7 @@ export default function VisualizarEPIModal({
                   padding: `${settings.paddingCelula}px`,
                 }}
               >
-                __/__/____
+                {dataOuEspaco(linha.retirada)}
               </td>
               <td
                 className="border border-gray-800"
@@ -524,7 +438,7 @@ export default function VisualizarEPIModal({
                   padding: `${settings.paddingCelula}px`,
                 }}
               >
-                __/__/____
+                {dataOuEspaco(linha.devolucao)}
               </td>
               <td
                 className="border border-gray-800 text-center"
@@ -533,7 +447,7 @@ export default function VisualizarEPIModal({
                   padding: `${settings.paddingCelula}px`,
                 }}
               >
-                {epi.quantidade || 1}
+                {linha.quantidade}
               </td>
               <td
                 className="border border-gray-800"
@@ -543,7 +457,7 @@ export default function VisualizarEPIModal({
                   fontSize: `${settings.fontSizeDados}px`,
                 }}
               >
-                {epi.item || epi.descricao || ""}
+                {linha.descricao}
               </td>
               <td
                 className="border border-gray-800"
@@ -552,7 +466,7 @@ export default function VisualizarEPIModal({
                   padding: `${settings.paddingCelula}px`,
                 }}
               >
-                {epi.ca || ""}
+                {linha.ca}
               </td>
               <td
                 className="border border-gray-800"
@@ -560,18 +474,29 @@ export default function VisualizarEPIModal({
                   width: `${settings.columnWidths?.[5] || 23}%`,
                   padding: `${settings.paddingCelula}px`,
                 }}
-              ></td>
+              >
+                {linha.assinatura_url && (
+                  <ImgStorage
+                    referencia={linha.assinatura_url}
+                    alt="Assinatura"
+                    fallback={null}
+                    style={{ maxHeight: "30px", maxWidth: "100%" }}
+                  />
+                )}
+              </td>
               <td
                 className="border border-gray-800 text-center"
                 style={{
                   width: `${settings.columnWidths?.[6] || 20}%`,
                   padding: `${settings.paddingCelula}px`,
                 }}
-              ></td>
+              >
+                {linha.responsavel}
+              </td>
             </tr>
           ))}
           {/* Linhas em branco para preenchimento */}
-          {[...Array(Math.max(0, 45 - epicsPage.length))].map((_, idx) => (
+          {[...Array(Math.max(0, 45 - pagina.length))].map((_, idx) => (
             <tr key={`empty-${idx}`} style={{ height: `${settings.alturaLinhaTabela}px` }}>
               <td
                 className="border border-gray-800"
@@ -682,20 +607,6 @@ export default function VisualizarEPIModal({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={handleEnviarParaAssinar}
-                  disabled={enviandoAssinatura}
-                  className="gap-2 border-green-500 text-green-700 hover:bg-green-50"
-                >
-                  {enviandoAssinatura ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                  {enviandoAssinatura ? "Enviando..." : "Assinar via WhatsApp"}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
                   onClick={() => setShowImportarZip(true)}
                   className="gap-2"
                 >
@@ -711,7 +622,13 @@ export default function VisualizarEPIModal({
                   <Settings className="w-4 h-4" />
                   {showEditor ? "Fechar" : "Editar"}
                 </Button>
-                <Button variant="outline" size="sm" onClick={handleImprimir} className="gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleImprimir}
+                  disabled={!entregas}
+                  className="gap-2"
+                >
                   <Download className="w-4 h-4" />
                   Imprimir
                 </Button>
@@ -730,11 +647,9 @@ export default function VisualizarEPIModal({
                   margin: "0 auto",
                 }}
               >
-                {/* Página 1 */}
-                {renderPage(episPagina1, false)}
-
-                {/* Página 2 (se houver EPIs) */}
-                {episPagina2.length > 0 && renderPage(episPagina2, true)}
+                {paginas.map((pagina, i) => (
+                  <React.Fragment key={i}>{renderPage(pagina, i > 0)}</React.Fragment>
+                ))}
               </div>
             </div>
           </div>

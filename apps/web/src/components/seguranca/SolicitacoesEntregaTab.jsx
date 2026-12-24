@@ -1,4 +1,4 @@
-import { normalizarTexto } from "@/lib/busca";
+import { matchBusca, normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
@@ -7,6 +7,13 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { cancelarPedido, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import {
+  aindaPodeMudar,
+  lerPedidos,
+  perguntaDeCancelar,
+  resumoDoPedido,
+} from "@/lib/ferramental-pedido";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import {
   PackageCheck,
@@ -21,7 +28,9 @@ import {
   Truck,
   Pencil,
   Trash2,
+  Eye,
 } from "lucide-react";
+import ImprimirFichaEntregaModal from "@/components/ferramental/ImprimirFichaEntregaModal";
 import SolicitarEntregaFerramentasModal from "./SolicitarEntregaFerramentasModal";
 import SolicitarEntregaCaminhaoModal from "./SolicitarEntregaCaminhaoModal";
 
@@ -30,6 +39,9 @@ const STATUS_CONFIG = {
   Entregue: { color: "bg-green-100 text-green-700", icon: CheckCircle2 },
   Cancelada: { color: "bg-red-100 text-red-700", icon: XCircle },
 };
+
+const paraQuem = ({ funcionario_nome, caminhao_placa }) =>
+  funcionario_nome || `Caminhão ${caminhao_placa}`;
 
 export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
   const [solicitacoes, setSolicitacoes] = useState([]);
@@ -44,6 +56,7 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
   const [showSelecionarFuncionario, setShowSelecionarFuncionario] = useState(false);
   const [showSolicitacaoCaminhao, setShowSolicitacaoCaminhao] = useState(false);
   const [solicitacaoEditando, setSolicitacaoEditando] = useState(null);
+  const [vendo, setVendo] = useState(null);
 
   useEffect(() => {
     if (empresaAtiva?.id) {
@@ -55,11 +68,7 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
     setLoading(true);
     try {
       const [sols, funcs, funcoesList] = await Promise.all([
-        sigo.entities.EntregaFerramental.filter(
-          { empresa_id: empresaAtiva.id },
-          "-created_date",
-          200
-        ),
+        lerPedidos(sigo.entities, empresaAtiva.id, 200),
         sigo.entities.Funcionario.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.Funcao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
@@ -76,20 +85,21 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
   const isAdmin = user?.role === "admin" || user?.perfil === "Admin";
 
   const handleCancelar = async (sol) => {
-    if (!confirm(`Cancelar solicitação para ${sol.funcionario_nome}?`)) return;
+    if (!confirm(perguntaDeCancelar(sol, paraQuem(sol)))) return;
     try {
-      await sigo.entities.EntregaFerramental.update(sol.id, { status: "Cancelada" });
+      await cancelarPedido(sol);
       toast.success("Solicitação cancelada");
-      loadData();
-    } catch {
-      toast.error("Erro ao cancelar");
+    } catch (erro) {
+      console.error("Erro ao cancelar a solicitação:", erro);
+      toast.error(porQueNaoGravou(erro));
     }
+    loadData();
   };
 
   const handleExcluir = async (sol) => {
     if (
       !confirm(
-        `Excluir permanentemente a solicitação de ${sol.funcionario_nome || sol.caminhao_placa}? Esta ação não pode ser desfeita.`
+        `Excluir permanentemente a solicitação de ${paraQuem(sol)}? Esta ação não pode ser desfeita.`
       )
     )
       return;
@@ -104,11 +114,8 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
 
   const solicitacoesFiltradas = solicitacoes
     .filter((s) => filtroStatus === "Todas" || s.status === filtroStatus)
-    .filter(
-      (s) =>
-        !busca ||
-        normalizarTexto(s.funcionario_nome).includes(normalizarTexto(busca.toLowerCase())) ||
-        normalizarTexto(s.funcao_nome).includes(normalizarTexto(busca.toLowerCase()))
+    .filter((s) =>
+      matchBusca(busca, s.funcionario_nome, s.funcao_nome, s.caminhao_placa, s.caminhao_modelo)
     );
 
   const stats = {
@@ -129,7 +136,7 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-800">Solicitações de Entrega</h2>
           <p className="text-sm text-slate-500">
@@ -189,7 +196,7 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
         <div className="relative flex-1 min-w-48">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <Input
-            placeholder="Buscar funcionário..."
+            placeholder="Buscar funcionário ou placa..."
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
             className="pl-9"
@@ -249,7 +256,7 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
                   <div className="flex items-start gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <h3 className="font-semibold text-slate-800">{sol.funcionario_nome}</h3>
+                        <h3 className="font-semibold text-slate-800">{paraQuem(sol)}</h3>
                         <Badge className={`text-xs ${statusCfg.color} flex items-center gap-1`}>
                           <StatusIcon className="w-3 h-3" />
                           {sol.status}
@@ -268,7 +275,9 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
                         )}
                       </div>
                       <p className="text-sm text-slate-500">
-                        {sol.funcao_nome} • {itens.length} item(ns)
+                        {[sol.funcao_nome || sol.caminhao_modelo, resumoDoPedido(sol)]
+                          .filter(Boolean)
+                          .join(" • ")}
                       </p>
                       <p className="text-xs text-slate-400 mt-1">
                         Solicitado por {sol.solicitante_nome} em{" "}
@@ -289,30 +298,46 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => {
-                          const func = funcionarios.find((f) => f.id === sol.funcionario_id);
-                          setFuncionarioSelecionado(
-                            func || {
-                              id: sol.funcionario_id,
-                              nome_completo: sol.funcionario_nome,
-                              funcao_id: sol.funcao_id,
-                              funcao_nome: sol.funcao_nome,
-                            }
-                          );
-                          setSolicitacaoEditando(sol);
-                          setShowNovaSolicitacao(true);
-                        }}
-                        className="text-blue-500 hover:text-blue-700"
-                        title="Editar solicitação"
+                        onClick={() => setVendo(sol)}
+                        className="text-slate-500 hover:text-slate-700"
+                        title="Ver solicitação"
                       >
-                        <Pencil className="w-4 h-4" />
+                        <Eye className="w-4 h-4" />
                       </Button>
+                      {aindaPodeMudar(sol) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            const func = funcionarios.find((f) => f.id === sol.funcionario_id);
+                            setFuncionarioSelecionado(
+                              func || {
+                                id: sol.funcionario_id,
+                                nome_completo: sol.funcionario_nome,
+                                funcao_id: sol.funcao_id,
+                                funcao_nome: sol.funcao_nome,
+                              }
+                            );
+                            setSolicitacaoEditando(sol);
+                            setShowNovaSolicitacao(true);
+                          }}
+                          className="text-blue-500 hover:text-blue-700"
+                          title={
+                            sol.status === "Cancelada"
+                              ? "Reabrir solicitação"
+                              : "Editar solicitação"
+                          }
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                      )}
                       {sol.status === "Pendente" && (
                         <Button
                           size="sm"
                           variant="ghost"
                           onClick={() => handleCancelar(sol)}
                           className="text-red-500 hover:text-red-700"
+                          title="Cancelar solicitação"
                         >
                           <XCircle className="w-4 h-4" />
                         </Button>
@@ -416,19 +441,28 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
           empresaAtiva={empresaAtiva}
           user={user}
           entregaExistente={solicitacaoEditando}
+          caminhao={
+            solicitacaoEditando?.caminhao_id && {
+              id: solicitacaoEditando.caminhao_id,
+              placa: solicitacaoEditando.caminhao_placa,
+              modelo: solicitacaoEditando.caminhao_modelo,
+            }
+          }
           onSuccess={() => {
             setShowNovaSolicitacao(false);
             setFuncionarioSelecionado(null);
             setSolicitacaoEditando(null);
             loadData();
-            toast.success(
-              solicitacaoEditando
-                ? "Solicitação atualizada!"
-                : "Solicitação criada! O almoxarife verá no módulo Ferramental."
-            );
           }}
         />
       )}
+
+      <ImprimirFichaEntregaModal
+        open={!!vendo}
+        onOpenChange={(aberto) => !aberto && setVendo(null)}
+        entrega={vendo}
+        empresaAtiva={empresaAtiva}
+      />
 
       {/* Modal Solicitar Entrega para Caminhão */}
       {showSolicitacaoCaminhao && (
@@ -440,7 +474,6 @@ export default function SolicitacoesEntregaTab({ empresaAtiva, user }) {
           onSuccess={() => {
             setShowSolicitacaoCaminhao(false);
             loadData();
-            toast.success("Solicitação criada! O almoxarife verá no módulo Ferramental.");
           }}
         />
       )}

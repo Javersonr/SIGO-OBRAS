@@ -79,7 +79,6 @@ const ESTRUTURA_PERMISSOES = {
       RH: { funcoes: ["visualizar", "criar", "editar", "deletar"] },
       TST: { funcoes: ["visualizar", "criar", "editar", "deletar"] },
       "Inspeção de Campo": { funcoes: ["visualizar", "criar", "editar", "deletar"] },
-      "Inspeção de Ferramental": { funcoes: ["visualizar", "criar", "editar", "deletar"] },
       "Inspeção de Caminhão": { funcoes: ["visualizar", "criar", "editar", "deletar"] },
       "Documentação da Empresa": {
         funcoes: ["visualizar", "criar", "editar", "deletar", "alertas", "exportar"],

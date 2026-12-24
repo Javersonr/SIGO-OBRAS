@@ -1,44 +1,89 @@
-import { normalizarTexto } from "@/lib/busca";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Button } from "@/components/ui/button";
-import { sigo, supabase } from "@/api/sigoClient";
-import { safeParseJSON } from "@/lib/json-utils";
-import { toast } from "sonner";
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  Wrench,
-  Shield,
-  PackageCheck,
+  AlertTriangle,
   Loader2,
   Minus,
+  PackageCheck,
   Plus,
-  AlertTriangle,
+  Shield,
   ShieldCheck,
+  Wrench,
 } from "lucide-react";
-import { format } from "date-fns";
+import { toast } from "sonner";
+import { sigo, supabase } from "@/api/sigoClient";
+import CampoQuantidade from "@/components/ferramental/CampoQuantidade";
+import EscolherPeca, { PecaDaLinha } from "@/components/ferramental/EscolherPeca";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { vazioENulo } from "@/lib/campos-vazios";
+import { hojeLocalISO } from "@/lib/data-calendario";
+import { gravar, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import { estaLivre, estaNoCaminhao, somarUnidades, unidades } from "@/lib/ferramental-peca";
+import {
+  aindaPodeMudar,
+  itensDaFuncao,
+  itensDoPedido,
+  itensMarcados,
+  jaSaiu,
+  montarPedido,
+  resumoDoPedido,
+  separarPecas,
+  sobras,
+  tipoDoPedido,
+  trocarPeca,
+} from "@/lib/ferramental-pedido";
+import { listaDoCaminhao } from "@/lib/ferramentas-do-caminhao";
+import { formatarDataBR } from "@/lib/financeiro-utils";
 
+const ABAS = [
+  {
+    tipo: "Ferramenta",
+    rotulo: "Ferramentas",
+    icone: Wrench,
+    aberta: "text-blue-700 border-blue-200",
+    contagem: "bg-blue-100 text-blue-700",
+    numeros: { numero_laudo: "Nº Laudo", numero_serie: "Nº Série" },
+    titulo: "Laudo/Série",
+    avulso: "Nome da ferramenta...",
+  },
+  {
+    tipo: "EPI",
+    rotulo: "EPIs",
+    icone: Shield,
+    aberta: "text-green-700 border-green-200",
+    contagem: "bg-green-100 text-green-700",
+    numeros: { ca: "Nº do C.A.", numero_serie: "Nº Série" },
+    titulo: "C.A./Série",
+    avulso: "Nome do EPI...",
+  },
+];
+const abaDe = ({ tipo }) => ABAS[tipo === "EPI" ? 1 : 0];
+const AVULSO = { descricao: "", quantidade: 1 };
+const CAMPO =
+  "w-full border border-slate-300 rounded px-1.5 py-0.5 text-xs bg-white outline-none focus:border-blue-400";
+
+/**
+ * O pedido de entrega, para um funcionário ou para um caminhão (`caminhao`). Quem pede confere a lista; quem entrega é
+ * o almoxarife. `entregaExistente`: o pedido que está sendo mudado.
+ */
 export default function SolicitarEntregaFerramentasModal({
   open,
   onOpenChange,
   funcionario,
   funcao,
+  caminhao,
+  onTrocarCaminhao,
   empresaAtiva,
   user,
   onSuccess,
   entregaExistente,
 }) {
-  const [abaAtiva, setAbaAtiva] = useState("ferramentas");
+  const [aba, setAba] = useState(ABAS[0]);
+  const [estoque, setEstoque] = useState(null); // { pecas, livres, jaTem, pedido, esperando }, como estava ao abrir
+  const [itens, setItens] = useState([]);
+  const [avulso, setAvulso] = useState(AVULSO);
   const [observacoes, setObservacoes] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [novoItemDesc, setNovoItemDesc] = useState("");
-  const [novoItemQtd, setNovoItemQtd] = useState(1);
-  const [buscaFerramenta, setBuscaFerramenta] = useState("");
-  const [ferramentasDisponiveis, setFerramentasDisponiveis] = useState([]);
-  const [episDisponiveis, setEpisDisponiveis] = useState([]);
-  const [ferramentas, setFerramentas] = useState([]);
-  const [epis, setEpis] = useState([]);
-  const [laudosNumeros, setLaudosNumeros] = useState({});
-  const [numerosSerie, setNumerosSerie] = useState({});
+  const [salvando, setSalvando] = useState(false);
 
   // ── Bloqueio operacional SST (ASO) ────────────────────────────────────────
   const [aptidao, setAptidao] = useState(null); // {apto, motivos, liberado_excepcionalmente, liberacao}
@@ -91,275 +136,6 @@ export default function SolicitarEntregaFerramentasModal({
     }
   };
 
-  // Refs para manter seleção atual ao atualizar
-  const ferramentasRef = useRef([]);
-  const episRef = useRef([]);
-  ferramentasRef.current = ferramentas;
-  episRef.current = epis;
-
-  const isItemSeriado = (desc) => {
-    const d = (desc || "").toLowerCase();
-    return (
-      (d.includes("luva") && d.includes("borracha")) ||
-      (d.includes("luva") && d.includes("couro")) ||
-      d.includes("manga isolante") ||
-      d.includes("manga de borracha")
-    );
-  };
-
-  const itensEPIBase = safeParseJSON(funcao?.modelo_epi, [])
-    .map((i) => ({
-      descricao: i.item || i.descricao || i.nome || "",
-      tipo: "EPI",
-      quantidade_modelo: i.quantidade || 1,
-    }))
-    .filter((item, idx, arr) => {
-      if (isItemSeriado(item.descricao)) return true;
-      return (
-        arr.findIndex(
-          (x) => x.descricao.toLowerCase().trim() === item.descricao.toLowerCase().trim()
-        ) === idx
-      );
-    });
-
-  const itensFerramentasBase = safeParseJSON(funcao?.modelo_ferramentas, [])
-    .map((i) => ({
-      descricao: i.ferramenta || i.item || i.descricao || i.nome || "",
-      tipo: "Ferramenta",
-      quantidade_modelo: i.quantidade || 1,
-    }))
-    .filter((item, idx, arr) => {
-      if (isItemSeriado(item.descricao)) return true;
-      return (
-        arr.findIndex(
-          (x) => x.descricao.toLowerCase().trim() === item.descricao.toLowerCase().trim()
-        ) === idx
-      );
-    });
-
-  const processarItens = (ferramentasData, episData) => {
-    const usadasFerr = new Set();
-    const usadasEPIFerr = new Set();
-    const ferramentasIniciaisTemp = [];
-    const episDeFerramentasTemp = [];
-
-    itensFerramentasBase.forEach((i) => {
-      const descNorm = (i.descricao || "").toLowerCase().trim();
-      const seriado = isItemSeriado(i.descricao);
-
-      // Buscar nos registros de Ferramenta
-      const matchesFerr = ferramentasData.filter(
-        (f) => !usadasFerr.has(f.id) && (f.descricao || "").toLowerCase().trim() === descNorm
-      );
-
-      if (matchesFerr.length > 0) {
-        const lista = seriado ? matchesFerr.slice(0, 2) : [matchesFerr[0]];
-        lista.forEach((matchFerr) => {
-          usadasFerr.add(matchFerr.id);
-          const tipoReal = matchFerr.tipo === "EPI" ? "EPI" : "Ferramenta";
-          if (tipoReal === "EPI") {
-            usadasEPIFerr.add(matchFerr.id);
-            episDeFerramentasTemp.push({
-              ...i,
-              tipo: "EPI",
-              quantidade: 1,
-              selecionado: true,
-              numero_laudo: matchFerr.numero_laudo || matchFerr.ca || "",
-              numero_serie: matchFerr.numero_serie || "",
-              epi_id: matchFerr.id,
-            });
-          } else {
-            ferramentasIniciaisTemp.push({
-              ...i,
-              quantidade: 1,
-              selecionado: true,
-              numero_laudo: matchFerr.numero_laudo || "",
-              numero_serie: matchFerr.numero_serie || "",
-              ferramenta_id: matchFerr.id,
-            });
-          }
-        });
-        return;
-      }
-
-      // Tentar nos EPIs
-      const matchesEPI = episData.filter(
-        (e) =>
-          !usadasEPIFerr.has(e.id) &&
-          ((e.descricao || "").toLowerCase().trim() === descNorm ||
-            (e.nome || "").toLowerCase().trim() === descNorm)
-      );
-      if (matchesEPI.length > 0) {
-        const lista = seriado ? matchesEPI.slice(0, 2) : [matchesEPI[0]];
-        lista.forEach((matchEPI) => {
-          usadasEPIFerr.add(matchEPI.id);
-          episDeFerramentasTemp.push({
-            ...i,
-            tipo: "EPI",
-            quantidade: 1,
-            selecionado: true,
-            numero_laudo: matchEPI.numero_laudo || matchEPI.ca || "",
-            numero_serie: matchEPI.numero_serie || "",
-            epi_id: matchEPI.id,
-          });
-        });
-      }
-      // Não encontrou: ignorar (item excluído/desativado)
-    });
-
-    const usadasEPI = new Set([...usadasEPIFerr]);
-    const episDoModelo = [];
-    itensEPIBase.forEach((i) => {
-      const descNorm = (i.descricao || "").toLowerCase().trim();
-      const seriado = isItemSeriado(i.descricao);
-      const matchesEPI = episData.filter(
-        (e) =>
-          !usadasEPI.has(e.id) &&
-          ((e.descricao || "").toLowerCase().trim() === descNorm ||
-            (e.nome || "").toLowerCase().trim() === descNorm)
-      );
-      if (matchesEPI.length === 0) return; // ignorar
-      const lista = seriado ? matchesEPI.slice(0, 2) : [matchesEPI[0]];
-      lista.forEach((match) => {
-        usadasEPI.add(match.id);
-        episDoModelo.push({
-          ...i,
-          quantidade: 1,
-          selecionado: true,
-          numero_laudo: match.numero_laudo || match.ca || "",
-          numero_serie: match.numero_serie || "",
-          epi_id: match.id,
-        });
-      });
-    });
-
-    const episIniciais = [...episDeFerramentasTemp, ...episDoModelo];
-
-    return { ferramentasFinais: ferramentasIniciaisTemp, episFinais: episIniciais };
-  };
-
-  const carregarItens = useCallback(
-    async (preservarSelecao = false) => {
-      if (!empresaAtiva?.id) return;
-      try {
-        const [ferramentasData, episData] = await Promise.all([
-          sigo.entities.Ferramenta.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-          sigo.entities.EPI.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        ]);
-        setFerramentasDisponiveis(ferramentasData || []);
-        setEpisDisponiveis(episData || []);
-
-        const { ferramentasFinais, episFinais } = processarItens(ferramentasData, episData);
-
-        if (preservarSelecao) {
-          // Manter seleção/quantidade dos itens que ainda existem, remover os excluídos
-          setFerramentas((prev) => {
-            const existentes = prev
-              .filter((p) =>
-                ferramentasFinais.some(
-                  (f) =>
-                    (f.descricao || "").toLowerCase().trim() ===
-                    (p.descricao || "").toLowerCase().trim()
-                )
-              )
-              .map((p) => {
-                const novo = ferramentasFinais.find(
-                  (f) =>
-                    (f.descricao || "").toLowerCase().trim() ===
-                    (p.descricao || "").toLowerCase().trim()
-                );
-                return { ...novo, selecionado: p.selecionado, quantidade: p.quantidade };
-              });
-            const novos = ferramentasFinais.filter(
-              (f) =>
-                !prev.some(
-                  (p) =>
-                    (p.descricao || "").toLowerCase().trim() ===
-                    (f.descricao || "").toLowerCase().trim()
-                )
-            );
-            return [...existentes, ...novos].sort((a, b) =>
-              (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
-            );
-          });
-          setEpis((prev) => {
-            const existentes = prev
-              .filter((p) =>
-                episFinais.some(
-                  (e) =>
-                    (e.descricao || "").toLowerCase().trim() ===
-                    (p.descricao || "").toLowerCase().trim()
-                )
-              )
-              .map((p) => {
-                const novo = episFinais.find(
-                  (e) =>
-                    (e.descricao || "").toLowerCase().trim() ===
-                    (p.descricao || "").toLowerCase().trim()
-                );
-                return { ...novo, selecionado: p.selecionado, quantidade: p.quantidade };
-              });
-            const novos = episFinais.filter(
-              (e) =>
-                !prev.some(
-                  (p) =>
-                    (p.descricao || "").toLowerCase().trim() ===
-                    (e.descricao || "").toLowerCase().trim()
-                )
-            );
-            return [...existentes, ...novos].sort((a, b) =>
-              (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
-            );
-          });
-        } else {
-          setFerramentas(
-            ferramentasFinais.sort((a, b) =>
-              (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
-            )
-          );
-          setEpis(
-            episFinais.sort((a, b) => (a.descricao || "").localeCompare(b.descricao || "", "pt-BR"))
-          );
-        }
-      } catch (err) {
-        console.error("Erro ao carregar ferramentas/EPIs:", err);
-      }
-    },
-    [empresaAtiva?.id, funcao?.modelo_ferramentas, funcao?.modelo_epi]
-  );
-
-  // Carregar ao abrir modal
-  useEffect(() => {
-    if (open && empresaAtiva?.id) {
-      setAbaAtiva("ferramentas");
-      setNovoItemDesc("");
-      setNovoItemQtd(1);
-      setBuscaFerramenta("");
-      setLaudosNumeros({});
-      setNumerosSerie({});
-
-      if (entregaExistente) {
-        // Modo edição: carregar itens existentes
-        setObservacoes(entregaExistente.observacoes || "");
-        const itensExistentes = safeParseJSON(entregaExistente.itens, []);
-        const ferrs = itensExistentes
-          .filter((i) => i.tipo !== "EPI")
-          .map((i) => ({ ...i, selecionado: true, quantidade: i.quantidade || 1 }));
-        const episList = itensExistentes
-          .filter((i) => i.tipo === "EPI")
-          .map((i) => ({ ...i, selecionado: true, quantidade: i.quantidade || 1 }));
-        setFerramentas(ferrs);
-        setEpis(episList);
-      } else {
-        setObservacoes("");
-        setFerramentas([]);
-        setEpis([]);
-        carregarItens(false);
-      }
-    }
-  }, [open, empresaAtiva?.id, entregaExistente?.id]);
-
-  // Checa aptidão SST (ASO) ao abrir / trocar de funcionário
   useEffect(() => {
     if (open && funcionario?.id) {
       setMostrarLiberar(false);
@@ -370,284 +146,262 @@ export default function SolicitarEntregaFerramentasModal({
     }
   }, [open, funcionario?.id, checarAptidao]);
 
-  // Subscriptions para atualização automática quando itens são adicionados/excluídos
+  const ler = async () => {
+    const { Ferramenta, Caminhao, CaminhaoCampoObrigatorio, EntregaFerramental } = sigo.entities;
+    const empresa_id = empresaAtiva.id;
+    const deQuem = caminhao ? { caminhao_id: caminhao.id } : { funcionario_id: funcionario.id };
+    const [pecas, caminhoes, pedido, campos, esperando] = await Promise.all([
+      Ferramenta.filter({ empresa_id, ativo: true }),
+      Caminhao.filter({ empresa_id, ativo: true }),
+      entregaExistente && EntregaFerramental.get(entregaExistente.id),
+      caminhao && !entregaExistente
+        ? CaminhaoCampoObrigatorio.filter({ caminhao_id: caminhao.id })
+        : [],
+      entregaExistente
+        ? []
+        : EntregaFerramental.filter({ empresa_id, ...deQuem, status: "Pendente" }),
+    ]);
+    const livres = pecas.filter((peca) => estaLivre(peca, caminhoes));
+    const jaTem = pecas.filter((peca) =>
+      caminhao ? estaNoCaminhao(peca, caminhao) : peca.funcionario_id === funcionario.id
+    );
+    const pede = caminhao ? listaDoCaminhao(campos, pecas) : itensDaFuncao(funcao);
+    const jaPedido = esperando.flatMap(itensDoPedido).filter((item) => !jaSaiu(item));
+    return {
+      estoque: { pecas, livres, jaTem, pedido, esperando },
+      itens: pedido
+        ? separarPecas(itensDoPedido(pedido), livres).map((l) => ({ ...l, selecionado: true }))
+        : montarPedido(pede, [...jaTem, ...jaPedido], livres),
+    };
+  };
+
   useEffect(() => {
     if (!open || !empresaAtiva?.id) return;
-    const unsubFerramenta = sigo.entities.Ferramenta.subscribe(() => carregarItens(true));
-    const unsubEPI = sigo.entities.EPI.subscribe(() => carregarItens(true));
+    let aberta = true;
+    setAba(ABAS[0]);
+    setEstoque(null);
+    setItens([]);
+    setAvulso(AVULSO);
+    setObservacoes("");
+    ler()
+      .then((lido) => {
+        if (!aberta) return;
+        if (entregaExistente && !aindaPodeMudar(lido.estoque.pedido)) {
+          toast.error("O almoxarife já mexeu neste pedido. Para pedir mais, faça outro.");
+          onOpenChange(false);
+          return;
+        }
+        setEstoque(lido.estoque);
+        setItens(lido.itens);
+        setObservacoes(lido.estoque.pedido?.observacoes || "");
+        // só tem EPI: abre na aba deles
+        if (lido.itens.length > 0) setAba(ABAS.find((a) => lido.itens.some((l) => abaDe(l) === a)));
+      })
+      .catch((erro) => {
+        console.error("Erro ao carregar ferramentas/EPIs:", erro);
+        toast.error("Não deu para carregar. Confira a internet, feche e abra de novo.");
+      });
     return () => {
-      unsubFerramenta();
-      unsubEPI();
+      aberta = false;
     };
-  }, [open, empresaAtiva?.id, carregarItens]);
+  }, [open, empresaAtiva?.id, entregaExistente?.id, funcionario?.id, caminhao?.id]);
 
-  const updateQtd = (lista, setLista, idx, delta) => {
-    setLista(
-      lista.map((item, i) =>
-        i === idx ? { ...item, quantidade: Math.max(0, (item.quantidade || 1) + delta) } : item
-      )
-    );
+  const linhasDa = (qual) => itens.filter((linha) => abaDe(linha) === qual);
+  const marcados = itens.filter((linha) => linha.selecionado);
+  // o exame vencido barra a ferramenta; o EPI protege a pessoa e pode sair
+  const bloqueado = aptidao?.apto === false && marcados.some((linha) => linha.tipo !== "EPI");
+
+  const mudar = (linha, dados) =>
+    setItens(itens.map((outra) => (outra === linha ? { ...linha, ...dados } : outra)));
+  const marcarTodos = (selecionado) =>
+    setItens(itens.map((linha) => (abaDe(linha) === aba ? { ...linha, selecionado } : linha)));
+
+  const adicionar = (item) => {
+    const novas = separarPecas([item], sobras(estoque.livres, itens));
+    setItens([...novas.map((linha) => ({ ...linha, selecionado: true })), ...itens]);
+    setAba(abaDe(novas[0]));
   };
-
-  const setQtd = (lista, setLista, idx, val) => {
-    const n = parseInt(val);
-    if (!isNaN(n) && n >= 0) {
-      setLista(lista.map((item, i) => (i === idx ? { ...item, quantidade: n } : item)));
-    }
+  const adicionarAvulso = () => {
+    if (!avulso.descricao.trim() || !estoque) return;
+    adicionar({ ...avulso, descricao: avulso.descricao.trim(), tipo: aba.tipo });
+    setAvulso(AVULSO);
   };
-
-  const toggleItem = (lista, setLista, idx) => {
-    setLista(
-      lista.map((item, i) => (i === idx ? { ...item, selecionado: !item.selecionado } : item))
-    );
-  };
-
-  const itensSelecionados = [
-    ...ferramentas.filter((i) => i.selecionado && (i.quantidade || 0) > 0),
-    ...epis.filter((i) => i.selecionado && (i.quantidade || 0) > 0),
-  ];
 
   const handleSolicitar = async () => {
-    if (itensSelecionados.length === 0) {
-      toast.error("Selecione ao menos um item para entregar");
+    if (marcados.some((linha) => !linha.descricao.trim())) {
+      toast.error("Há um item sem nome. Escreva o nome ou desmarque.");
       return;
     }
-    if (aptidao && !aptidao.apto) {
-      toast.error(
-        "Funcionário bloqueado por SST (ASO). Regularize o ASO ou peça liberação ao Admin."
-      );
-      return;
-    }
-    setLoading(true);
+    setSalvando(true);
     try {
-      const temFerramenta = itensSelecionados.some((i) => i.tipo === "Ferramenta");
-      const temEPI = itensSelecionados.some((i) => i.tipo === "EPI");
-      const tipo =
-        temFerramenta && temEPI ? "Ferramentas e EPIs" : temFerramenta ? "Ferramentas" : "EPIs";
-
-      const payload = {
-        empresa_id: empresaAtiva.id,
-        funcionario_id: funcionario.id,
-        funcionario_nome: funcionario.nome_completo,
-        funcao_id: funcionario.funcao_id,
-        funcao_nome: funcionario.funcao_nome || funcao?.nome || "",
-        status: "Pendente",
-        tipo,
-        itens: JSON.stringify(
-          itensSelecionados.map((i) => ({
-            descricao: i.descricao,
-            tipo: i.tipo,
-            quantidade: i.quantidade,
-            numero_laudo: i.numero_laudo || "",
-            numero_serie: i.numero_serie || "",
-            ferramenta_id: i.ferramenta_id || null,
-          }))
-        ),
-        solicitante_nome: user?.full_name || "",
-        solicitante_email: user?.email || "",
-        data_solicitacao: format(new Date(), "yyyy-MM-dd"),
+      const dados = {
+        tipo: tipoDoPedido(marcados),
+        itens: itensMarcados(itens, estoque.pecas),
         observacoes,
       };
-
       if (entregaExistente) {
-        await sigo.entities.EntregaFerramental.update(entregaExistente.id, payload);
+        const { id, updated_at } = estoque.pedido;
+        await gravar([
+          {
+            tabela: "entrega_ferramental",
+            id,
+            antes: { updated_at },
+            dados: { ...dados, status: "Pendente" },
+          },
+        ]);
+        toast.success("Solicitação atualizada!");
       } else {
-        await sigo.entities.EntregaFerramental.create(payload);
+        const destino = caminhao
+          ? {
+              tipo_destinatario: "Caminhão",
+              caminhao_id: caminhao.id,
+              caminhao_placa: caminhao.placa,
+              caminhao_modelo: caminhao.modelo,
+            }
+          : {
+              funcionario_id: funcionario.id,
+              funcionario_nome: funcionario.nome_completo,
+              funcao_id: funcionario.funcao_id,
+              funcao_nome: funcionario.funcao_nome || funcao?.nome,
+            };
+        const novo = vazioENulo({
+          ...dados,
+          ...destino,
+          empresa_id: empresaAtiva.id,
+          status: "Pendente",
+          solicitante_nome: user?.full_name,
+          solicitante_email: user?.email,
+          data_solicitacao: hojeLocalISO(),
+        });
+        await gravar([{ tabela: "entrega_ferramental", dados: novo }]);
+        toast.success("Solicitação criada! O almoxarife verá no módulo Ferramental.");
       }
-      toast.success("Solicitação de entrega criada! O almoxarife verá no módulo Ferramental.");
       onSuccess ? onSuccess() : onOpenChange(false);
-    } catch (err) {
-      toast.error("Erro ao criar solicitação");
+    } catch (erro) {
+      console.error("Erro ao gravar a solicitação:", erro);
+      toast.error(porQueNaoGravou(erro));
     } finally {
-      setLoading(false);
+      setSalvando(false);
     }
   };
 
-  const renderTabela = (lista, setLista) => {
-    if (lista.length === 0) {
-      return (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-700 text-center">
-          Nenhum item selecionado.
-        </div>
-      );
-    }
+  const renderLinha = (linha) => {
+    const idx = itens.indexOf(linha);
+    const peca = estoque.pecas.find((p) => p.id === linha.ferramenta_id);
     return (
-      <div className="border border-slate-200 rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50">
-            <tr>
-              <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600 w-8"></th>
-              <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600">Item</th>
-              <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600 w-32">
-                Laudo/Série
-              </th>
-              <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-36">
-                Qtd. Solicitada
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {lista.map((item, idx) => (
-              <tr
-                key={idx}
-                className={`${idx % 2 === 0 ? "bg-white" : "bg-slate-50"} ${!item.selecionado || item.quantidade === 0 ? "opacity-40" : ""}`}
-              >
-                <td className="px-3 py-2">
-                  <input
-                    type="checkbox"
-                    checked={item.selecionado}
-                    onChange={() => toggleItem(lista, setLista, idx)}
-                    className="w-4 h-4 accent-blue-600 cursor-pointer"
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <input
-                    type="text"
-                    value={item.descricao}
-                    onChange={(e) =>
-                      setLista(
-                        lista.map((it, i) =>
-                          i === idx ? { ...it, descricao: e.target.value } : it
-                        )
-                      )
-                    }
-                    className="w-full text-sm font-medium text-slate-800 border border-transparent hover:border-slate-300 focus:border-blue-400 rounded px-1 py-0.5 bg-transparent focus:bg-white outline-none"
-                    title="Clique para editar"
-                  />
-                </td>
-                <td className="px-3 py-2 text-xs text-slate-600 space-y-1">
-                  <input
-                    type="text"
-                    placeholder="Nº Laudo"
-                    value={item.numero_laudo || ""}
-                    onChange={(e) =>
-                      setLista(
-                        lista.map((it, i) =>
-                          i === idx ? { ...it, numero_laudo: e.target.value } : it
-                        )
-                      )
-                    }
-                    className="w-full border border-slate-300 rounded px-1.5 py-0.5 text-xs bg-white outline-none focus:border-blue-400"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Nº Série"
-                    value={item.numero_serie || ""}
-                    onChange={(e) =>
-                      setLista(
-                        lista.map((it, i) =>
-                          i === idx ? { ...it, numero_serie: e.target.value } : it
-                        )
-                      )
-                    }
-                    className="w-full border border-slate-300 rounded px-1.5 py-0.5 text-xs bg-white outline-none focus:border-blue-400"
-                  />
-                </td>
-                <td className="px-3 py-2">
-                  <div className="flex items-center justify-center gap-1">
-                    <button
-                      onClick={() => updateQtd(lista, setLista, idx, -1)}
-                      disabled={!item.selecionado}
-                      className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-                    <input
-                      type="number"
-                      min={0}
-                      value={item.quantidade}
-                      onChange={(e) => setQtd(lista, setLista, idx, e.target.value)}
-                      disabled={!item.selecionado}
-                      className="w-12 text-center text-sm border border-slate-300 rounded px-1 py-0.5 disabled:opacity-30 disabled:cursor-not-allowed"
-                    />
-                    <button
-                      onClick={() => updateQtd(lista, setLista, idx, 1)}
-                      disabled={!item.selecionado}
-                      className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <tr
+        key={idx}
+        className={`border-t border-slate-100 ${linha.selecionado ? "bg-white" : "bg-slate-50"}`}
+      >
+        <td className="px-3 py-2 align-top">
+          <input
+            type="checkbox"
+            checked={linha.selecionado}
+            onChange={(e) => mudar(linha, { selecionado: e.target.checked })}
+            className="w-4 h-4 accent-blue-600 cursor-pointer"
+          />
+        </td>
+        <td className="px-3 py-2 align-top">
+          {peca ? (
+            <div className="px-1 py-0.5 text-sm font-medium text-slate-800">{linha.descricao}</div>
+          ) : (
+            <input
+              type="text"
+              value={linha.descricao}
+              onChange={(e) => mudar(linha, { descricao: e.target.value })}
+              className="w-full text-sm font-medium text-slate-800 border border-transparent hover:border-slate-300 focus:border-blue-400 rounded px-1 py-0.5 bg-transparent focus:bg-white outline-none"
+              title="Clique para editar"
+            />
+          )}
+          <PecaDaLinha
+            nome={linha.descricao}
+            peca={peca}
+            opcoes={() =>
+              sobras(
+                estoque.livres,
+                itens.filter((outra) => outra !== linha)
+              )
+            }
+            onEscolher={(escolhida) => {
+              const novas = trocarPeca(linha, escolhida).map((l) => ({
+                ...l,
+                selecionado: true,
+                aParte: !l.ferramenta_id,
+              }));
+              setItens(itens.flatMap((outra) => (outra === linha ? novas : [outra])));
+              setAba(abaDe(escolhida));
+            }}
+          />
+        </td>
+        <td className="px-3 py-2 align-top space-y-1">
+          {Object.entries(aba.numeros).map(([campo, dica]) => (
+            <input
+              key={campo}
+              type="text"
+              placeholder={dica}
+              value={linha[campo] || ""}
+              onChange={(e) => mudar(linha, { [campo]: e.target.value })}
+              className={CAMPO}
+            />
+          ))}
+        </td>
+        <td className="px-3 py-2 align-top">
+          <div className="flex items-center justify-center gap-1">
+            <button
+              type="button"
+              aria-label="Menos um"
+              onClick={() => mudar(linha, { quantidade: linha.quantidade - 1 })}
+              disabled={!linha.selecionado || linha.quantidade <= 1}
+              className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <CampoQuantidade
+              valor={linha.quantidade}
+              onChange={(quantidade) => mudar(linha, { quantidade })}
+              disabled={!linha.selecionado}
+              className="w-12 text-center text-sm border border-slate-300 rounded px-1 py-0.5 disabled:opacity-30 disabled:cursor-not-allowed"
+            />
+            <button
+              type="button"
+              aria-label="Mais um"
+              onClick={() => mudar(linha, { quantidade: linha.quantidade + 1 })}
+              disabled={!linha.selecionado}
+              className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+        </td>
+      </tr>
     );
   };
 
-  const renderBuscaFerramentas = () => {
-    const ferramentasFiltradas = ferramentasDisponiveis.filter((f) => {
-      // Filtro de disponibilidade: sem vínculo ativo OU vinculado ao mesmo funcionário/caminhão
-      const temVincAtivoOutro =
-        (f.funcionario_id && f.funcionario_id !== funcionario?.id) ||
-        (f.caminhao_id && f.caminhao_id !== entregaExistente?.caminhao_id);
-      if (temVincAtivoOutro) return false; // Não mostrar se vinculado a outro funcionário/caminhão
+  const renderTabela = (linhas) => (
+    <div className="border border-slate-200 rounded-lg overflow-hidden">
+      <table className="w-full text-sm">
+        <thead className="bg-slate-50">
+          <tr>
+            <th className="px-3 py-2 w-8"></th>
+            <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600">Item</th>
+            <th className="px-3 py-2 text-left text-xs font-semibold text-slate-600 w-32">
+              {aba.titulo}
+            </th>
+            <th className="px-3 py-2 text-center text-xs font-semibold text-slate-600 w-36">
+              Qtd. Solicitada
+            </th>
+          </tr>
+        </thead>
+        <tbody>{linhas.map(renderLinha)}</tbody>
+      </table>
+    </div>
+  );
 
-      return (
-        normalizarTexto(f.descricao).includes(normalizarTexto(buscaFerramenta.toLowerCase())) ||
-        normalizarTexto(f.codigo).includes(normalizarTexto(buscaFerramenta.toLowerCase()))
-      );
-    });
-
-    return (
-      <div className="space-y-3">
-        <input
-          type="text"
-          placeholder="Buscar ferramenta (ex: LUVA ISOLANTE 0,5KV)..."
-          value={buscaFerramenta}
-          onChange={(e) => setBuscaFerramenta(e.target.value)}
-          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-        />
-        {buscaFerramenta && ferramentasFiltradas.length > 0 && (
-          <div className="border border-slate-200 rounded-lg max-h-64 overflow-y-auto">
-            {ferramentasFiltradas.map((f, idx) => (
-              <button
-                key={f.id}
-                onClick={() => {
-                  const tipoReal = f.tipo === "EPI" ? "EPI" : "Ferramenta";
-                  const novoItem = {
-                    descricao: f.descricao,
-                    tipo: tipoReal,
-                    quantidade: 1,
-                    selecionado: true,
-                    numero_laudo: f.numero_laudo || f.ca || "",
-                    numero_serie: f.numero_serie || "",
-                    ferramenta_id: tipoReal === "Ferramenta" ? f.id : null,
-                    epi_id: tipoReal === "EPI" ? f.id : null,
-                  };
-                  if (tipoReal === "EPI") {
-                    setEpis((prev) => [...prev, novoItem]);
-                    setAbaAtiva("epis");
-                  } else {
-                    setFerramentas((prev) => [...prev, novoItem]);
-                  }
-                  setBuscaFerramenta("");
-                }}
-                className={`w-full text-left px-3 py-2 hover:bg-blue-50 border-b border-slate-100 last:border-b-0 ${idx % 2 === 0 ? "bg-white" : "bg-slate-50"}`}
-              >
-                <div className="font-medium text-slate-800">{f.descricao}</div>
-                {f.codigo && <div className="text-xs text-slate-400">{f.codigo}</div>}
-                {(f.numero_laudo || f.numero_serie) && (
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {f.numero_laudo && <span>Laudo: {f.numero_laudo}</span>}
-                    {f.numero_laudo && f.numero_serie && <span> • </span>}
-                    {f.numero_serie && <span>Série: {f.numero_serie}</span>}
-                  </div>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-        {buscaFerramenta && ferramentasFiltradas.length === 0 && (
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-500 text-center">
-            Nenhuma ferramenta encontrada
-          </div>
-        )}
-      </div>
-    );
-  };
+  const daAba = linhasDa(aba);
+  const principais = daAba.filter((linha) => !linha.aParte);
+  const aParte = daAba.filter((linha) => linha.aParte);
+  const jaTem = (estoque?.jaTem ?? []).filter((peca) => abaDe(peca) === aba);
+  const [ferr, epis] = ABAS.map((qual) => marcados.filter((l) => abaDe(l) === qual).length);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -655,28 +409,31 @@ export default function SolicitarEntregaFerramentasModal({
         side="right"
         className="w-full h-full overflow-y-auto p-0"
         data-fullscreen-modal
-        onOpenChange={(open) => {
-          if (!open) {
-            setAbaAtiva("ferramentas");
-            setObservacoes("");
-            setNovoItemDesc("");
-            setNovoItemQtd(1);
-            setLaudosNumeros({});
-            setNumerosSerie({});
-          }
-          onOpenChange(open);
-        }}
       >
         <SheetHeader className="px-6 py-4 border-b sticky top-0 bg-white z-10">
           <SheetTitle>
             {entregaExistente
               ? "Editar Solicitação de Entrega"
-              : "Solicitar Entrega de Ferramentas/EPIs"}
+              : caminhao
+                ? "Solicitar Entrega para Caminhão"
+                : "Solicitar Entrega de Ferramentas/EPIs"}
           </SheetTitle>
-          <p className="text-sm text-slate-500">
-            Funcionário: <strong>{funcionario?.nome_completo}</strong> — Função:{" "}
-            <strong>{funcao?.nome}</strong>
-          </p>
+          {caminhao ? (
+            <p className="text-sm text-slate-500">
+              Caminhão: <strong>{caminhao.placa}</strong>
+              {caminhao.modelo && ` — ${caminhao.modelo}`}
+              {onTrocarCaminhao && (
+                <button onClick={onTrocarCaminhao} className="ml-3 text-xs text-blue-600 underline">
+                  Trocar
+                </button>
+              )}
+            </p>
+          ) : (
+            <p className="text-sm text-slate-500">
+              Funcionário: <strong>{funcionario?.nome_completo}</strong> — Função:{" "}
+              <strong>{funcao?.nome}</strong>
+            </p>
+          )}
         </SheetHeader>
 
         <div className="p-6 space-y-5">
@@ -694,6 +451,7 @@ export default function SolicitarEntregaFerramentasModal({
                       <li key={i}>{m}</li>
                     ))}
                   </ul>
+                  <p className="mt-1">Os EPIs podem sair: deixe só eles marcados.</p>
                 </div>
               </div>
               {podeLiberar && !mostrarLiberar && (
@@ -750,112 +508,132 @@ export default function SolicitarEntregaFerramentasModal({
             </div>
           )}
 
+          {estoque?.esperando.length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 text-sm text-amber-800">
+              <p className="font-semibold">Já há pedido esperando a entrega</p>
+              {estoque.esperando.map((outro) => (
+                <p key={outro.id}>
+                  De {formatarDataBR(outro.data_solicitacao)}: {resumoDoPedido(outro)}
+                </p>
+              ))}
+              <p>A lista abaixo já vem sem o que foi pedido.</p>
+            </div>
+          )}
+
           {/* Abas Ferramentas / EPIs */}
           <div className="flex gap-1 bg-slate-100 p-1 rounded-lg">
-            <button
-              onClick={() => setAbaAtiva("ferramentas")}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-md text-sm font-medium transition-all ${abaAtiva === "ferramentas" ? "bg-white text-blue-700 shadow-sm border border-blue-200" : "text-slate-600 hover:text-slate-800"}`}
-            >
-              <Wrench className="w-4 h-4" />
-              Ferramentas
-              {ferramentas.length > 0 && (
-                <span
-                  className={`text-xs rounded-full px-1.5 py-0.5 font-semibold ${abaAtiva === "ferramentas" ? "bg-blue-100 text-blue-700" : "bg-slate-200 text-slate-600"}`}
+            {ABAS.map((qual) => {
+              const linhas = linhasDa(qual);
+              const aberta = qual === aba;
+              return (
+                <button
+                  key={qual.tipo}
+                  onClick={() => setAba(qual)}
+                  className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-md text-sm font-medium transition-all ${aberta ? `bg-white shadow-sm border ${qual.aberta}` : "text-slate-600 hover:text-slate-800"}`}
                 >
-                  {ferramentas.filter((i) => i.selecionado).length}/{ferramentas.length}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setAbaAtiva("epis")}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-md text-sm font-medium transition-all ${abaAtiva === "epis" ? "bg-white text-green-700 shadow-sm border border-green-200" : "text-slate-600 hover:text-slate-800"}`}
-            >
-              <Shield className="w-4 h-4" />
-              EPIs
-              {epis.length > 0 && (
-                <span
-                  className={`text-xs rounded-full px-1.5 py-0.5 font-semibold ${abaAtiva === "epis" ? "bg-green-100 text-green-700" : "bg-slate-200 text-slate-600"}`}
-                >
-                  {epis.filter((i) => i.selecionado).length}/{epis.length}
-                </span>
-              )}
-            </button>
+                  <qual.icone className="w-4 h-4" />
+                  {qual.rotulo}
+                  {linhas.length > 0 && (
+                    <span
+                      className={`text-xs rounded-full px-1.5 py-0.5 font-semibold ${aberta ? qual.contagem : "bg-slate-200 text-slate-600"}`}
+                    >
+                      {linhas.filter((l) => l.selecionado).length}/{linhas.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Conteúdo da aba */}
-          {abaAtiva === "ferramentas" ? (
-            <div className="space-y-3">
-              <label className="text-sm font-semibold text-slate-700 block">
-                Selecionar Ferramentas
-              </label>
-              {renderBuscaFerramentas()}
-              {ferramentas.length > 0 && (
-                <>
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-semibold text-slate-700">
-                      Ferramentas selecionadas
-                    </label>
+          {!estoque ? (
+            <p className="py-8 text-center text-sm text-slate-500">Carregando...</p>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label className="text-sm font-semibold text-slate-700 block">
+                  Buscar no estoque
+                </label>
+                <EscolherPeca
+                  pecas={sobras(estoque.livres, itens)}
+                  onEscolher={({ id, descricao, tipo }) =>
+                    adicionar({ ferramenta_id: id, descricao, tipo, quantidade: 1 })
+                  }
+                />
+              </div>
+
+              {estoque.pedido?.status === "Cancelada" && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  Este pedido foi cancelado. Ao salvar, ele volta para a fila do almoxarife.
+                </p>
+              )}
+
+              {jaTem.length > 0 && (
+                <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  <summary className="cursor-pointer font-medium">
+                    {caminhao ? "Já está neste caminhão" : "Já está com o funcionário"} (
+                    {somarUnidades(jaTem)})
+                  </summary>
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {jaTem.map((peca) => (
+                      <li key={peca.id}>
+                        {unidades(peca) > 1 && `${unidades(peca)} x `}
+                        {peca.descricao} <span className="text-slate-400">{peca.codigo}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-slate-700">O que vai</span>
+                  {daAba.length > 0 && (
                     <div className="flex gap-2">
                       <button
-                        onClick={() =>
-                          setFerramentas(ferramentas.map((i) => ({ ...i, selecionado: true })))
-                        }
+                        onClick={() => marcarTodos(true)}
                         className="text-xs text-blue-600 hover:underline"
                       >
                         Todos
                       </button>
                       <button
-                        onClick={() =>
-                          setFerramentas(ferramentas.map((i) => ({ ...i, selecionado: false })))
-                        }
+                        onClick={() => marcarTodos(false)}
                         className="text-xs text-slate-500 hover:underline"
                       >
                         Nenhum
                       </button>
                     </div>
-                  </div>
-                  {renderTabela(ferramentas, setFerramentas)}
-                </>
-              )}
-            </div>
-          ) : (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-sm font-semibold text-slate-700">EPIs a entregar</label>
-                {epis.length > 0 && (
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setEpis(epis.map((i) => ({ ...i, selecionado: true })))}
-                      className="text-xs text-green-600 hover:underline"
-                    >
-                      Todos
-                    </button>
-                    <button
-                      onClick={() => setEpis(epis.map((i) => ({ ...i, selecionado: false })))}
-                      className="text-xs text-slate-500 hover:underline"
-                    >
-                      Nenhum
-                    </button>
+                  )}
+                </div>
+                {principais.length > 0 && renderTabela(principais)}
+                {aParte.length > 0 && (
+                  <>
+                    <p className="pt-2 text-sm text-amber-700">
+                      Faltam, mas não há peça livre no cadastro ({aParte.length}). Marque o que
+                      precisa ir mesmo assim.
+                    </p>
+                    {renderTabela(aParte)}
+                  </>
+                )}
+                {daAba.length === 0 && (
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-700 text-center">
+                    Nada nesta lista. Busque no estoque ou adicione um item avulso.
                   </div>
                 )}
               </div>
-              {renderTabela(epis, setEpis)}
             </div>
           )}
 
           {/* Resumo */}
-          {itensSelecionados.length > 0 && (
+          {marcados.length > 0 && (
             <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-2 flex items-center gap-2">
               <PackageCheck className="w-4 h-4 text-blue-600 flex-shrink-0" />
               <span className="text-sm text-blue-700">
-                <strong>{itensSelecionados.length}</strong> item(ns) selecionado(s) para entrega
-                {ferramentas.filter((i) => i.selecionado).length > 0 &&
-                  epis.filter((i) => i.selecionado).length > 0 && (
-                    <span className="text-blue-500 ml-1">
-                      ({ferramentas.filter((i) => i.selecionado).length} ferr. +{" "}
-                      {epis.filter((i) => i.selecionado).length} EPIs)
-                    </span>
-                  )}
+                <strong>{marcados.length}</strong> item(ns) selecionado(s) para entrega
+                {ferr > 0 && epis > 0 && (
+                  <span className="text-blue-500 ml-1">
+                    ({ferr} ferr. + {epis} EPIs)
+                  </span>
+                )}
               </span>
             </div>
           )}
@@ -865,112 +643,25 @@ export default function SolicitarEntregaFerramentasModal({
             <label className="text-sm font-semibold text-slate-700 mb-2 block">
               Adicionar item avulso
             </label>
-            {/* Sugestões de preenchimento automático */}
-            {novoItemDesc.length > 0 && (
-              <div className="mb-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                <p className="text-xs text-amber-700 font-semibold mb-1">
-                  Sugestões de Alto Preenchimento:
-                </p>
-                <div className="space-y-1">
-                  {ferramentas
-                    .filter(
-                      (f) =>
-                        normalizarTexto(f.descricao).includes(
-                          normalizarTexto(novoItemDesc.toLowerCase())
-                        ) && f.descricao !== novoItemDesc
-                    )
-                    .slice(0, 3)
-                    .map((f, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => {
-                          setNovoItemDesc(f.descricao);
-                          setNovoItemQtd(f.quantidade_modelo || 1);
-                        }}
-                        className="w-full text-left px-2 py-1.5 bg-white rounded border border-amber-100 hover:bg-amber-100 text-xs text-amber-900 transition-colors"
-                      >
-                        <div className="font-medium">{f.descricao}</div>
-                        <div className="text-amber-700">
-                          Qtd. sugerida: {f.quantidade_modelo || 1}
-                        </div>
-                      </button>
-                    ))}
-                  {epis
-                    .filter(
-                      (e) =>
-                        normalizarTexto(e.descricao).includes(
-                          normalizarTexto(novoItemDesc.toLowerCase())
-                        ) && e.descricao !== novoItemDesc
-                    )
-                    .slice(0, 3)
-                    .map((e, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => {
-                          setNovoItemDesc(e.descricao);
-                          setNovoItemQtd(e.quantidade_modelo || 1);
-                        }}
-                        className="w-full text-left px-2 py-1.5 bg-white rounded border border-amber-100 hover:bg-amber-100 text-xs text-amber-900 transition-colors"
-                      >
-                        <div className="font-medium">{e.descricao}</div>
-                        <div className="text-amber-700">
-                          Qtd. sugerida: {e.quantidade_modelo || 1}
-                        </div>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            )}
             <div className="flex gap-2">
               <input
                 type="text"
-                placeholder={
-                  abaAtiva === "ferramentas" ? "Nome da ferramenta..." : "Nome do EPI..."
-                }
-                value={novoItemDesc}
-                onChange={(e) => setNovoItemDesc(e.target.value)}
+                placeholder={aba.avulso}
+                value={avulso.descricao}
+                onChange={(e) => setAvulso({ ...avulso, descricao: e.target.value })}
+                onKeyDown={(e) => e.key === "Enter" && adicionarAvulso()}
                 className="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && novoItemDesc.trim()) {
-                    const item = {
-                      descricao: novoItemDesc.trim(),
-                      tipo: abaAtiva === "ferramentas" ? "Ferramenta" : "EPI",
-                      quantidade_modelo: novoItemQtd,
-                      quantidade: novoItemQtd,
-                      selecionado: true,
-                    };
-                    if (abaAtiva === "ferramentas") setFerramentas((prev) => [...prev, item]);
-                    else setEpis((prev) => [...prev, item]);
-                    setNovoItemDesc("");
-                    setNovoItemQtd(1);
-                  }
-                }}
               />
-              <input
-                type="number"
-                min={1}
-                value={novoItemQtd}
-                onChange={(e) => setNovoItemQtd(parseInt(e.target.value) || 1)}
+              <CampoQuantidade
+                valor={avulso.quantidade}
+                onChange={(quantidade) => setAvulso({ ...avulso, quantidade })}
                 className="w-16 border border-slate-300 rounded-lg px-2 py-1.5 text-sm text-center"
               />
               <Button
                 size="sm"
-                onClick={() => {
-                  if (!novoItemDesc.trim()) return;
-                  const item = {
-                    descricao: novoItemDesc.trim(),
-                    tipo: abaAtiva === "ferramentas" ? "Ferramenta" : "EPI",
-                    quantidade_modelo: novoItemQtd,
-                    quantidade: novoItemQtd,
-                    selecionado: true,
-                    status: "Pendente",
-                  };
-                  if (abaAtiva === "ferramentas") setFerramentas((prev) => [...prev, item]);
-                  else setEpis((prev) => [...prev, item]);
-                  setNovoItemDesc("");
-                  setNovoItemQtd(1);
-                }}
-                disabled={!novoItemDesc.trim()}
+                aria-label="Adicionar item avulso"
+                onClick={adicionarAvulso}
+                disabled={!avulso.descricao.trim() || !estoque}
                 className="bg-blue-600 hover:bg-blue-700 text-white px-3"
               >
                 <Plus className="w-4 h-4" />
@@ -999,21 +690,19 @@ export default function SolicitarEntregaFerramentasModal({
             </Button>
             <Button
               onClick={handleSolicitar}
-              disabled={loading || itensSelecionados.length === 0 || (aptidao && !aptidao.apto)}
+              disabled={salvando || !open || marcados.length === 0 || bloqueado}
               className="flex-1 bg-blue-600 hover:bg-blue-700 text-white gap-2"
             >
-              {loading ? (
+              {salvando ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <PackageCheck className="w-4 h-4" />
               )}
-              {loading
-                ? entregaExistente
-                  ? "Salvando..."
-                  : "Criando..."
+              {salvando
+                ? "Salvando..."
                 : entregaExistente
-                  ? `Salvar Alterações (${itensSelecionados.length})`
-                  : `Solicitar Entrega (${itensSelecionados.length})`}
+                  ? `Salvar Alterações (${marcados.length})`
+                  : `Solicitar Entrega (${marcados.length})`}
             </Button>
           </div>
         </div>

@@ -1,45 +1,45 @@
-import React, { useState } from "react";
+import React from "react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Printer } from "lucide-react";
 import { format } from "date-fns";
 import { declaracaoDeEPI } from "@/lib/declaracao-epi";
+import { caDoItem, itensDoPedido, jaSaiu } from "@/lib/ferramental-pedido";
 import { formatarDataBR } from "@/lib/financeiro-utils";
-import { safeParseJSON } from "@/lib/json-utils";
 import { resolveStorageUrl } from "@/api/sigoClient";
 import { escaparHtml, urlSegura } from "@/lib/html-seguro";
 
-export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega, empresaAtiva }) {
-  const [tipoImpressao, setTipoImpressao] = useState("ambos"); // 'ambos', 'ferramentas', 'epis'
+// o que ainda não saiu fica em branco, para preencher à mão
+const retirada = (item) => (jaSaiu(item) ? formatarDataBR(item.data_entrega) : "__/__/____");
 
+export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega, empresaAtiva }) {
   if (!entrega) return null;
 
-  const itens = safeParseJSON(entrega.itens, []);
+  const nome = entrega.funcionario_nome || `Caminhão ${entrega.caminhao_placa}`;
+  const itens = itensDoPedido(entrega);
 
   // Separar ferramentas e EPIs
   const ferramentas = itens.filter((i) => i.tipo !== "EPI");
-  const epis = itens.filter((i) => i.tipo === "EPI");
+  // a folha de EPI não tem a coluna ENTREGUE: no pedido encerrado, o que não saiu não pode ir para a assinatura
+  const epis = itens.filter(
+    (i) => i.tipo === "EPI" && (entrega.status !== "Entregue" || jaSaiu(i))
+  );
 
-  const handleImprimirFerramentas = async () => {
-    // Abre a janela ANTES do await (senão o bloqueador de pop-up barra); o logo
-    // é a ref "bucket/caminho" → URL assinada na hora (Base44/sumido → sem logo)
-    const pw = window.open("", "", "height=800,width=1200");
-    if (!pw) return;
-    const logoUrl = (await resolveStorageUrl(empresaAtiva?.logo_url)) || "";
+  const folhaDeFerramentas = (logoUrl) => {
     const linhasVazias = Math.max(0, 45 - ferramentas.length);
 
     const rowsHtml = ferramentas
       .map(
         (item) => `
       <tr style="height:20px">
-        <td style="border:1px solid #000;padding:4px">${entrega.data_entrega ? formatarDataBR(entrega.data_entrega) : "__/__/____"}</td>
+        <td style="border:1px solid #000;padding:4px">${retirada(item)}</td>
         <td style="border:1px solid #000;padding:4px">__/__/____</td>
-        <td style="border:1px solid #000;padding:4px;text-align:center">${escaparHtml(item.quantidade || 1)}</td>
-        <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:bold">${escaparHtml(item.quantidade_entregue ?? item.quantidade ?? 1)}</td>
-        <td style="border:1px solid #000;padding:4px;font-size:10px">${escaparHtml(item.descricao || item.ferramenta || item.item || "")}</td>
+        <td style="border:1px solid #000;padding:4px;text-align:center">${escaparHtml(item.quantidade)}</td>
+        <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:bold">${escaparHtml(item.quantidade_entregue || "")}</td>
+        <td style="border:1px solid #000;padding:4px;font-size:10px">${escaparHtml(item.descricao)}</td>
         <td style="border:1px solid #000;padding:4px;font-size:10px">${escaparHtml(item.numero_serie || "")}</td>
-        <td style="border:1px solid #000;padding:4px">${entrega.biometria_capturada ? "✓ Digital" : ""}</td>
-        <td style="border:1px solid #000;padding:4px">${escaparHtml(entrega.responsavel_entrega_nome || "")}</td>
+        <td style="border:1px solid #000;padding:4px">${entrega.biometria_capturada && jaSaiu(item) ? "✓ Digital" : ""}</td>
+        <td style="border:1px solid #000;padding:4px">${escaparHtml(item.responsavel_entrega || "")}</td>
       </tr>
     `
       )
@@ -64,25 +64,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
 
     const dataAdmissao = entrega.data_entrega ? formatarDataBR(entrega.data_entrega) : "";
 
-    pw.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="UTF-8">
-          <title>Lista de Ferramentas - ${escaparHtml(entrega.funcionario_nome)}</title>
-          <style>
-            @page { size: A4 landscape; margin: 10mm; margin-top: 0; margin-bottom: 0; }
-            * { margin: 0; padding: 0; box-sizing: border-box; }
-            html, body { font-family: Arial, sans-serif; font-size: 12px; background: white; }
-            img { display: block; max-width: 100%; }
-            table { border-collapse: collapse; width: 100%; font-size: 11px; }
-            table td, table th { border: 1px solid #000; padding: 6px; text-align: left; }
-            table th { background-color: #e0e0e0; font-weight: bold; }
-            h1 { font-size: 14px; font-weight: bold; text-align: center; margin: 10px 0; }
-            @media print { body { margin: 0; padding: 10px; } }
-          </style>
-        </head>
-        <body>
+    return `
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:12px;border-bottom:3px solid #000;gap:20px">
             <div style="min-width:80px">
               ${logoUrl ? `<img src="${escaparHtml(urlSegura(logoUrl))}" alt="Logo" style="max-height:70px;max-width:200px;object-fit:contain" />` : ""}
@@ -96,7 +78,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0;margin-bottom:4px">
               <div style="border-bottom:1px solid #000;padding-bottom:2px">
                 <strong>NOME:</strong>
-                <div style="margin-top:2px">${escaparHtml(entrega.funcionario_nome)}</div>
+                <div style="margin-top:2px">${escaparHtml(nome)}</div>
               </div>
               <div style="border-bottom:1px solid #000;padding-bottom:2px;padding-left:20px">
                 <strong>FUNÇÃO:</strong>
@@ -159,49 +141,10 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
               <strong style="font-size:10px">Responsável pela Entrega</strong>
             </div>
           </div>
-        </body>
-      </html>
-    `);
-    pw.document.close();
-    const imgs = pw.document.images;
-    if (imgs.length === 0) {
-      setTimeout(() => {
-        pw.focus();
-        pw.print();
-        pw.close();
-      }, 500);
-    } else {
-      let loaded = 0;
-      Array.from(imgs).forEach((img) => {
-        const done = () => {
-          loaded++;
-          if (loaded === imgs.length) {
-            pw.focus();
-            pw.print();
-            pw.close();
-          }
-        };
-        if (img.complete) done();
-        else {
-          img.onload = done;
-          img.onerror = done;
-        }
-      });
-      setTimeout(() => {
-        if (loaded < imgs.length) {
-          pw.focus();
-          pw.print();
-          pw.close();
-        }
-      }, 3000);
-    }
+    `;
   };
 
-  const handleImprimirEPIs = async () => {
-    // Abre a janela ANTES do await (senão o bloqueador de pop-up barra)
-    const pw = window.open("", "", "height=800,width=1200");
-    if (!pw) return;
-    const logoUrl = (await resolveStorageUrl(empresaAtiva?.logo_url)) || "";
+  const folhaDeEPIs = (logoUrl) => {
     const epicsPage1 = epis.slice(0, 45);
     const epicsPage2 = epis.slice(45);
 
@@ -211,13 +154,13 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
         .map(
           (epi) => `
         <tr style="height:20px">
+          <td style="border:1px solid #000;padding:4px">${retirada(epi)}</td>
           <td style="border:1px solid #000;padding:4px">__/__/____</td>
-          <td style="border:1px solid #000;padding:4px">__/__/____</td>
-          <td style="border:1px solid #000;padding:4px;text-align:center">${escaparHtml(epi.quantidade || 1)}</td>
-          <td style="border:1px solid #000;padding:4px">${escaparHtml(epi.descricao || epi.item || "")}</td>
-          <td style="border:1px solid #000;padding:4px;font-size:10px">${escaparHtml(epi.ca || "")}</td>
+          <td style="border:1px solid #000;padding:4px;text-align:center">${escaparHtml(epi.quantidade)}</td>
+          <td style="border:1px solid #000;padding:4px">${escaparHtml(epi.descricao)}</td>
+          <td style="border:1px solid #000;padding:4px;font-size:10px">${escaparHtml(caDoItem(epi))}</td>
           <td style="border:1px solid #000;padding:4px"></td>
-          <td style="border:1px solid #000;padding:4px"></td>
+          <td style="border:1px solid #000;padding:4px">${escaparHtml(epi.responsavel_entrega || "")}</td>
         </tr>
       `
         )
@@ -258,7 +201,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0;margin-bottom:4px">
               <div style="border-bottom:1px solid #000;padding-bottom:2px">
                 <strong>NOME:</strong>
-                <div style="margin-top:2px">${escaparHtml(entrega.funcionario_nome)}</div>
+                <div style="margin-top:2px">${escaparHtml(nome)}</div>
               </div>
               <div style="border-bottom:1px solid #000;padding-bottom:2px;padding-left:20px">
                 <strong>FUNÇÃO:</strong>
@@ -322,12 +265,25 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
       `;
     };
 
+    return `
+          ${renderPage(epicsPage1, false)}
+          ${epicsPage2.length > 0 ? renderPage(epicsPage2, true) : ""}
+    `;
+  };
+
+  // as folhas saem numa janela só: a segunda, aberta pelo mesmo clique, o navegador barra
+  const imprimir = async (titulo, folhas) => {
+    // Abre a janela ANTES do await (senão o bloqueador de pop-up barra); o logo
+    // é a ref "bucket/caminho" → URL assinada na hora (Base44/sumido → sem logo)
+    const pw = window.open("", "", "height=800,width=1200");
+    if (!pw) return;
+    const logoUrl = (await resolveStorageUrl(empresaAtiva?.logo_url)) || "";
     pw.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
           <meta charset="UTF-8">
-          <title>Lista de EPIs - ${escaparHtml(entrega.funcionario_nome)}</title>
+          <title>${titulo} - ${escaparHtml(nome)}</title>
           <style>
             @page { size: A4 landscape; margin: 10mm; margin-top: 0; margin-bottom: 0; }
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -341,8 +297,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
           </style>
         </head>
         <body>
-          ${renderPage(epicsPage1, false)}
-          ${epicsPage2.length > 0 ? renderPage(epicsPage2, true) : ""}
+          ${folhas.map((folha) => folha(logoUrl)).join('<div style="page-break-after:always"></div>')}
         </body>
       </html>
     `);
@@ -381,11 +336,6 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
     }
   };
 
-  const handleImprimirAmbos = () => {
-    handleImprimirFerramentas();
-    setTimeout(() => handleImprimirEPIs(), 1500);
-  };
-
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -397,21 +347,21 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
           <SheetTitle>Ficha de Entrega</SheetTitle>
           <div className="flex gap-2">
             <Button
-              onClick={handleImprimirFerramentas}
+              onClick={() => imprimir("Lista de Ferramentas", [folhaDeFerramentas])}
               className="gap-2 bg-blue-600 text-white hover:bg-blue-700"
             >
               <Printer className="w-4 h-4" />
               Ferramentas
             </Button>
             <Button
-              onClick={handleImprimirEPIs}
+              onClick={() => imprimir("Lista de EPIs", [folhaDeEPIs])}
               className="gap-2 bg-green-600 text-white hover:bg-green-700"
             >
               <Printer className="w-4 h-4" />
               EPIs
             </Button>
             <Button
-              onClick={handleImprimirAmbos}
+              onClick={() => imprimir("Ficha de Entrega", [folhaDeFerramentas, folhaDeEPIs])}
               className="gap-2 bg-slate-800 text-white hover:bg-slate-700"
             >
               <Printer className="w-4 h-4" />
@@ -422,8 +372,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
         <div className="p-6 space-y-4">
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div>
-              <span className="text-slate-500">Funcionário:</span>{" "}
-              <strong>{entrega.funcionario_nome}</strong>
+              <span className="text-slate-500">Para:</span> <strong>{nome}</strong>
             </div>
             <div>
               <span className="text-slate-500">Função:</span> <strong>{entrega.funcao_nome}</strong>
@@ -472,9 +421,7 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
               <tbody>
                 {itens.map((item, idx) => (
                   <tr key={idx} className={idx % 2 === 0 ? "bg-white" : "bg-slate-50"}>
-                    <td className="px-4 py-2 text-slate-800">
-                      {item.descricao || item.ferramenta || item.item || ""}
-                    </td>
+                    <td className="px-4 py-2 text-slate-800">{item.descricao}</td>
                     <td className="px-4 py-2">
                       <span
                         className={`text-xs px-2 py-0.5 rounded font-medium ${item.tipo === "EPI" ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"}`}
@@ -482,9 +429,9 @@ export default function ImprimirFichaEntregaModal({ open, onOpenChange, entrega,
                         {item.tipo || "Ferramenta"}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-center text-slate-600">{item.quantidade || 1}</td>
+                    <td className="px-4 py-2 text-center text-slate-600">{item.quantidade}</td>
                     <td className="px-4 py-2 text-center font-semibold text-slate-800">
-                      {item.quantidade_entregue ?? item.quantidade ?? 1}
+                      {item.quantidade_entregue}
                     </td>
                     <td className="px-4 py-2 text-slate-500">{item.numero_serie || "-"}</td>
                   </tr>

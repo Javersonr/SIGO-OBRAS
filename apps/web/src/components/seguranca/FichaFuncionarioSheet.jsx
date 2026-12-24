@@ -36,11 +36,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { somarUnidades, unidades } from "@/lib/ferramental-peca";
+import { safeParseJSON } from "@/lib/json-utils";
 
 /**
  * Ficha do Funcionário — abre ao clicar no nome na aba Funcionários.
- * Edição dos dados principais + histórico: advertências (CRUD), vistorias
- * (inspeções de ferramental/EPI), cursos (matrículas EAD) e documentos.
+ * Edição dos dados principais + histórico: advertências (CRUD), ferramentas,
+ * cursos (matrículas EAD) e documentos.
  */
 
 const fmtData = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
@@ -74,7 +76,6 @@ export default function FichaFuncionarioSheet({
   const [form, setForm] = useState(funcionario || {});
   const [advertencias, setAdvertencias] = useState([]);
   const [anexoAberto, setAnexoAberto] = useState(null); // { url: ref, nome }
-  const [vistorias, setVistorias] = useState([]);
   const [cursos, setCursos] = useState([]);
   const [movimentacoes, setMovimentacoes] = useState([]);
   const [ferramentasPosse, setFerramentasPosse] = useState([]);
@@ -95,12 +96,8 @@ export default function FichaFuncionarioSheet({
   const carregarHistorico = async (f) => {
     setCarregando(true);
     try {
-      const [advs, insps, mats, cursosCat, movs, ferrs, certs] = await Promise.all([
+      const [advs, mats, cursosCat, movs, ferrs, certs] = await Promise.all([
         sigo.entities.FuncionarioAdvertencia.filter({
-          empresa_id: empresaAtiva.id,
-          funcionario_id: f.id,
-        }),
-        sigo.entities.InspecaoFerramenta.filter({
           empresa_id: empresaAtiva.id,
           funcionario_id: f.id,
         }),
@@ -131,9 +128,6 @@ export default function FichaFuncionarioSheet({
       });
       setCiencias(cien.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")));
       setAdvertencias(advs.sort((a, b) => (b.data || "").localeCompare(a.data || "")));
-      setVistorias(
-        insps.sort((a, b) => (b.data_inspecao || "").localeCompare(a.data_inspecao || ""))
-      );
       setMovimentacoes(
         movs.sort((a, b) => (b.data_movimentacao || "").localeCompare(a.data_movimentacao || ""))
       );
@@ -269,6 +263,9 @@ export default function FichaFuncionarioSheet({
   };
 
   if (!funcionario) return null;
+  // o cadastro grava estas listas como texto; as que vieram da importação antiga são listas de verdade
+  const documentos = safeParseJSON(funcionario.documentos_pessoais, []);
+  const fichasDeEpi = safeParseJSON(funcionario.epis_anexos, []);
 
   return (
     <Sheet open={!!funcionario} onOpenChange={(v) => !v && onClose?.()}>
@@ -329,11 +326,10 @@ export default function FichaFuncionarioSheet({
 
             {/* Documentos pessoais */}
             <h3 className="font-semibold text-slate-800 pt-3 flex items-center gap-2">
-              <FileText className="w-4 h-4" /> Documentos (
-              {(funcionario.documentos_pessoais || []).length})
+              <FileText className="w-4 h-4" /> Documentos ({documentos.length})
             </h3>
             <div className="space-y-1">
-              {(funcionario.documentos_pessoais || []).map((d, i) => (
+              {documentos.map((d, i) => (
                 <button
                   key={i}
                   onClick={() => abrirRef(d.url, d.nome)}
@@ -342,7 +338,7 @@ export default function FichaFuncionarioSheet({
                   {d.nome || d.url}
                 </button>
               ))}
-              {!(funcionario.documentos_pessoais || []).length && (
+              {!documentos.length && (
                 <p className="text-sm text-slate-400">Nenhum documento anexado.</p>
               )}
             </div>
@@ -627,11 +623,10 @@ export default function FichaFuncionarioSheet({
                 {/* EPIs */}
                 <div>
                   <h3 className="font-semibold text-slate-800 flex items-center gap-2">
-                    <FileText className="w-4 h-4" /> Fichas de EPI (
-                    {(funcionario.epis_anexos || []).length})
+                    <FileText className="w-4 h-4" /> Fichas de EPI ({fichasDeEpi.length})
                   </h3>
                   <div className="mt-1 space-y-1">
-                    {(funcionario.epis_anexos || []).map((d, i) => (
+                    {fichasDeEpi.map((d, i) => (
                       <button
                         key={i}
                         onClick={() => abrirRef(d.url || d.ref, d.nome)}
@@ -640,7 +635,7 @@ export default function FichaFuncionarioSheet({
                         {d.nome || d.url || d.ref}
                       </button>
                     ))}
-                    {!(funcionario.epis_anexos || []).length && (
+                    {!fichasDeEpi.length && (
                       <p className="text-sm text-slate-400">Nenhuma ficha de EPI anexada.</p>
                     )}
                   </div>
@@ -650,7 +645,7 @@ export default function FichaFuncionarioSheet({
                 <div>
                   <h3 className="font-semibold text-slate-800 flex items-center gap-2">
                     <ClipboardCheck className="w-4 h-4" /> Ferramentas em posse (
-                    {ferramentasPosse.length})
+                    {somarUnidades(ferramentasPosse)})
                   </h3>
                   <div className="mt-1 space-y-1">
                     {ferramentasPosse.map((fe) => (
@@ -658,7 +653,10 @@ export default function FichaFuncionarioSheet({
                         key={fe.id}
                         className="flex items-center gap-2 text-sm bg-white border rounded p-2"
                       >
-                        <span className="flex-1">{fe.nome || fe.descricao || fe.codigo}</span>
+                        <span className="flex-1">
+                          {unidades(fe) > 1 && `${unidades(fe)} x `}
+                          {fe.nome || fe.descricao || fe.codigo}
+                        </span>
                         {fe.codigo && <span className="text-xs text-slate-400">{fe.codigo}</span>}
                       </div>
                     ))}
@@ -678,7 +676,7 @@ export default function FichaFuncionarioSheet({
                       >
                         <span className="text-slate-500">{fmtData(mv.data_movimentacao)}</span>
                         <Badge variant="outline">{mv.tipo_movimentacao}</Badge>
-                        <span className="flex-1 truncate">{mv.ferramenta_nome || "-"}</span>
+                        <span className="flex-1 truncate">{mv.ferramenta_descricao || "-"}</span>
                         {mv.data_devolucao ? (
                           <span className="text-xs text-emerald-600">
                             devolvida {fmtData(mv.data_devolucao)}
@@ -692,31 +690,6 @@ export default function FichaFuncionarioSheet({
                     ))}
                     {!movimentacoes.length && (
                       <p className="text-sm text-slate-400">Nenhuma movimentação registrada.</p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Vistorias (inspeções de ferramental/EPI) */}
-                <div>
-                  <h3 className="font-semibold text-slate-800 flex items-center gap-2">
-                    <ClipboardCheck className="w-4 h-4" /> Vistorias de ferramental/EPI (
-                    {vistorias.length})
-                  </h3>
-                  <div className="mt-1 space-y-1">
-                    {vistorias.slice(0, 10).map((v) => (
-                      <div
-                        key={v.id}
-                        className="flex items-center gap-2 text-sm bg-white border rounded p-2"
-                      >
-                        <span className="text-slate-500">{fmtData(v.data_inspecao)}</span>
-                        <span className="flex-1">
-                          {v.ferramenta_nome || v.checklist_nome || "Inspeção"}
-                        </span>
-                        {v.status && <Badge variant="outline">{v.status}</Badge>}
-                      </div>
-                    ))}
-                    {!vistorias.length && (
-                      <p className="text-sm text-slate-400">Nenhuma vistoria registrada.</p>
                     )}
                   </div>
                 </div>

@@ -837,8 +837,12 @@ export default function FuncaoModal({
                       <span>Ação</span>
                     </div>
                     {safeParseJSON(formData.modelo_ferramentas, [])
-                      .sort((a, b) => (a.ferramenta || "").localeCompare(b.ferramenta || ""))
-                      .map((ferr, idx) => (
+                      // o idx é o da lista guardada: mostrar em ordem não pode trocar a linha mexida
+                      .map((ferr, idx) => ({ ferr, idx }))
+                      .sort((a, b) =>
+                        (a.ferr.ferramenta || "").localeCompare(b.ferr.ferramenta || "")
+                      )
+                      .map(({ ferr, idx }) => (
                         <div
                           key={idx}
                           className="grid gap-2 items-center p-2 bg-slate-50 rounded hover:bg-slate-100 transition-colors"

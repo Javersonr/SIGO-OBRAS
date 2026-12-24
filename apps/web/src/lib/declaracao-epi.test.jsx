@@ -3,14 +3,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Sem DOM: o painel é desenhado direto, e cada botão guarda o que faz para o teste poder tocar nele.
-const tela = vi.hoisted(() => ({ botoes: {}, impresso: "" }));
+const tela = vi.hoisted(() => ({ botoes: {}, impresso: "", janelas: 0 }));
 vi.stubGlobal("window", {
-  open: () => ({
-    document: { write: (html) => (tela.impresso += html), close() {}, images: [] },
-    focus() {},
-    print() {},
-    close() {},
-  }),
+  open: () => {
+    tela.janelas++;
+    return {
+      document: { write: (html) => (tela.impresso += html), close() {}, images: [] },
+      focus() {},
+      print() {},
+      close() {},
+    };
+  },
 });
 vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} });
 vi.stubGlobal("React", React); // a ficha da entrega não importa o React: no site, quem põe é o Vite
@@ -71,6 +74,7 @@ const daEntrega = { open: true, onOpenChange() {}, entrega };
 beforeEach(() => {
   tela.botoes = {};
   tela.impresso = "";
+  tela.janelas = 0;
 });
 
 describe("declaração da ficha de EPI", () => {
@@ -115,5 +119,14 @@ describe("as fichas impressas", () => {
     expect(texto(tela.impresso)).toContain(DECLARACAO);
     // o nome vem do cadastro: entra escapado na página de impressão
     expect(tela.impresso).toContain("OBRAS &amp; REDES LTDA");
+  });
+
+  it("as duas listas saem numa janela só: a segunda o navegador barra", async () => {
+    renderToStaticMarkup(<ImprimirFichaEntregaModal {...daEntrega} empresaAtiva={EMPRESA} />);
+    await tela.botoes.Ambos();
+    expect(tela.janelas).toBe(1);
+    expect(texto(tela.impresso)).toMatch(
+      /LISTA DE ENTREGA DE FERRAMENTAS.*LISTA DE ENTREGA DE EPIs/
+    );
   });
 });

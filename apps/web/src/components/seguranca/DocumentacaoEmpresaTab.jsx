@@ -1,4 +1,5 @@
 import { normalizarTexto } from "@/lib/busca";
+import { vazioENulo } from "@/lib/campos-vazios";
 import React, { useState, useEffect } from "react";
 import { sigo, resolveStorageUrl } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
@@ -182,7 +183,7 @@ export default function DocumentacaoEmpresaTab({ empresaAtiva, temPermissao, per
     }
     setSaving(true);
     try {
-      const data = { ...form, empresa_id: empresaAtiva.id };
+      const data = vazioENulo({ ...form, empresa_id: empresaAtiva.id });
       if (editando) {
         await sigo.entities.DocumentoEmpresa.update(editando.id, data);
         toast.success("Documento atualizado");

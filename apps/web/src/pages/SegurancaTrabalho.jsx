@@ -34,7 +34,6 @@ import RHTab from "../components/seguranca/RHTab";
 import DocumentacaoTab from "../components/seguranca/DocumentacaoTab";
 import Caminhoes from "@/components/caminhoes/Caminhoes";
 import InspecaoCampoSegurancaTab from "@/components/seguranca/InspecaoCampoTab";
-import InspecaoCampoTabFerramental from "@/components/ferramental/InspecaoCampoTab";
 import DocumentacaoEmpresaTab from "@/components/seguranca/DocumentacaoEmpresaTab";
 import SolicitarEntregaFerramentasModal from "@/components/seguranca/SolicitarEntregaFerramentasModal";
 import SolicitacoesEntregaTab from "@/components/seguranca/SolicitacoesEntregaTab";
@@ -93,6 +92,8 @@ import {
 import { toast } from "sonner";
 import { sugestaoDeMatricula, textoDaSugestao } from "@/lib/ead-matricula-funcao";
 import { criarSalvamentoAutomatico } from "@/lib/salvamento-automatico";
+import { vazioENulo } from "@/lib/campos-vazios";
+import { unidades } from "@/lib/ferramental-peca";
 import { cn } from "@/lib/utils";
 import { FILTRO_SEM_RESPOSTA, rotuloDaAbaTreinamentos, textoPendentes } from "@/lib/ead-duvidas";
 import { permissoesEad } from "@/lib/ead-permissoes";
@@ -147,10 +148,10 @@ export default function SegurancaTrabalho() {
   const [sugestaoMatricula, setSugestaoMatricula] = useState(null);
   const [funcionarios, setFuncionarios] = useState([]);
   const [funcoes, setFuncoes] = useState([]);
-  const [inspecoesFerramental, setInspecoesFerramental] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [showFuncionarioModal, setShowFuncionarioModal] = useState(false);
   const [selectedFuncionario, setSelectedFuncionario] = useState(null);
+  const [salvandoFuncionario, setSalvandoFuncionario] = useState(false);
   const [uploadingFoto, setUploadingFoto] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [showTreinamentosModal, setShowTreinamentosModal] = useState(false);
@@ -423,17 +424,13 @@ export default function SegurancaTrabalho() {
 
   const loadData = async () => {
     try {
-      const [funcionariosList, funcoesList, ferramentalList, caminhoesList] = await Promise.all([
+      const [funcionariosList, funcoesList, caminhoesList] = await Promise.all([
         sigo.entities.Funcionario.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.Funcao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.InspecaoFerramental.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.Caminhao.filter({ empresa_id: empresaAtiva.id, ativo: true }),
       ]);
       setFuncionarios(funcionariosList);
       setFuncoes(funcoesList);
-      setInspecoesFerramental(
-        ferramentalList.sort((a, b) => new Date(b.data_inspecao) - new Date(a.data_inspecao))
-      );
       setCaminhoes(caminhoesList);
     } catch (error) {
       console.error("Erro ao carregar dados:", error);
@@ -445,10 +442,10 @@ export default function SegurancaTrabalho() {
   // "Atualizar": gravando a cada tecla, um nome ou número pela metade ia para o banco e, dali, para o Registre Ponto.
   const handleAutoSave = (novoForm) => {
     if (!selectedFuncionario || !novoForm.nome_completo || !novoForm.cpf) return;
-    salvamentoAutomatico.agendar(selectedFuncionario.id, {
-      ...novoForm,
-      empresa_id: empresaAtiva.id,
-    });
+    salvamentoAutomatico.agendar(
+      selectedFuncionario.id,
+      vazioENulo({ ...novoForm, empresa_id: empresaAtiva.id })
+    );
   };
 
   // Admissão ou troca de função (NR-1, 1.4.4 e 1.7.1.2.1: o treinamento vem antes da atividade): oferece
@@ -472,17 +469,24 @@ export default function SegurancaTrabalho() {
   };
 
   const handleSaveFuncionario = async () => {
-    if (!funcionarioForm.nome_completo || !funcionarioForm.cpf) {
-      toast.error("Preencha os campos obrigatórios");
+    if (!funcionarioForm.nome_completo) {
+      setTabAtiva("dados");
+      toast.error("Falta o nome completo.");
+      return;
+    }
+    if (!funcionarioForm.cpf) {
+      setTabAtiva("documentacao");
+      toast.error("Falta o CPF, na aba Documentação.");
       return;
     }
 
+    setSalvandoFuncionario(true);
     try {
-      const data = {
+      const data = vazioENulo({
         ...funcionarioForm,
         cpf: formatCPF(funcionarioForm.cpf),
         empresa_id: empresaAtiva.id,
-      };
+      });
 
       if (selectedFuncionario) {
         // anexo ainda sendo gravado sozinho termina antes, para não chegar depois deste salvamento
@@ -503,12 +507,25 @@ export default function SegurancaTrabalho() {
     } catch (error) {
       console.error("Erro ao salvar:", error);
       toast.error("Erro ao salvar funcionário");
+    } finally {
+      setSalvandoFuncionario(false);
     }
   };
 
   const handleDeleteFuncionario = async (funcionario) => {
-    if (!confirm(`Desativar o funcionário ${funcionario.nome_completo}?`)) return;
     try {
+      const daPessoa = { empresa_id: empresaAtiva.id, funcionario_id: funcionario.id };
+      const [pecas, pedidos] = await Promise.all([
+        sigo.entities.Ferramenta.filter({ ...daPessoa, ativo: true }),
+        sigo.entities.EntregaFerramental.filter({ ...daPessoa, status: "Pendente" }),
+      ]);
+      const noNome = pecas.reduce((soma, peca) => soma + unidades(peca), 0);
+      const pergunta = [
+        noNome > 0 && `Ainda há ${noNome} peça(s) de EPI ou ferramenta no nome desta pessoa.`,
+        pedidos.length > 0 && "Há pedido esperando a entrega. Cancele em Solicitações de Entrega.",
+        `Desativar o funcionário ${funcionario.nome_completo}?`,
+      ];
+      if (!confirm(pergunta.filter(Boolean).join("\n\n"))) return;
       await sigo.entities.Funcionario.update(funcionario.id, { ativo: false });
       toast.success("Funcionário desativado");
       loadData();
@@ -910,15 +927,22 @@ export default function SegurancaTrabalho() {
     }
   };
 
-  // Abre o editor completo (abas) — usado pelo lápis da tabela e pela Ficha
-  const abrirEdicaoCompleta = async (f) => {
+  // Abre o editor completo (abas). Lê de novo: ele grava todos os campos, e a ficha pode ter acabado de mudar algum
+  const abrirEdicaoCompleta = async ({ id }, tab = "dados") => {
+    const f = await sigo.entities.Funcionario.get(id).catch((error) =>
+      console.error("Erro ao abrir o funcionário:", error)
+    );
+    if (!f) {
+      toast.error("Não deu para abrir. Confira a internet e tente de novo.");
+      return;
+    }
     setSelectedFuncionario(f);
     const docsRH = parseDocsOrTemplate(f.documentos_rh_estruturados, TEMPLATE_DOCS_RH);
     const docsDemissionais = parseDocsOrTemplate(
       f.documentos_demissionais,
       TEMPLATE_DOCS_DEMISSIONAIS
     );
-    setTabAtiva("dados");
+    setTabAtiva(tab);
     setFuncionarioForm({
       ...f,
       documentos_rh_estruturados: JSON.stringify(docsRH),
@@ -1202,10 +1226,6 @@ export default function SegurancaTrabalho() {
                 temPermissao("Segurança do Trabalho", "Inspeção de Campo")) && (
                 <SelectItem value="inspecao_campo">Inspeção de Campo</SelectItem>
               )}
-              {(perfil === "Admin" ||
-                temPermissao("Segurança do Trabalho", "Inspeção de Ferramental")) && (
-                <SelectItem value="inspecao_ferramental">Inspeção de Ferramental</SelectItem>
-              )}
               {verCaminhoes && <SelectItem value="inspecao_caminhao">Caminhões</SelectItem>}
               {(perfil === "Admin" ||
                 temPermissao("Segurança do Trabalho", "Documentação da Empresa")) && (
@@ -1242,10 +1262,6 @@ export default function SegurancaTrabalho() {
           )}
           {(perfil === "Admin" || temPermissao("Segurança do Trabalho", "Inspeção de Campo")) && (
             <TabsTrigger value="inspecao_campo">Inspeção de Campo</TabsTrigger>
-          )}
-          {(perfil === "Admin" ||
-            temPermissao("Segurança do Trabalho", "Inspeção de Ferramental")) && (
-            <TabsTrigger value="inspecao_ferramental">Inspeção de Ferramental</TabsTrigger>
           )}
           {verCaminhoes && <TabsTrigger value="inspecao_caminhao">Caminhões</TabsTrigger>}
           {(perfil === "Admin" ||
@@ -1336,9 +1352,9 @@ export default function SegurancaTrabalho() {
 
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle>Funcionários</CardTitle>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <div className="relative">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                     <Input
@@ -1622,27 +1638,7 @@ export default function SegurancaTrabalho() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={async () => {
-                                  setSelectedFuncionario(f);
-                                  // JSONB → safeParse + fallback p/ templates centralizados
-                                  const docsRH = parseDocsOrTemplate(
-                                    f.documentos_rh_estruturados,
-                                    TEMPLATE_DOCS_RH
-                                  );
-                                  const docsDemissionais = safeParseJSON(
-                                    f.documentos_demissionais,
-                                    []
-                                  );
-                                  setFuncionarioForm({
-                                    ...f,
-                                    documentos_rh_estruturados: JSON.stringify(docsRH),
-                                    documentos_demissionais: JSON.stringify(docsDemissionais),
-                                  });
-                                  if (f.funcao_id) await carregarTreinamentosFuncao(f.funcao_id);
-                                  setEditandoDatasTreinamento({});
-                                  setTabAtiva("tst");
-                                  setShowFuncionarioModal(true);
-                                }}
+                                onClick={() => abrirEdicaoCompleta(f, "tst")}
                                 title="Gerenciar Treinamentos"
                               >
                                 <Download className="w-4 h-4 text-blue-500" />
@@ -1676,16 +1672,6 @@ export default function SegurancaTrabalho() {
         {/* Aba Inspeção de Campo */}
         <TabsContent value="inspecao_campo">
           <InspecaoCampoSegurancaTab empresaAtiva={empresaAtiva} />
-        </TabsContent>
-
-        {/* Aba Inspeção de Ferramental */}
-        <TabsContent value="inspecao_ferramental">
-          <InspecaoCampoTabFerramental
-            empresaAtiva={empresaAtiva}
-            inspecoesFerramental={inspecoesFerramental}
-            reloadData={loadData}
-            caminhoes={caminhoes}
-          />
         </TabsContent>
 
         {/* Aba Caminhões: o checklist do dia e o que o gestor decide */}
@@ -2247,7 +2233,11 @@ export default function SegurancaTrabalho() {
                 setCertificadoSelecionado={setCertificadoSelecionado}
                 onVisualizarFerramentas={() => setShowVisualizarFerramentas(true)}
                 onVisualizarEPI={() => setShowVisualizarEPI(true)}
-                onSolicitarEntregaFerramentas={() => setShowSolicitarEntregaFerramentas(true)}
+                onSolicitarEntregaFerramentas={() =>
+                  funcionarioForm.id
+                    ? setShowSolicitarEntregaFerramentas(true)
+                    : toast.error("Salve o funcionário antes de pedir a entrega.")
+                }
                 onVisualizarAutorizacaoFormal={() => setShowVisualizarAutorizacaoFormal(true)}
                 onVisualizarDireitoRecusa={() => setShowVisualizarDireitoRecusa(true)}
                 onVisualizarOrdemServico={() => setShowVisualizarOrdemServico(true)}
@@ -2323,7 +2313,7 @@ export default function SegurancaTrabalho() {
             </Button>
             <Button
               onClick={handleSaveFuncionario}
-              disabled={!funcionarioForm.nome_completo || !funcionarioForm.cpf}
+              disabled={salvandoFuncionario}
               className="flex-1 bg-amber-500 hover:bg-amber-600"
             >
               {selectedFuncionario ? "Atualizar" : "Cadastrar"}
@@ -2582,10 +2572,7 @@ export default function SegurancaTrabalho() {
           funcao={funcoes.find((f) => f.id === funcionarioForm.funcao_id)}
           empresaAtiva={empresaAtiva}
           user={user}
-          onSuccess={() => {
-            setShowSolicitarEntregaFerramentas(false);
-            toast.success("Solicitação de entrega criada com sucesso!");
-          }}
+          onSuccess={() => setShowSolicitarEntregaFerramentas(false)}
         />
       )}
 

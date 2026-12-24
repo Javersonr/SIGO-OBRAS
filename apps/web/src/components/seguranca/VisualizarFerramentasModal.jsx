@@ -1,14 +1,15 @@
 import React, { useRef, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Download, Settings, Send, Loader2 } from "lucide-react";
+import { Download, Settings } from "lucide-react";
 import EPIEditorPanel from "./EPIEditorPanel";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
 import ImgStorage from "@/components/ImgStorage";
 import { escaparHtml } from "@/lib/html-seguro";
-import { toast } from "sonner";
+import { dataOuEspaco, entregasDe, linhasDaFicha, paginasDaFicha } from "@/lib/ferramental-ficha";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { toast } from "sonner";
 
 export default function VisualizarFerramentasModal({
   open,
@@ -19,27 +20,6 @@ export default function VisualizarFerramentasModal({
 }) {
   const printRef = useRef(null);
   const [showEditor, setShowEditor] = useState(false);
-  const [enviandoAssinatura, setEnviandoAssinatura] = useState(false);
-
-  const handleEnviarParaAssinar = async () => {
-    if (!funcionario?.telefone) {
-      toast.error("Funcionário não possui telefone cadastrado");
-      return;
-    }
-    setEnviandoAssinatura(true);
-    try {
-      const res = await sigo.functions.invoke("enviarDocumentoAssinafy", {
-        tipo: "ferramenta",
-        funcionario_id: funcionario.id,
-        empresa_id: empresaAtiva?.id,
-      });
-      toast.success(`Ficha enviada via WhatsApp para ${funcionario.telefone}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.error || "Erro ao enviar para assinatura");
-    } finally {
-      setEnviandoAssinatura(false);
-    }
-  };
   const [settings, setSettings] = useState(() => {
     return safeParseJSON(localStorage.getItem("ferramentas-modal-settings"), {
       fontSizeTitulo: 14,
@@ -206,48 +186,26 @@ export default function VisualizarFerramentasModal({
     }
   };
 
-  const [movimentacoes, setMovimentacoes] = useState({});
-  const [estoque, setEstoque] = useState([]);
-
-  // Carregar movimentações ao abrir modal
+  // Tudo o que a pessoa recebeu. Nulo: ainda não carregou, e a ficha não pode ser impressa sem isso.
+  const [entregas, setEntregas] = useState(null);
   useEffect(() => {
-    if (open && ferramentas.length > 0) {
-      carregarMovimentacoes();
-    }
-  }, [open, ferramentas]);
-
-  const carregarMovimentacoes = async () => {
-    try {
-      const { sigo } = await import("@/api/sigoClient");
-      const ferramentaIds = ferramentas.map((f) => f.id);
-      // RLS por empresa cobre a consulta — asServiceRole (legado) removido.
-      const movs = await sigo.entities.MovimentacaoFerramenta.filter({
-        status: "Realizada",
+    if (!open || !funcionario?.id || !empresaAtiva?.id) return;
+    let aberta = true;
+    setEntregas(null);
+    entregasDe(sigo.entities, funcionario.id, empresaAtiva.id)
+      .then((lidas) => aberta && setEntregas(lidas))
+      .catch((erro) => {
+        console.error("Erro ao carregar as entregas:", erro);
+        toast.error("Não deu para carregar o que já foi entregue. Feche e abra de novo.");
       });
+    return () => {
+      aberta = false;
+    };
+  }, [open, funcionario?.id, empresaAtiva?.id]);
 
-      // Mapear última movimentação por ferramenta
-      const ultimasMovs = {};
-      ferramentaIds.forEach((ferrId) => {
-        const movsDoFerr = movs.filter((m) => m.ferramenta_id === ferrId);
-        if (movsDoFerr.length > 0) {
-          ultimasMovs[ferrId] = movsDoFerr[movsDoFerr.length - 1];
-        }
-      });
+  const paginas = paginasDaFicha(linhasDaFicha("Ferramenta", ferramentas, entregas ?? []));
 
-      setMovimentacoes(ultimasMovs);
-    } catch (error) {
-      console.error("Erro ao carregar movimentações:", error);
-    }
-  };
-
-  const ferramentasOrdenadas = [...ferramentas].sort((a, b) =>
-    (a.ferramenta || a.descricao || "").localeCompare(b.ferramenta || b.descricao || "")
-  );
-
-  const ferramentasPagina1 = ferramentasOrdenadas.slice(0, 45);
-  const ferramentasPagina2 = ferramentasOrdenadas.slice(45);
-
-  const renderPage = (ferramentasPage, isSecondPage = false) => (
+  const renderPage = (pagina, isSecondPage = false) => (
     <div style={{ pageBreakAfter: "always", marginBottom: 0 }}>
       {/* Cabeçalho com Logo */}
       <div
@@ -475,89 +433,83 @@ export default function VisualizarFerramentasModal({
           </tr>
         </thead>
         <tbody>
-          {ferramentasPage.map((ferramenta, idx) => {
-            const moviStr = movimentacoes[ferramenta.id];
-            const dataAssinatura = moviStr?.data_hora_assinatura
-              ? new Date(moviStr.data_hora_assinatura).toLocaleDateString("pt-BR")
-              : "";
-
-            return (
-              <tr key={idx} style={{ height: `${settings.alturaLinhaTabela}px` }}>
-                <td
-                  className="border border-gray-800"
-                  style={{
-                    width: `${settings.columnWidths?.[0] || 7}%`,
-                    padding: `${settings.paddingCelula}px`,
-                  }}
-                >
-                  __/__/____
-                </td>
-                <td
-                  className="border border-gray-800"
-                  style={{
-                    width: `${settings.columnWidths?.[1] || 7}%`,
-                    padding: `${settings.paddingCelula}px`,
-                  }}
-                >
-                  {dataAssinatura}
-                </td>
-                <td
-                  className="border border-gray-800 text-center"
-                  style={{
-                    width: `${settings.columnWidths?.[2] || 5}%`,
-                    padding: `${settings.paddingCelula}px`,
-                  }}
-                >
-                  {ferramenta.quantidade || 1}
-                </td>
-                <td
-                  className="border border-gray-800"
-                  style={{
-                    width: `${settings.columnWidths?.[3] || 20}%`,
-                    padding: `${settings.paddingCelula}px`,
-                    fontSize: `${settings.fontSizeDados}px`,
-                  }}
-                >
-                  {ferramenta.ferramenta || ferramenta.descricao || ""}
-                </td>
-                <td
-                  className="border border-gray-800"
-                  style={{
-                    width: `${settings.columnWidths?.[4] || 8}%`,
-                    padding: `${settings.paddingCelula}px`,
-                  }}
-                >
-                  {ferramenta.numero_serie || ""}
-                </td>
-                <td
-                  className="border border-gray-800"
-                  style={{
-                    width: `${settings.columnWidths?.[5] || 23}%`,
-                    padding: `${settings.paddingCelula}px`,
-                  }}
-                >
-                  {moviStr?.assinatura_url && (
-                    // ref "bucket/path" → URL assinada; indisponível não imprime nada
-                    <ImgStorage
-                      referencia={moviStr.assinatura_url}
-                      alt="Assinatura"
-                      fallback={null}
-                      style={{ maxHeight: "30px", maxWidth: "100%" }}
-                    />
-                  )}
-                </td>
-                <td
-                  className="border border-gray-800 text-center"
-                  style={{
-                    width: `${settings.columnWidths?.[6] || 20}%`,
-                    padding: `${settings.paddingCelula}px`,
-                  }}
-                ></td>
-              </tr>
-            );
-          })}
+          {pagina.map((linha, idx) => (
+            <tr key={idx} style={{ height: `${settings.alturaLinhaTabela}px` }}>
+              <td
+                className="border border-gray-800"
+                style={{
+                  width: `${settings.columnWidths?.[0] || 7}%`,
+                  padding: `${settings.paddingCelula}px`,
+                }}
+              >
+                {dataOuEspaco(linha.retirada)}
+              </td>
+              <td
+                className="border border-gray-800"
+                style={{
+                  width: `${settings.columnWidths?.[1] || 7}%`,
+                  padding: `${settings.paddingCelula}px`,
+                }}
+              >
+                {dataOuEspaco(linha.devolucao)}
+              </td>
+              <td
+                className="border border-gray-800 text-center"
+                style={{
+                  width: `${settings.columnWidths?.[2] || 5}%`,
+                  padding: `${settings.paddingCelula}px`,
+                }}
+              >
+                {linha.quantidade}
+              </td>
+              <td
+                className="border border-gray-800"
+                style={{
+                  width: `${settings.columnWidths?.[3] || 20}%`,
+                  padding: `${settings.paddingCelula}px`,
+                  fontSize: `${settings.fontSizeDados}px`,
+                }}
+              >
+                {linha.descricao}
+              </td>
+              <td
+                className="border border-gray-800"
+                style={{
+                  width: `${settings.columnWidths?.[4] || 8}%`,
+                  padding: `${settings.paddingCelula}px`,
+                }}
+              >
+                {linha.numero_serie}
+              </td>
+              <td
+                className="border border-gray-800"
+                style={{
+                  width: `${settings.columnWidths?.[5] || 23}%`,
+                  padding: `${settings.paddingCelula}px`,
+                }}
+              >
+                {linha.assinatura_url && (
+                  <ImgStorage
+                    referencia={linha.assinatura_url}
+                    alt="Assinatura"
+                    fallback={null}
+                    style={{ maxHeight: "30px", maxWidth: "100%" }}
+                  />
+                )}
+              </td>
+              <td
+                className="border border-gray-800 text-center"
+                style={{
+                  width: `${settings.columnWidths?.[6] || 20}%`,
+                  padding: `${settings.paddingCelula}px`,
+                }}
+              >
+                {linha.responsavel}
+              </td>
+            </tr>
+          ))}
           {/* Linhas em branco para preenchimento */}
-          {[...Array(Math.max(0, 45 - ferramentasPage.length))].map((_, idx) => (
+          {[...Array(Math.max(0, 45 - pagina.length))].map((_, idx) => (
             <tr key={`empty-${idx}`} style={{ height: `${settings.alturaLinhaTabela}px` }}>
               <td
                 className="border border-gray-800"
@@ -667,27 +619,19 @@ export default function VisualizarFerramentasModal({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleEnviarParaAssinar}
-                disabled={enviandoAssinatura}
-                className="gap-2 border-green-500 text-green-700 hover:bg-green-50"
-              >
-                {enviandoAssinatura ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Send className="w-4 h-4" />
-                )}
-                {enviandoAssinatura ? "Enviando..." : "Assinar via WhatsApp"}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
                 onClick={() => setShowEditor(!showEditor)}
                 className="gap-2"
               >
                 <Settings className="w-4 h-4" />
                 {showEditor ? "Fechar" : "Editar"}
               </Button>
-              <Button variant="outline" size="sm" onClick={handleImprimir} className="gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleImprimir}
+                disabled={!entregas}
+                className="gap-2"
+              >
                 <Download className="w-4 h-4" />
                 Imprimir
               </Button>
@@ -706,11 +650,9 @@ export default function VisualizarFerramentasModal({
                 margin: "0 auto",
               }}
             >
-              {/* Página 1 */}
-              {renderPage(ferramentasPagina1, false)}
-
-              {/* Página 2 (se houver ferramentas) */}
-              {ferramentasPagina2.length > 0 && renderPage(ferramentasPagina2, true)}
+              {paginas.map((pagina, i) => (
+                <React.Fragment key={i}>{renderPage(pagina, i > 0)}</React.Fragment>
+              ))}
             </div>
           </div>
         </div>
