@@ -18,8 +18,8 @@ obras/serviços:
 - **Funcionários**: cadastro completo + documentos (RH, obrigatórios, demissionais).
 - **Treinamentos (NR / TST)**: certificados, validade, assinatura, alertas de vencimento.
 - **ASO e exames médicos**: controle de saúde ocupacional com vencimento.
-- **EPI, Ferramentas e Caminhão**: solicitação → entrega com **biometria** do funcionário.
-- **Inspeções**: de campo (checklist NR), de ferramental (fotos) e de caminhão.
+- **EPI, Ferramentas e Caminhão**: o técnico solicita e o almoxarife entrega, com a ficha para assinar.
+- **Inspeções**: de campo (checklist NR) e dos caminhões com as ferramentas (pelo celular).
 - **Documentação da empresa**: PCMSO, PGR, Lista de Presença + central de **vencimentos**.
 - **Automações**: alertas diários de ASO, treinamentos e ferramental vencendo.
 
@@ -46,14 +46,13 @@ Acesso aos dados no front: `sigo.entities.<Entidade>.filter({ empresa_id })`
 
 ### 3.1 Abas da PÁGINA (nível topo)
 
-| value                  | Label                   | Componente                                | Permissão (além de Admin) |
-| ---------------------- | ----------------------- | ----------------------------------------- | ------------------------- |
-| `funcionarios`         | Funcionários            | tabela inline + modal do funcionário      | "Funcionários"            |
-| `inspecao_campo`       | Inspeção de Campo       | `InspecaoCampoTab`                        | "Inspeção de Campo"       |
-| `inspecao_ferramental` | Inspeção de Ferramental | `InspecaoCampoTab` (variante ferramental) | "Inspeção de Ferramental" |
-| `inspecao_caminhao`    | Caminhões               | `caminhoes/Caminhoes`                     | "Inspeção de Caminhão"    |
-| `documentacao_empresa` | Documentação da Empresa | `DocumentacaoEmpresaTab`                  | "Documentação da Empresa" |
-| `solicitacoes_entrega` | Solicitações de Entrega | `SolicitacoesEntregaTab`                  | (sempre visível)          |
+| value                  | Label                   | Componente                           | Permissão (além de Admin) |
+| ---------------------- | ----------------------- | ------------------------------------ | ------------------------- |
+| `funcionarios`         | Funcionários            | tabela inline + modal do funcionário | "Funcionários"            |
+| `inspecao_campo`       | Inspeção de Campo       | `InspecaoCampoTab`                   | "Inspeção de Campo"       |
+| `inspecao_caminhao`    | Caminhões               | `caminhoes/Caminhoes`                | "Inspeção de Caminhão"    |
+| `documentacao_empresa` | Documentação da Empresa | `DocumentacaoEmpresaTab`             | "Documentação da Empresa" |
+| `solicitacoes_entrega` | Solicitações de Entrega | `SolicitacoesEntregaTab`             | (sempre visível)          |
 
 A página inteira é bloqueada se o usuário não tem `temPermissao("Segurança do Trabalho")`.
 
@@ -68,7 +67,7 @@ Quando você abre um funcionário na aba **Funcionários**, há sub-abas:
 ### 3.3 Dados carregados ao abrir a página
 
 ```
-Funcionario (ativos) · Funcao (ativas) · InspecaoFerramental · Caminhao
+Funcionario (ativos) · Funcao (ativas) · Caminhao
 ```
 
 ---
@@ -130,7 +129,7 @@ Outro}, `data_vencimento`, `status` ∈ {OK, A Vencer, Vencido}, `alerta_dias`
 
 - `checklist_inspecao_campo` — modelos de checklist (`itens` JSONB; ex.: "NR-35 Altura").
 - `inspecao_campo` — execução: `checklist_id`, `data_inspecao`, `local`, `itens_inspecao` (JSONB com conforme/não-conforme), `total_conformes`/`total_nao_conformes`, `status` ∈ {Em Andamento, Concluída, Não Conforme}.
-- `inspecao_ferramenta` — inspeção diária por funcionário: `funcionario_id`, `ferramentas_inspecionadas` (JSONB com foto/status), `status` ∈ {em_andamento, concluida, cancelada}.
+- `inspecao_ferramenta` — inspeção de ferramenta do modelo antigo, sem tela: a vistoria é feita na aba Caminhões (`cam_*`).
 - `inspecao_caminhao` — inspeção de veículo do modelo antigo, só para consulta: `caminhao_id`, `data_inspecao`, `status` ∈ {em_andamento, concluida, reprovada}.
 - `entrega_ferramental` — entrega de EPI/ferramentas/caminhão (ver fluxo 5.3): `funcionario_id` ou `caminhao_id`, `tipo` ∈ {Ferramentas, EPIs, Ferramentas e EPIs}, `tipo_destinatario` ∈ {Funcionário, Caminhão}, `itens` (JSONB), `status` ∈ {Pendente, Entregue, Cancelada}, `biometria_capturada`, `data_entrega`.
 - `cam_*` (0196 e 0199) — caminhões: ficha, pessoas, checklist, vistoria, problema, decisão, conserto, guia do mês e
@@ -158,12 +157,20 @@ Outro}, `data_vencimento`, `status` ∈ {OK, A Vencer, Vencido}, `alerta_dias`
 4. **Assinar** → grava em `historico_documento_assinado` (tipo 'Certificado TST') + anexo em `funcionario.treinamentos_anexos`.
 5. Automático: alerta se `(data_fim + validade_meses)` vence em ≤30 dias.
 
-### 5.3 Entrega de EPI / Ferramentas / Caminhão (com biometria)
+### 5.3 Entrega de EPI / Ferramentas / Caminhão
 
-1. Solicitar (botões na aba TST ou em Caminhões): escolhe itens da função → cria `entrega_ferramental` com `status='Pendente'`.
-2. Aba **Solicitações de Entrega**: o responsável marca **Entregue**, **captura a biometria** do funcionário (leitor Nitgen) → grava `biometria_capturada=true`, `data_entrega=now()`.
-3. Pode cancelar/excluir solicitação. Filtros por status.
-4. Automático: devolução atrasada (`data_prevista_devolucao < hoje` e sem `data_devolucao`) entra no alerta de ferramental.
+1. **Solicitar** (aba TST do funcionário, **Solicitações de Entrega** ou o caminhão): a tela traz o que a função ou a lista
+   do caminhão pede e ainda não está com ele, já ligado a uma peça livre do cadastro. O que não está no cadastro aparece
+   separado, sem sumir. Exame vencido barra ferramenta; EPI pode sair. Grava `entrega_ferramental` com `status='Pendente'`.
+2. **Entregar** (Ferramental → aba **Entregas** → Confirmar): o almoxarife confere peça e quantidade. A entrega entra
+   inteira ou não entra: peça, movimentação e pedido vão juntos por `ferramental_gravar` (0201). O que faltou continua no
+   mesmo pedido, pendente, até sair ou o almoxarife encerrar.
+3. **Ficha**: sai com o que a pessoa recebeu (`lib/ferramental-ficha.js`), no modelo de sempre, para assinar no papel.
+4. **Devolver**, mandar para manutenção ou para sucata: Ferramental → aba **Movimentações** ou o leitor de etiqueta.
+5. Pode cancelar a solicitação pendente. Filtros por situação.
+
+Onde está cada peça: com pessoa, `ferramenta.funcionario_id`; no caminhão, a placa em `ferramenta.localizacao`. As regras
+ficam em `lib/ferramental-peca.js`, `lib/ferramental-pedido.js` e `lib/ferramental-movimento.js`.
 
 ### 5.4 Inspeção de Campo
 
@@ -171,9 +178,8 @@ Outro}, `data_vencimento`, `status` ∈ {OK, A Vencer, Vencido}, `alerta_dias`
 2. Executa: marca cada item Conforme/Não Conforme + foto/observação → salva em `inspecao_campo`.
 3. Resultado: score = conformes/total; exporta Excel/PDF.
 
-### 5.5 Inspeção de Ferramental / Caminhão
+### 5.5 Inspeção do caminhão e das ferramentas
 
-- **Ferramental**: funcionário fotografa e registra status de cada ferramenta da função → `inspecao_ferramenta`.
 - **Caminhões** (0196 e 0199): aba **Caminhões**. A equipe responde no celular, em `/campo/`, sem usuário do SIGO e com
   ou sem internet: o checklist do dia, a vistoria das ferramentas, o abastecimento e, uma vez por mês, os guias da
   concessionária (Anexos 10 e 16). O que impede o uso para o caminhão, o munck, o cesto ou a escada até o gestor decidir.
