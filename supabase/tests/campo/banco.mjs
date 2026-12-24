@@ -1,4 +1,4 @@
-// Banco de teste do checklist do caminhão (migração 0196), no PGlite. Só dados inventados.
+// Banco de teste do checklist do caminhão (0196) e dos guias mensais (0199), no PGlite. Só dados inventados.
 // As tabelas e as funções de segurança saem das migrações REAIS; só o que é do Supabase (auth, storage, cron, net) é
 // de mentira. Rodar: node --test supabase/tests/campo/   (PGlite: npm i --no-save @electric-sql/pglite)
 import { PGlite } from "@electric-sql/pglite";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const MIG = fileURLToPath(new URL("../../migrations/", import.meta.url));
 export const ler = (f) => fs.readFileSync(path.join(MIG, f), "utf8").replace(/\r\n/g, "\n");
 export const ARQUIVO = "0196_campo_checklist_caminhao.sql";
+export const GUIAS = "0199_campo_guias.sql";
 
 // "create table public.x ( ... );" do arquivo, sem as chaves para tabelas que o teste não cria
 function tabela(arquivo, nome) {
@@ -132,6 +133,7 @@ export async function novoBanco() {
          public.permissoes_como_objeto(jsonb), public.exigir_referencias_da_empresa() from public, anon, authenticated`,
     ],
     [ARQUIVO, semNotify(ler(ARQUIVO))],
+    [GUIAS, semNotify(ler(GUIAS))],
   ];
   for (const [rotulo, sql] of partes) {
     try {
@@ -143,7 +145,10 @@ export async function novoBanco() {
   return db;
 }
 
-export const reaplicar = (db) => db.exec(semNotify(ler(ARQUIVO)));
+export const reaplicar = async (db) => {
+  await db.exec(semNotify(ler(ARQUIVO)));
+  await db.exec(semNotify(ler(GUIAS)));
+};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Uma empresa pronta: 2 caminhões (o 1 com munck, cesto, escada, banheiro e tacógrafo), equipe, gestor e substituto
@@ -473,6 +478,98 @@ export async function checklist(db, caminhao, extra = {}, respostas = {}) {
     },
   };
 }
+// ---------------------------------------------------------------------------------------------------------------
+// Os guias mensais
+// ---------------------------------------------------------------------------------------------------------------
+/** O dia de Brasília daqui a `mais` dias, como "2026-12-23". */
+export const dia = (mais = 0) => haDias(-mais, 12).slice(0, 10);
+
+/** Os dados do equipamento, com tudo dentro da idade. `dados` troca ou acrescenta. */
+export async function equipar(db, sessao, caminhao, dados = {}) {
+  const ano = Number(dia().slice(0, 4)) - 5;
+  await rpc(db, sessao, "cam_equipamento_salvar", [
+    caminhao,
+    {
+      ano_fabricacao: ano,
+      controle_remoto: false,
+      munck_fabricante: "Fábrica do Munck",
+      munck_ano: ano,
+      munck_serie: "M-1",
+      munck_capacidade: 12.5,
+      cesto_fabricante: "Fábrica do Cesto",
+      cesto_ano: ano,
+      cesto_serie: "C-1",
+      escada_fabricante: "Fábrica da Escada",
+      escada_ano: ano,
+      escada_serie: "E-1",
+      ...dados,
+    },
+  ]);
+}
+
+/** Um laudo, revisão ou licenciamento em dia. Devolve o id. */
+export async function documento(db, sessao, caminhao, tipo, dados = {}) {
+  const arquivo_ref = `laudos/${sessao.app_metadata.empresa_id}/${tipo}.pdf`;
+  let base = { dia: dia(-30), validade: dia(150) };
+  if (tipo.startsWith("laudo")) {
+    const testes = (await todos(db, "select chave from public._cam_testes()")).map((t) => t.chave);
+    base = {
+      dia: dia(-30),
+      responsavel: "Engenheira de Teste",
+      registro: "REG-1",
+      aprovado: true,
+      arquivo_ref,
+      ...(tipo === "laudo_munck" && { testes }),
+    };
+  } else if (tipo === "oleo_filtros") base.arquivo_ref = arquivo_ref;
+  const r = await rpc(db, sessao, "cam_documento_lancar", [caminhao, tipo, { ...base, ...dados }]);
+  return r.id;
+}
+
+/**
+ * O guia do celular, com tudo o que a pessoa responde neste caminhão. `respostas`: { "10.05": {...} } troca a resposta boa;
+ * nulo tira o item, como se ela não tivesse chegado nele.
+ */
+export async function guia(db, caminhao, extra = {}, respostas = {}) {
+  const f = await um(db, "select * from public.cam_ficha where caminhao_id = $1", [caminhao]);
+  const m = await um(db, "select itens from public.cam_guia_modelo where versao = 1");
+  const vale = {
+    cabine: f.tem_cabine,
+    escada: f.tem_escada,
+    controle_remoto: f.controle_remoto !== false,
+  };
+  const inicio = extra.inicio ?? agora(20);
+  const hora = (n) => new Date(new Date(inicio).getTime() + n * 10e3).toISOString();
+  const itens = m.itens
+    .filter((i) => i.lugar && (i.anexo !== 10 || f.tem_munck) && (vale[i.quando] ?? true))
+    .filter((i) => respostas[i.chave] !== null)
+    .map((i, n) => ({
+      chave: i.chave,
+      resposta: "conforme",
+      em: hora(n + 1),
+      ...respostas[i.chave],
+    }));
+  return {
+    id: novoId(),
+    tipo: "guia",
+    dados: {
+      caminhao_id: caminhao,
+      modelo_versao: 1,
+      terminado: true,
+      inicio,
+      fim: itens.at(-1)?.em ?? null,
+      sem_internet: false,
+      tecnico_id: null,
+      itens,
+      arquivos: [],
+      ...extra,
+    },
+  };
+}
+/** O RUIM do guia, que viaja antes dele. */
+export const problemaDoGuia = (caminhao, guia_item, item, extra = {}) =>
+  problema(caminhao, item, { origem: "guia", guia_item, ...extra });
+
 export const situacao = async (db, id) =>
   (await um(db, "select to_jsonb(s) as s from public._cam_situacao($1) s", [id])).s;
 export const fila = (db) =>

@@ -17,7 +17,17 @@ import { telaDoTrabalho } from "../../../apps/web/src/campo/nucleo/telas.js";
 import { respostaDoCaminhao } from "../../../apps/web/src/campo/nucleo/situacao.js";
 import { bancoNaMemoria } from "../../../apps/web/src/campo/nucleo/testes/banco-na-memoria.js";
 import { sorteio } from "../../../apps/web/src/campo/nucleo/testes/passeio.js";
-import { cenario, cpf, equipe, ferramentas, linkDe, novoBanco, rpc, todos } from "./banco.mjs";
+import {
+  cenario,
+  cpf,
+  equipe,
+  ferramentas,
+  linkDe,
+  noPassado,
+  novoBanco,
+  rpc,
+  todos,
+} from "./banco.mjs";
 import { portalLocal } from "./portal-local.mjs";
 
 const SEMENTES = (process.env.SEMENTES ?? "1,2,3,4,5,6").split(",").map(Number);
@@ -221,8 +231,41 @@ async function esvaziar(cel) {
   assert.deepEqual(presos, [], "toda foto de registro enviado tem de sair");
 }
 
-/** O banco não separou nada, e a média dita ao motorista é a que ele calcula. Devolve quantas médias conferiu. */
-async function conferirBanco(c) {
+/** Os checklists com abastecimento que este celular conhece: os que vieram na base e os que ainda estão na fila dele. */
+function abastecimentosConhecidos(e, caminhaoId) {
+  const doBanco = e.base.caminhoes.find((x) => x.id === caminhaoId).conhecidos;
+  const meus = e.fila.map((f) => f.registro).filter((r) => r.dados.abastecimento);
+  return [...doBanco, ...meus.map((r) => r.id)];
+}
+
+/** A conta do banco, só com estes checklists. */
+async function mediaCom(id, conhecidos) {
+  await db.query("begin");
+  try {
+    await noPassado(
+      db,
+      `delete from cam_abastecimento x using cam_abastecimento este
+        where este.id = $1 and x.caminhao_id = este.caminhao_id and x.id <> este.id
+          and not x.checklist_id = any ($2::uuid[])`,
+      [id, conhecidos]
+    );
+    const [k] = await todos(
+      db,
+      `select k.media from cam_abastecimento x join public._cam_consumo(x.caminhao_id) k on k.id = x.id where x.id = $1`,
+      [id]
+    );
+    return k.media;
+  } finally {
+    await db.query("rollback");
+  }
+}
+
+/**
+ * O banco não separou nada, e a média dita ao motorista é a que ele calcula. Com dois celulares, um pode não saber que o
+ * outro abasteceu sem sinal: `sabia` (checklist -> os que aquele celular conhecia na hora) diz com quais fazer a conta.
+ * Devolve quantas médias conferiu.
+ */
+async function conferirBanco(c, sabia = null) {
   const separados = await todos(
     db,
     `select e.tipo, e.dados from cam_envio e where e.empresa_id = $1 and e.separado is not null`,
@@ -231,12 +274,15 @@ async function conferirBanco(c) {
   assert.deepEqual(separados, [], "a página não pode mandar o que o banco não entende");
   const medias = await todos(
     db,
-    `select x.media_dita, k.media from cam_abastecimento x
+    `select x.id, x.checklist_id, x.media_dita, k.media from cam_abastecimento x
        join public._cam_consumo(x.caminhao_id) k on k.id = x.id
       where x.empresa_id = $1 and x.media_dita is not null`,
     [c.e1]
   );
-  for (const m of medias) assert.equal(Number(m.media_dita), Number(m.media));
+  for (const m of medias) {
+    const media = sabia ? await mediaCom(m.id, sabia.get(m.checklist_id)) : m.media;
+    assert.equal(Number(m.media_dita), Number(media));
+  }
   return medias.length;
 }
 
@@ -259,6 +305,13 @@ const lerFoto =
   });
 
 const db = await novoBanco();
+// o caminhão baixado diz também de quais abastecimentos o banco já sabia naquela hora
+await db.exec(`
+  alter function public._cam_caminhao_json(uuid) rename to _cam_caminhao_original;
+  create function public._cam_caminhao_json(p uuid) returns jsonb language sql stable security definer
+    set search_path = public as $$
+    select public._cam_caminhao_original(p) || jsonb_build_object('conhecidos', (
+      select coalesce(jsonb_agg(x.checklist_id), '[]'::jsonb) from public.cam_abastecimento x where x.caminhao_id = p)) $$`);
 let medias = 0;
 
 for (const semente of SEMENTES)
@@ -273,6 +326,7 @@ for (const semente of SEMENTES)
     const celulares = [joao, pedro];
 
     const ditas = new Map(); // checklist -> o que a tela respondeu
+    const sabia = new Map(); // checklist -> os abastecimentos que o celular conhecia
     for (let n = 0; n < PASSOS; n += 1) {
       const cel = escolher(celulares);
       if (sorte() < 0.07) {
@@ -280,6 +334,9 @@ for (const semente of SEMENTES)
         if (cel.sinal) await cel.loja.acordar();
       }
       const antes = cel.loja.estado().fila.length;
+      const { rota: aberta, rascunhos } = cel.loja.estado();
+      const r = rascunhos.find((x) => x.id === aberta.id);
+      if (r) sabia.set(r.id, abastecimentosConhecidos(cel.loja.estado(), r.caminhao_id));
       await tocar(cel, sorte, escolher);
       const { fila, rota } = cel.loja.estado();
       const novo = fila.slice(antes).find((f) => f.registro.tipo === "checklist");
@@ -292,7 +349,7 @@ for (const semente of SEMENTES)
 
     for (const cel of celulares) await esvaziar(cel);
     assert.deepEqual(avisos, []);
-    medias += await conferirBanco(c);
+    medias += await conferirBanco(c, sabia);
 
     const faltam = await todos(
       db,

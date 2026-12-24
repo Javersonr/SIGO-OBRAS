@@ -24,8 +24,13 @@ const emBase64 = (file) =>
     leitor.onerror = () => falhou(leitor.error);
     leitor.readAsDataURL(file);
   });
-const UploadFile = async ({ file }) =>
-  mandar("/arquivo", { nome: file.name, mime: file.type, base64: await emBase64(file) });
+const UploadFile = async ({ file, bucket }) =>
+  mandar("/arquivo", {
+    nome: file.name,
+    mime: file.type,
+    base64: await emBase64(file),
+    bucket,
+  });
 
 // o resto do SIGO não existe aqui: lê vazio e, ao gravar, avisa
 const soNoSite = async () => {

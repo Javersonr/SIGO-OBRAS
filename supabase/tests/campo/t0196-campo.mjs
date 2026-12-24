@@ -54,7 +54,7 @@ test("tabelas fechadas para a API, com RLS; função do servidor recusa usuário
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r' and c.relname like 'cam\\_%'`
   );
-  assert.equal(t.length, 25);
+  assert.equal(t.length, 30); // 25 da 0196 e 5 da 0199
   for (const x of t)
     assert.deepEqual([x.rls, x.aberta, x.aberta_anon], [true, false, false], x.relname);
 
@@ -80,12 +80,20 @@ test("tabelas fechadas para a API, com RLS; função do servidor recusa usuário
       "cam_cancelar_aparelho",
       "cam_checklist_ver",
       "cam_decidir",
+      "cam_documento_lancar",
+      "cam_documento_registrar",
+      "cam_documentos",
       "cam_envio_decidir",
+      "cam_equipamento_salvar",
+      "cam_equipe_salvar",
       "cam_ferramenta_resolver",
       "cam_ferramentas",
       "cam_ferramentas_do_sigo",
       "cam_ferramentas_regra",
       "cam_ferramentas_salvar",
+      "cam_guia_ver",
+      "cam_guias",
+      "cam_guias_ligar",
       "cam_irregular",
       "cam_ligar",
       "cam_link_trocar",
@@ -264,7 +272,13 @@ test("defeito do munck para só o munck; o que não impede não para nada nem av
   const m = problema(c.c1, "munck_oleo_mangueiras", { texto: "Vazando" });
   const e = problema(c.c1, "extintor_triangulo_macaco", { texto: "Extintor vencido ou vazio" });
   const r = await enviar(db, c.cel, [m, e]);
-  assert.deepEqual(r.caminhoes[0].parado, { caminhao: false, munck: true, escada: false });
+  assert.deepEqual(r.caminhoes[0].parado, {
+    caminhao: false,
+    munck: true,
+    escada: false,
+    cesto: false,
+    escada_mao: false,
+  });
   assert.deepEqual(Object.keys(r.avisos), [m.id]);
   assert.match((await fila(db))[0].texto, /^Caminhão 1: munck e cesto parados\./);
   assert.equal((await situacao(db, e.id)).situacao, "decidir");
@@ -602,7 +616,8 @@ test("quem fez: o CPF decide junto com o id ou o nome; sozinho, vale o que a pes
   );
   assert.deepEqual(
     l.map((x) => x.fora),
-    [false, ...Array(9).fill(true)] // só o João dirige o Caminhão 1
+    // só o João dirige o Caminhão 1; o encarregado dele também confere (0199)
+    casos.map(([, nome]) => !["João Motorista", "Zé Encarregado"].includes(nome))
   );
   // o CPF digitado não ficou em tabela nenhuma
   const { achou } = await um(
@@ -968,7 +983,13 @@ test("a escada do caminhão com defeito para só a escada, e avisa", async () =>
     { escada_caminhao: { resposta: "problema", texto: "Não trava" } }
   );
   const r = await enviar(db, c.cel, k);
-  assert.deepEqual(r.caminhoes[0].parado, { caminhao: false, munck: false, escada: true });
+  assert.deepEqual(r.caminhoes[0].parado, {
+    caminhao: false,
+    munck: false,
+    escada: true,
+    cesto: false,
+    escada_mao: false,
+  });
   assert.match((await fila(db))[0].texto, /^Caminhão 1: escada do caminhão parada/);
 });
 

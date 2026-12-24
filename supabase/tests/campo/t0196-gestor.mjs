@@ -1013,11 +1013,12 @@ test("fotos: bucket privado; só lê quem é da empresa e tem a permissão; ning
   );
 });
 
-test("tarefas agendadas: duas, e a empresa com erro não derruba a outra", async () => {
+test("tarefas agendadas: três, e a empresa com erro não derruba a outra", async () => {
   const j = await todos(db, "select jobname, schedule from cron.job order by 1");
   assert.deepEqual(j, [
     { jobname: "cam_avisos_manha", schedule: "2 11 * * *" },
     { jobname: "cam_avisos_tarde", schedule: "10 20 * * *" },
+    { jobname: "cam_controles", schedule: "30 9 * * *" },
   ]);
   await recusa(rpc(db, c.admin, "cam_avisos_manha"), /permission denied/);
 

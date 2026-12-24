@@ -1,0 +1,245 @@
+[
+  { "anexo": 10, "n": 1, "texto": "Condições da chaparia" },
+  { "anexo": 10, "n": 2, "texto": "Condições das soldas" },
+  { "anexo": 10, "n": 3, "texto": "Pinos, mancais e articulações" },
+  { "anexo": 10, "n": 4, "texto": "Torre/coluna" },
+  { "anexo": 10, "n": 5, "texto": "Rolamento" },
+  { "anexo": 10, "n": 6, "texto": "Base fixa (cilindro/torre)" },
+  { "anexo": 10, "n": 7, "texto": "Braço/torre" },
+  { "anexo": 10, "n": 8, "texto": "Torre base (mastro)" },
+  { "anexo": 10, "n": 9, "texto": "Braço" },
+  { "anexo": 10, "n": 10, "texto": "Lança" },
+  { "anexo": 10, "n": 11, "texto": "Extensões hidráulicas/manuais" },
+  { "anexo": 10, "n": 12, "texto": "Gancho de carga" },
+  { "anexo": 10, "n": 13, "texto": "Resposta ao acionamento dos comandos" },
+  { "anexo": 10, "n": 14, "texto": "Funcionamento e estado de conservação do sistema hidráulico" },
+  { "anexo": 10, "n": 15, "texto": "Válvulas" },
+  { "anexo": 10, "n": 16, "texto": "Cilindros" },
+  { "anexo": 10, "n": 17, "texto": "Engate rápido, inferior/superior" },
+  { "anexo": 10, "n": 18, "texto": "Mangueiras de pressão" },
+  { "anexo": 10, "n": 19, "texto": "Conexões" },
+  { "anexo": 10, "n": 20, "texto": "Acessórios" },
+  { "anexo": 10, "n": 21, "texto": "Sapatas estabilizadoras" },
+  { "anexo": 10, "n": 22, "texto": "Extensões laterais das sapatas estabilizadoras" },
+  { "anexo": 10, "n": 23, "texto": "Inspeção visual" },
+  { "anexo": 10, "n": 24, "texto": "Funcionamento do sistema limitador de momento (válvulas)" },
+  { "anexo": 10, "n": 25, "texto": "Proteção das alavancas contra operação inadequada/acidental" },
+  {
+    "anexo": 10,
+    "n": 26,
+    "texto": "Acionamento das alavancas (lado adequado das ações/campo de visão)"
+  },
+  {
+    "anexo": 10,
+    "n": 27,
+    "texto": "Válvula de segurança (retenção nos estabilizadores e holding dos cilindros do braço e lança)"
+  },
+  {
+    "anexo": 10,
+    "n": 28,
+    "texto": "Válvula ou sistema limitador de momento (limitador de carga); contemplando o funcionamento hidráulico e dos alertas (sonoro e luminoso)"
+  },
+  { "anexo": 10, "n": 29, "texto": "Plataforma elevada (aterrada) para operador" },
+  {
+    "anexo": 10,
+    "n": 30,
+    "texto": "Laudos (em conformidade e constando aprovação) referentes aos ensaios/testes"
+  },
+  { "anexo": 10, "n": 31, "texto": "Funcionamento da tomada de força cardan e cruzetas" },
+  { "anexo": 10, "n": 32, "texto": "Funcionamento da bomba hidráulica" },
+  { "anexo": 10, "n": 33, "texto": "Rotação do motor do veículo RPM x bomba hidráulica" },
+  {
+    "anexo": 10,
+    "n": 34,
+    "texto": "Controles/alavancas identificadas de forma correta e fácil interpretação"
+  },
+  { "anexo": 10, "n": 35, "texto": "Reservatório de óleo" },
+  { "anexo": 10, "n": 36, "texto": "Acelerador e componentes" },
+  { "anexo": 10, "n": 37, "texto": "Inclinômetro (nivelamento)" },
+  { "anexo": 10, "n": 38, "texto": "Controle remoto (joystick comandos)" },
+  { "anexo": 10, "n": 39, "texto": "Dispositivo parada emergência/botão pânico" },
+  { "anexo": 10, "n": 40, "texto": "Limpeza e conservação" },
+  { "anexo": 10, "n": 41, "texto": "Manômetro" },
+  { "anexo": 10, "n": 42, "texto": "Horímetro" },
+  { "anexo": 10, "n": 43, "texto": "Visores" },
+  { "anexo": 10, "n": 44, "texto": "Demais indicadores" },
+  { "anexo": 10, "n": 45, "texto": "Sistema para manobra de emergência (funcionamento manual)" },
+  { "anexo": 10, "n": 46, "texto": "Filtro principal (sucção)" },
+  { "anexo": 10, "n": 47, "texto": "Manutenção e controle" },
+  { "anexo": 10, "n": 48, "texto": "Filtro de retorno" },
+  { "anexo": 10, "n": 49, "texto": "Filtro de ar (respiro)" },
+  { "anexo": 10, "n": 50, "texto": "Graxeiras, lubrificação dos componentes" },
+  { "anexo": 10, "n": 51, "texto": "Trava (extensor da \"sapata\" estabilizador)" },
+  {
+    "anexo": 10,
+    "n": 52,
+    "texto": "Trava do sistema estabilizador (quando guindauto está fora do \"berço\")"
+  },
+  { "anexo": 10, "n": 53, "texto": "Ponto(s) de aterramento (conectados ao chassi do caminhão)" },
+  { "anexo": 10, "n": 54, "texto": "Sistema de giro" },
+  { "anexo": 10, "n": 55, "texto": "Desempenho do equipamento" },
+  { "anexo": 10, "n": 56, "texto": "Válvula de alívio" },
+  { "anexo": 10, "n": 57, "texto": "Eficiência da pressão em funcionamento da bomba" },
+  { "anexo": 10, "n": 58, "texto": "Teste estabilidade do equipamento (com carga)" },
+  { "anexo": 10, "n": 59, "texto": "Teste válvula de segurança (motor desligado)" },
+  { "anexo": 10, "n": 60, "texto": "Teste operação de emergência" },
+  { "anexo": 10, "n": 61, "texto": "Teste válvula (travamento com carga)" },
+  {
+    "anexo": 10,
+    "n": 62,
+    "texto": "Indicação visível da carga máxima permitida de trabalho ou gráfico de carga (fácil visibilidade e detalhado)"
+  },
+  { "anexo": 10, "n": 63, "texto": "Placa de identificação do equipamento" },
+  {
+    "anexo": 10,
+    "n": 64,
+    "texto": "Resultados dos testes em conformidade com o gráfico de cargas"
+  },
+  {
+    "anexo": 10,
+    "n": 65,
+    "texto": "Equipamentos devidamente projetados e construídos (oferece garantia de resistência e segurança)"
+  },
+  { "anexo": 10, "n": 66, "texto": "Revisões dentro do prazo" },
+  { "anexo": 10, "n": 67, "texto": "Níveis (óleos, sistemas de funcionamento)" },
+  {
+    "anexo": 10,
+    "n": 68,
+    "texto": "Tempo de fabricação compatível com as regras descritas na ET-VCTE 0832"
+  },
+  { "anexo": 10, "n": 69, "texto": "Sistema hidráulico sem vazamento e em perfeito funcionamento" },
+  { "anexo": 16, "n": 1, "texto": "Pneus em perfeitas condições de uso, inclusive estepe" },
+  {
+    "anexo": 16,
+    "n": 2,
+    "texto": "Sistema de amarração de cargas está em conformidade com a legislação vigente"
+  },
+  { "anexo": 16, "n": 3, "texto": "Sistema de freios em condições normais de funcionamento" },
+  {
+    "anexo": 16,
+    "n": 4,
+    "texto": "Rodas possuindo todos os parafusos e com os mesmos bem apertados"
+  },
+  { "anexo": 16, "n": 5, "texto": "Pneus visualmente calibrados" },
+  { "anexo": 16, "n": 6, "texto": "Revisão veícular dentro do prazo" },
+  {
+    "anexo": 16,
+    "n": 7,
+    "texto": "Tempo de fabricação (veículo) compatível com as regras descritas na ET-VCTE 0832"
+  },
+  {
+    "anexo": 16,
+    "n": 8,
+    "texto": "Pára-brisa em perfeito estado, sem trincas que comprometam a visibilidade do motorista e sem risco potencial de causar acidentes"
+  },
+  { "anexo": 16, "n": 9, "texto": "Direção ajustada e sem folga" },
+  {
+    "anexo": 16,
+    "n": 10,
+    "texto": "Bancos fixados e cintos de segurança em perfeitas condições de uso"
+  },
+  {
+    "anexo": 16,
+    "n": 11,
+    "texto": "Escadas veícular (giratória) possui no máximo 15 (quinze) anos contados da data de sua fabricação"
+  },
+  {
+    "anexo": 16,
+    "n": 12,
+    "texto": "Escada veícular (giratória) possui laudo (em conformidade e constando aprovação) referentes aos ensaios/testes - periodicidade mínima, uma vez por ano"
+  },
+  { "anexo": 16, "n": 13, "texto": "Placa de identificação da cabine auxiliar" },
+  { "anexo": 16, "n": 14, "texto": "Placa de identificação da escada veícular" },
+  {
+    "anexo": 16,
+    "n": 15,
+    "texto": "Escada veícular (giratória) em perfeitas condições de uso (ganchos, longarinas, degraus, etc), sistema de travamento (pinos, correntes, facão com 04 furos, etc)"
+  },
+  {
+    "anexo": 16,
+    "n": 16,
+    "texto": "Escadas manuais (extensíveis) possuem limitador de curso - trava antes do fim de curso da extensão"
+  },
+  {
+    "anexo": 16,
+    "n": 17,
+    "texto": "Escadas manuais (extensíveis) em perfeitas condições de uso (ganchos, longarinas, degraus, etc)"
+  },
+  {
+    "anexo": 16,
+    "n": 18,
+    "texto": "Cabine auxiliar possui o banco fixado (trava no assento), cinto de segurança em conformidade e número adequado (conforme capacidade que consta no documento veícular), saída de emergência e maçaneta (interna e externa) em perfeito estado de conservação"
+  },
+  {
+    "anexo": 16,
+    "n": 19,
+    "texto": "Cabine auxiliar possui comunicação sonora com a cabine principal funcionando perfeitamente"
+  },
+  {
+    "anexo": 16,
+    "n": 20,
+    "texto": "Cabine auxiliar está regulamentada no documento do veículo constando a quantidade de ocupantes"
+  },
+  {
+    "anexo": 16,
+    "n": 21,
+    "texto": "Cabine auxiliar possui conforto térmico adequado (sistema de ventilação natural e artificial)"
+  },
+  { "anexo": 16, "n": 22, "texto": "Documentação do veículo em dia" },
+  {
+    "anexo": 16,
+    "n": 23,
+    "texto": "Limpador de pára-brisa em perfeito estado de funcionamento e o reservatório de água cheio"
+  },
+  {
+    "anexo": 16,
+    "n": 24,
+    "texto": "Retrovisores internos e externos bem fixados e em condições de uso"
+  },
+  { "anexo": 16, "n": 25, "texto": "Bancos em bom estado de conservação e bem presos" },
+  {
+    "anexo": 16,
+    "n": 26,
+    "texto": "Cintos de segurança em perfeito estado de fixação e travamento"
+  },
+  {
+    "anexo": 16,
+    "n": 27,
+    "texto": "Vidros e máquinas dos vidros estão em perfeito estado de trânsito e funcionamento"
+  },
+  {
+    "anexo": 16,
+    "n": 28,
+    "texto": "Placas do veículo estão bem visíveis e seladas - conforme a placa, há dispensa do selo"
+  },
+  {
+    "anexo": 16,
+    "n": 29,
+    "texto": "Veículo operacional em perfeito estado de conservação - funilaria, pintura, limpeza, etc"
+  },
+  {
+    "anexo": 16,
+    "n": 30,
+    "texto": "Lanternas, faróis, setas, luz de placa, buzina, giroflex e buzina em perfeito funcionamento"
+  },
+  {
+    "anexo": 16,
+    "n": 31,
+    "texto": "Nível correto do óleo (motor, freio...) e água do sistema de arrefecimento"
+  },
+  {
+    "anexo": 16,
+    "n": 32,
+    "texto": "Validade de óleos e filtros em conformidade (etiqueta de manutenção/troca)"
+  },
+  {
+    "anexo": 16,
+    "n": 33,
+    "texto": "Motor, tanque de combustível, caixa de marcha, sistema de freios, reservatórios, radiador etc; sem vazamentos aparentes"
+  },
+  {
+    "anexo": 16,
+    "n": 34,
+    "texto": "Os acessórios obrigatórios (macaco, chave de rodas e triângulo, extintores na validade) estão sendo portados no veiculo"
+  }
+]

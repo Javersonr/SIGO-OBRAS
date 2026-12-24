@@ -1,5 +1,5 @@
 // A aba Caminhões de verdade, sem produção: o banco e as fotos são os do servidor.mjs. Nada daqui vai para o site.
-// /escritorio/?quem=gestor&ver=irregular abre direto na pessoa e na parte, como o aviso do WhatsApp abre.
+// /escritorio/?quem=gestor&ver=irregular (ou ver=guias) abre direto na pessoa e na parte, como o aviso do WhatsApp abre.
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
@@ -54,8 +54,8 @@ function Escritorio({ empresaAtiva }) {
 
 fetch("/teste/ids")
   .then((r) => r.json())
-  .then(({ e1 }) =>
+  .then(({ e1, empresa }) =>
     createRoot(document.getElementById("root")).render(
-      <Escritorio empresaAtiva={{ id: e1, nome: "Empresa Um" }} />
+      <Escritorio empresaAtiva={{ id: e1, nome: empresa }} />
     )
   );
