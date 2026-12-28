@@ -15,7 +15,7 @@ type Db = any;
 const COLUNAS_CONTA = "id, email, nome_completo, empresa_id, is_super_admin, ativo, auth_user_id";
 const COLUNAS_VINCULO =
   "id, usuario_email, empresa_id, perfil, is_owner, ativo, updated_at, nome_completo, telefone, " +
-  "permissoes, projeto_id, projeto_nome";
+  "permissoes, projeto_id, projeto_nome, grupo_id";
 
 interface Certificado {
   id: string;

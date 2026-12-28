@@ -60,7 +60,11 @@ begin
   if auth.jwt() ? 'session_id' and not exists (
        select 1 from auth.sessions s where s.id = (auth.jwt() ->> 'session_id')::uuid
      ) then
-    raise exception 'Sua sessão foi encerrada. Entre de novo.' using errcode = '42501';
+    -- o sinal da guarda da 0182: o site encerra a sessão dele e leva a pessoa ao login, com o aviso
+    raise sqlstate 'PT403' using
+      message = 'SIGO_ACESSO_DESATIVADO',
+      detail = 'SESSAO_ENCERRADA',
+      hint = 'Seu acesso foi desativado ou alterado. Entre novamente.';
   end if;
 
   if (new.id, new.usuario_email, new.empresa_id, new.grupo_id, new.perfil, new.permissoes,

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { enviarPedidoDeUsuario } from "./gerenciar-usuario";
+import { enviarPedidoDeUsuario, motivoDoServidor } from "./gerenciar-usuario";
 
 const pedido = { acao: "criar", email: "ana@exemplo.com" };
 const duvida = {
@@ -7,6 +7,24 @@ const duvida = {
   codigo: "CONFIRMAR",
   error: "Este e-mail era de Caio. Continuar?",
 };
+
+describe("motivoDoServidor", () => {
+  it("é o texto da função; o da biblioteca, em inglês, quer dizer que ela não respondeu", () => {
+    expect(motivoDoServidor({ success: false, error: "Só um administrador." })).toBe(
+      "Só um administrador."
+    );
+    for (const error of [
+      "Failed to send a request to the Edge Function",
+      "Edge Function returned a non-2xx status code",
+      "Relay Error invoking the Edge Function",
+      "",
+      undefined,
+    ]) {
+      expect(motivoDoServidor({ success: false, error })).toBeNull();
+    }
+    expect(motivoDoServidor(undefined)).toBeNull();
+  });
+});
 
 describe("enviarPedidoDeUsuario", () => {
   it("devolve a resposta sem perguntar quando o servidor não pede confirmação", async () => {

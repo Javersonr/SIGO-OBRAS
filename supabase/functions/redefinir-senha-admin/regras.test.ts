@@ -127,5 +127,9 @@ test("motivoDaRecusa: super admin e conta desativada, com o motivo para quem adm
   assert.equal(pedido({ ...master, conta: conta(true, true), alvo: [v(E1), v(E2)] }), null);
   assert.equal(pedido({ ...master, alvo: [] }), null);
   assert.match(String(pedido({ ...master, conta: conta(false) })), /desativada.*cadastre de novo/);
+  // o cadastro não reativa um super admin: mandar remover e cadastrar tiraria dele o que ainda tem
+  const superParado = String(pedido({ ...master, conta: conta(false, true) }));
+  assert.match(superParado, /super administrador desativado/);
+  assert.doesNotMatch(superParado, /cadastre de novo/);
   assert.match(String(pedido({ ...master, conta: null })), /não encontrado/);
 });

@@ -38,6 +38,7 @@ function cenario(dados: { contas?: Partial<Conta>[]; vinculos?: Partial<Vinculo>
     permissoes: {},
     projeto_id: null,
     projeto_nome: null,
+    grupo_id: null,
     ...v,
   })) as Vinculo[];
   const auditoria: Record<string, unknown>[] = [];
@@ -324,6 +325,29 @@ test("só o super admin devolve à empresa o dono que foi removido", async () =>
   assert.match(r.mensagem, /Voltou como dono da conta desta empresa/);
 });
 
+test("só o super admin devolve o grupo de empresas, e só no perfil de antes", async () => {
+  const volta = async (perfil: string, superAdmin: boolean) => {
+    const c = cenario({
+      contas: [{ email: "ana@exemplo.com", nome_completo: "Ana Lima" }],
+      vinculos: [
+        {
+          usuario_email: "ana@exemplo.com",
+          nome_completo: "Ana Lima",
+          perfil: "Admin Holding",
+          grupo_id: "grupo-1",
+          ativo: false,
+        },
+      ],
+    });
+    await c.chamar({ ...nova, perfil }, { superAdmin });
+    return c.vinculoDe("ana@exemplo.com")?.grupo_id;
+  };
+  // sem o grupo, o Admin Holding devolvido não veria mais as outras empresas
+  assert.equal(await volta("Admin Holding", true), "grupo-1");
+  assert.equal(await volta("Gestor", true), null);
+  assert.equal(await volta("Gestor", false), null);
+});
+
 test("se as sessões antigas não caem, o acesso não é liberado", async () => {
   const c = cenario({
     contas: [{ email: "ana@exemplo.com", nome_completo: "Ana Lima" }],
@@ -560,7 +584,21 @@ test("alterar: telefone de quem entra em outra empresa não muda por aqui, o res
   assert.equal(v?.telefone, "111");
   assert.equal(v?.perfil, "Compras");
   assert.equal(c.contas[0].nome_completo, "Ana Lima");
-  assert.match(r.mensagem, /telefone não foi gravado/);
+  assert.match(r.mensagem, /telefone não foi gravado.*em Meu Perfil/);
+});
+
+test("alterar: quem só entra no portal do cliente não tem Meu Perfil: o recado manda ao suporte", async () => {
+  const c = comAna({ perfil: "Cliente", projeto_id: OBRA });
+  c.vinculos.push({ ...c.vinculos[1], id: "vb", empresa_id: B });
+  const mensagem = async () => {
+    const versao = c.vinculos[1].updated_at;
+    const pedido = { ...c.pedido, perfil: "Cliente", projeto_id: OBRA, versao };
+    return (await c.chamar(pedido)).mensagem;
+  };
+  assert.match(await mensagem(), /telefone não foi gravado.*Peça a troca ao suporte do SIGO/);
+  // na outra empresa ela usa o sistema: troca lá, em Meu Perfil
+  c.vinculos[2].perfil = "Gestor";
+  assert.match(await mensagem(), /em Meu Perfil/);
 });
 
 test("alterar: o telefone novo vale em todos os cadastros da pessoa", async () => {
@@ -684,7 +722,10 @@ test("limite por hora é da empresa, e quem não a administra não gasta o dela"
   await c.chamar({ acao: "listar" });
   assert.deepEqual(c.consumos, []);
   for (let i = 0; i < 60; i++) await assert.rejects(c.chamar(invalido), recusa("EMAIL_INVALIDO"));
-  await assert.rejects(c.chamar(invalido, { email: "chefe2@exemplo.com" }), recusa("LIMITE"));
+  await assert.rejects(
+    c.chamar(invalido, { email: "chefe2@exemplo.com" }),
+    recusa("LIMITE", /até uma hora/)
+  );
   // cadastrar muito não impede de tirar um acesso
   await c.chamar({ acao: "remover", vinculo_id: c.vinculos[1].id });
 });

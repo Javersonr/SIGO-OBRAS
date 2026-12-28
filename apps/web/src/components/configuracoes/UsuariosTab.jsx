@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import { useEmpresa } from "@/Layout";
-import { enviarPedidoDeUsuario } from "@/lib/gerenciar-usuario";
+import { enviarPedidoDeUsuario, motivoDoServidor } from "@/lib/gerenciar-usuario";
 import { safeParseJSON } from "@/lib/json-utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +17,9 @@ import {
 import { Plus, Edit, Trash2, Shield } from "lucide-react";
 import { toast } from "sonner";
 import UsuarioEditModal from "./UsuarioEditModal";
+
+const SEM_RESPOSTA =
+  "O servidor não respondeu. Verifique a internet e, antes de repetir, confira a lista: a alteração pode ter sido gravada.";
 
 /**
  * Usuários de uma empresa: lista, cadastro, alteração e remoção. Usada em Configurações e na Administração SaaS.
@@ -47,7 +50,11 @@ export default function UsuariosTab({
   const carregar = useCallback(async () => {
     const r = await chamar({ acao: "listar", removidos: mostrarRemovidos });
     if (r?.usuarios) setLista(r.usuarios);
-    setSituacao(r?.usuarios ? "" : r?.error || "Não foi possível carregar os usuários.");
+    setSituacao(
+      r?.usuarios
+        ? ""
+        : motivoDoServidor(r) || "Não foi possível carregar os usuários. Verifique a internet."
+    );
   }, [chamar, mostrarRemovidos]);
 
   useEffect(() => {
@@ -57,7 +64,7 @@ export default function UsuariosTab({
   const enviar = async (pedido) => {
     const r = await enviarPedidoDeUsuario(chamar, pedido, (pergunta) => window.confirm(pergunta));
     if (!r) return false;
-    if (r.success === false) toast.error(r.error, { duration: 10000 });
+    if (r.success === false) toast.error(motivoDoServidor(r) || SEM_RESPOSTA, { duration: 10000 });
     else toast.success(r.mensagem, { duration: 10000 });
     // também na recusa: o motivo costuma ser a lista estar velha (outro administrador mexeu)
     await carregar();

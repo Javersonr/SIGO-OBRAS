@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import EntityCombobox from "@/components/shared/EntityCombobox";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ESTRUTURA_PERMISSOES } from "@/components/shared/PermissoesGranularesEditor";
+import { motivoDoServidor } from "@/lib/gerenciar-usuario";
 import { TEXTO_REGRA_SENHA, motivoSenhaFraca } from "@/lib/politica-senha";
 
 // Senha definida pelo admin é sempre provisória no servidor (redefinir-senha-admin).
@@ -273,7 +274,11 @@ export default function UsuarioEditModal({
         setNovaSenhaAdmin("");
         setMostrarSenhaAdmin(false);
       } else {
-        toast.error("❌ " + (res.data?.error || res.error?.message || "Erro ao redefinir senha"));
+        toast.error(
+          "❌ " +
+            (motivoDoServidor(res.data) ||
+              "O servidor não respondeu. Verifique a internet e clique em Redefinir senha de novo.")
+        );
       }
     } catch (e) {
       toast.error("❌ " + e.message);

@@ -332,13 +332,54 @@ test("cadastro de antes: só o da mesma pessoa nesta empresa, o mais recente, vo
   assert.match(String(volta.pergunta), /era de Bia Reis,.*passa para Ana Lima/);
 });
 
+test("cadastro: quem foi cadastrada só com o primeiro nome e o completou em Meu Perfil volta na hora", () => {
+  const completou = [vinculo({ ativo: false, nome_completo: "Maria Souza Lima" })];
+  const soMaria = conta({ nome_completo: "Maria" });
+  for (const nome of ["Maria Souza Lima", "Maria Lima"]) {
+    const volta = planejar(nome, soMaria, completou);
+    assert.equal(volta.pergunta, null, nome);
+    assert.equal(volta.deAntes?.id, completou[0].id, nome);
+  }
+  // só "Maria" não prova que é ela, e o recado diz como provar
+  const curta = planejar("Maria", soMaria, completou);
+  assert.equal(curta.deAntes, null);
+  assert.match(String(curta.pergunta), /como estava antes \(Maria Souza Lima\)/);
+});
+
+test("cadastro: nome digitado errado: o recado diz como devolver o cadastro e acertar o nome depois", () => {
+  for (const [errado, certo] of [
+    ["Joao Slva", "João Silva"],
+    ["Marcio Pereira", "Márcia Pereira"],
+  ]) {
+    const removido = [vinculo({ ativo: false, nome_completo: errado })];
+    const plano = (agora?: number) =>
+      planejarCadastro({
+        chamador: adminDaA,
+        empresaId: "A",
+        email: "ana@exemplo.com",
+        nome: certo,
+        conta: conta({ nome_completo: errado, auth_user_id: "u" }),
+        vinculos: removido,
+        agora,
+      });
+    const dica = new RegExp(`como estava antes \\(${errado}\\) e acerte depois, na lista\\.$`);
+    assert.match(String(plano().pergunta), dica, certo);
+    // também enquanto o e-mail ainda não pode mudar de pessoa: é quando mais falta
+    assert.throws(
+      () => plano(Date.parse(String(removido[0].updated_at)) + 60_000),
+      recusa("AGUARDE", dica),
+      certo
+    );
+  }
+});
+
 test("cadastro: só o primeiro nome igual, ou cadastro sem nome, não prova que é a pessoa de antes", () => {
   const maria = vinculo({ ativo: false, nome_completo: "Maria" });
   const daMaria = conta({ nome_completo: "Maria" });
   const outra = planejar("Maria Souza", daMaria, [maria]);
   assert.match(
     String(outra.pergunta),
-    /era de Maria,.*passa para Maria Souza.*escreva o nome como estava antes: Maria\.$/
+    /era de Maria,.*passa para Maria Souza.*escreva o nome como estava antes \(Maria\) e acerte depois, na lista\.$/
   );
   assert.equal(outra.deAntes, null);
   // com o nome como estava, é ela: volta direto ao cadastro
@@ -429,7 +470,10 @@ test("cadastro: conta desativada só o super admin reativa, com senha nova e con
   // reativar um super admin por aqui devolveria a ele o SIGO inteiro
   assert.throws(
     () => planejar("Ana Lima", conta({ ativo: false, is_super_admin: true }), [], superAdmin),
-    recusa("CONTA_DESATIVADA")
+    // quem lê é o próprio suporte: "peça ao suporte" não levaria a lugar nenhum
+    (e) =>
+      recusa("CONTA_DESATIVADA", /super administrador desativado/)(e) &&
+      !/Peça ao suporte/.test((e as Error).message)
   );
 });
 

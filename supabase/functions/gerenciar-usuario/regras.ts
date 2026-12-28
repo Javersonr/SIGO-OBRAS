@@ -50,6 +50,7 @@ export interface Vinculo {
   permissoes: unknown;
   projeto_id: string | null;
   projeto_nome: string | null;
+  grupo_id: string | null;
 }
 
 export interface Chamador {
@@ -329,9 +330,11 @@ export function planejarCadastro(p: {
     [v.nome_completo, v === ultimo ? conta?.nome_completo : null]
       .map((n) => limparTexto(n, 120))
       .filter((n) => palavras(n).length > 0);
+  // o primeiro nome prova; o da conta só não pode desmentir: quem completa o do cadastro ("Maria" → "Maria Souza Lima")
+  // continua com o da conta como era
   const eraDe = (v: Vinculo, alguem: string) => {
-    const nomes = nomesDe(v);
-    return nomes.length > 0 && nomes.every((n) => mesmaPessoaDeVolta(n, alguem));
+    const [prova, daConta] = nomesDe(v);
+    return !!prova && mesmaPessoaDeVolta(prova, alguem) && mesmaPessoa(daConta, alguem);
   };
   const deAntes = removidos.find((v) => eraDe(v, nome)) ?? null;
 
@@ -349,7 +352,14 @@ export function planejarCadastro(p: {
 
   const avisos: string[] = [];
   if (conta && conta.ativo !== true) {
-    if (!chamador.superAdmin || conta.is_super_admin === true) {
+    if (conta.is_super_admin === true) {
+      throw new Recusa(
+        "CONTA_DESATIVADA",
+        "Este e-mail é de um super administrador desativado, e o cadastro não o reativa: ele voltaria a entrar em todas as empresas. Use outro e-mail.",
+        409
+      );
+    }
+    if (!chamador.superAdmin) {
       throw new Recusa(
         "CONTA_DESATIVADA",
         "Este e-mail tem uma conta desativada. Peça ao suporte do SIGO para reativar.",
@@ -369,9 +379,11 @@ export function planejarCadastro(p: {
   if (conta && ultimo && ultimo !== deAntes) {
     const nomes = nomesDe(ultimo);
     const deQuem = nomes.find((n) => !mesmaPessoaDeVolta(n, nome)) ?? "outra pessoa";
-    const comoEstava = nomes.find((n) => mesmaPessoa(n, nome) && eraDe(ultimo, n));
+    // um nome em comum já basta para a dica: "Joao Slva" cadastrado de novo como "João Silva"
+    const parecido = (n: string) => palavras(n).some((p) => palavras(nome).includes(p));
+    const comoEstava = nomes.find((n) => parecido(n) && eraDe(ultimo, n));
     const seForEla = comoEstava
-      ? ` Se for a mesma pessoa, escreva o nome como estava antes: ${comoEstava}.`
+      ? ` Se for a mesma pessoa, escreva o nome como estava antes (${comoEstava}) e acerte depois, na lista.`
       : "";
     const livre = Math.ceil((Date.parse(ultimo.updated_at ?? "") + ESPERA_DO_TOKEN_MS) / 60_000);
     if (conta.auth_user_id && livre * 60_000 > (p.agora ?? Date.now())) {

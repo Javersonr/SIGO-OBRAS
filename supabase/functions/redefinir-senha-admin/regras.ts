@@ -87,8 +87,10 @@ export function motivoDaRecusa(p: {
   const { conta } = p;
   if (p.superAdmin) {
     if (!conta) return "Usuário não encontrado.";
-    return conta.ativo === true
-      ? null
+    if (conta.ativo === true) return null;
+    // o cadastro não reativa um super admin (gerenciar-usuario): remover tiraria dele o que ainda tem
+    return conta.is_super_admin === true
+      ? "Esta conta é de um super administrador desativado: ela não é reativada por aqui."
       : "Esta conta está desativada. Para reativar, remova o usuário da empresa e cadastre de novo.";
   }
   const emComum = p.alvo.some((v) =>

@@ -76,8 +76,11 @@ interface Contexto {
   empresaId: string;
 }
 
-const AVISO_TELEFONE =
-  " O telefone não foi gravado: ele recupera a senha, então só a própria pessoa troca (em Meu Perfil).";
+/** Só quem usa o sistema tem Meu Perfil: quem só entra no portal do cliente depende do suporte. */
+const avisoDoTelefone = (ativos: Vinculo[]) =>
+  ativos.some((v) => v.perfil !== PERFIL_CLIENTE)
+    ? " O telefone não foi gravado: ele recupera a senha, então só a própria pessoa troca (em Meu Perfil)."
+    : " O telefone não foi gravado: ele recupera a senha, que abre também outra empresa. Peça a troca ao suporte do SIGO.";
 
 const contaDe = (contas: Conta[], email: string): Conta | null => {
   const dela = contas.filter((c) => mesmoEmail(c.email, email));
@@ -171,17 +174,17 @@ async function criar(ctx: Contexto, pedido: Campos, email: string) {
   confirmar(plano.pergunta, pedido);
 
   const telefone = digitado ?? deAntes?.telefone ?? null;
-  // só o super admin devolve à empresa o dono que foi removido
-  const voltaComoDono = chamador.superAdmin && deAntes?.is_owner === true;
+  // o que o cadastro de antes concedia não volta sozinho: só o super admin devolve o dono e o grupo de empresas
+  const devolve = chamador.superAdmin ? deAntes : null;
+  const voltaComoDono = devolve?.is_owner === true;
   const vinculo = {
     usuario_email: email,
     empresa_id: empresaId,
     nome_completo: nome,
     ...acesso,
     telefone,
-    // o que o cadastro de antes concedia não volta sozinho
     is_owner: voltaComoDono,
-    grupo_id: null,
+    grupo_id: devolve?.perfil === acesso.perfil ? devolve.grupo_id : null,
     ativo: true,
   };
   const gravarVinculo = async () => {
@@ -345,7 +348,7 @@ async function atualizar(ctx: Contexto, pedido: Campos) {
   const mensagem = senha
     ? `${nome} já pode entrar com a senha que você definiu. No primeiro acesso, o SIGO pede uma senha nova.`
     : "Usuário atualizado.";
-  return { mensagem: mensagem + (mudouTelefone && !controla ? AVISO_TELEFONE : "") };
+  return { mensagem: mensagem + (mudouTelefone && !controla ? avisoDoTelefone(ativos) : "") };
 }
 
 async function remover(ctx: Contexto, pedido: Campos) {
@@ -436,7 +439,11 @@ async function telefoneEmTodos({ banco }: Contexto, ativos: Vinculo[], telefone:
 
 async function limitar({ banco }: Contexto, escopo: string, chave: string, maxPorHora: number) {
   if (await banco.dentroDoLimite(escopo, chave, maxPorHora)) return;
-  throw new Recusa("LIMITE", "Muitas tentativas em pouco tempo. Tente de novo mais tarde.", 429);
+  throw new Recusa(
+    "LIMITE",
+    "Muitas tentativas em pouco tempo. Espere até uma hora e tente de novo.",
+    429
+  );
 }
 
 function confirmar(pergunta: string | null, pedido: Campos) {

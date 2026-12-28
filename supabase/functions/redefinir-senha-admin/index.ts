@@ -26,7 +26,7 @@ import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
-import { consumirTentativa, MSG_MUITAS_TENTATIVAS } from "../_shared/limite-tentativas.ts";
+import { consumirTentativa } from "../_shared/limite-tentativas.ts";
 import { comTravaDoEmail, MSG_EMAIL_OCUPADO } from "../_shared/trava-email.ts";
 import { motivoDaRecusa, senhaDoAdmin } from "./regras.ts";
 
@@ -98,7 +98,12 @@ Deno.serve(
     const limite = await consumirTentativa(supabase, "redefinir-senha-admin", 3600, [
       { tipo: "conta", valor: admin.id, max: MAX_POR_HORA },
     ]);
-    if (!limite.permitido) return fail(MSG_MUITAS_TENTATIVAS, 429);
+    if (!limite.permitido) {
+      return fail(
+        "Muitas senhas redefinidas em pouco tempo. Espere até uma hora e tente de novo.",
+        429
+      );
+    }
 
     // 2. Confere quem pode e grava sem outra empresa cadastrar o mesmo e-mail no meio
     const email = String(alvo?.email ?? usuario_email ?? "")
