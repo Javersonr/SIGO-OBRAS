@@ -59,6 +59,7 @@ const { default: Cadastro } = await import("./Cadastro");
 const { default: Caminhoes } = await import("./Caminhoes");
 const { CancelarCelular } = await import("./Celulares");
 const { default: PedirMotivoDialog } = await import("@/components/shared/PedirMotivoDialog");
+const { default: PorEquipe, LinhaDaEquipe } = await import("./PorEquipe");
 const {
   default: Ferramentas,
   Edicao,
@@ -547,6 +548,60 @@ describe("Ficha e Quem usa", () => {
 
 const nada = () => {};
 
+describe("Quantidade por equipe", () => {
+  const CONES = {
+    ...FERRAMENTA,
+    id: "t5",
+    nome: "Cones",
+    quantidade: 20,
+    por_caminhao: { c1: 12, c2: 0 },
+  };
+  const ver = (props) =>
+    renderToStaticMarkup(
+      <PorEquipe
+        empresaId="e1"
+        caminhoes={OS_DOIS}
+        itens={[FERRAMENTA, LUVA, SEM_DONO, FORA_DA_LISTA, CONES]}
+        aoFechar={nada}
+        aoSalvar={nada}
+        {...props}
+      />
+    );
+
+  it("abre no primeiro caminhão, com as ferramentas de caminhão e o número dele", () => {
+    const html = ver();
+    expect(texto(html)).toContain("Quantidade por equipe Caminhão 1");
+    expect(marcados(html)).toEqual(["Caminhão 1"]);
+    expect(nomes(html)).toContain("Caminhão 2");
+    expect(
+      [...html.matchAll(/aria-label="Quantas: ([^"]*)"[^>]*value="(\d*)"/g)].map((m) => m.slice(1))
+    ).toEqual([
+      ["Alicate universal", "2"],
+      ["Cones", "12"],
+    ]);
+  });
+
+  it("sem mudança não há o que salvar", () => {
+    expect(texto(ver())).toContain("Nada mudou ainda.");
+    expect(botao(ver(), "Salvar").travado).toBe(true);
+  });
+
+  const linha = (f, valor) =>
+    renderToStaticMarkup(<LinhaDaEquipe f={f} valor={valor} mudar={nada} />);
+  it.each([
+    ["20", "Cones É o padrão", { menos: false, mais: false }],
+    ["", "Cones É o padrão", { menos: false, mais: false }],
+    ["12", "Cones O padrão é 20", { menos: false, mais: false }],
+    ["0", "Cones Não tem. O padrão é 20", { menos: true, mais: false }],
+    ["999", "Cones O padrão é 20", { menos: false, mais: true }],
+  ])("com %s a linha diz: %s", (valor, diz, { menos, mais }) => {
+    const html = linha(CONES, valor);
+    expect(texto(html)).toBe(diz);
+    expect(botao(html, "Menos: Cones").travado).toBe(menos);
+    expect(botao(html, "Mais: Cones").travado).toBe(mais);
+  });
+});
+
 describe("Ferramentas", () => {
   const ver = (dados, filtro = null) => {
     banco.ferramentas = dados;
@@ -573,7 +628,13 @@ describe("Ferramentas", () => {
     expect(t).toContain("1 pessoa está marcada como eletricista.");
     expect(t).toContain("1 sem foto 1 sem dono");
     expect(t).toContain("Foto de todas, todo dia A equipe tira foto de cada ferramenta");
-    expect(nomes(html)).toEqual(["Abrir a lista", "Mudar"]);
+    expect(nomes(html)).toEqual(["Abrir a lista", "Quantidade por equipe", "Mudar"]);
+  });
+
+  it("a quantidade por equipe só aparece para quem muda, com dois caminhões e ferramenta de caminhão", () => {
+    const um = OS_DOIS.slice(0, 1);
+    for (const extra of [{ posso_editar: false }, { caminhoes: um }, { itens: [LUVA] }])
+      expect(nomes(ver(ferramentas(extra)))).not.toContain("Quantidade por equipe");
   });
 
   it("avisa quando há ferramenta de eletricista e ninguém é eletricista", () => {
@@ -604,18 +665,20 @@ describe("Ferramentas", () => {
       expect(nomes(html)).toContain(filtro);
   });
 
-  it("cada linha tem a foto para trocar e as duas marcas, com a quantidade escrita", () => {
+  it("cada linha tem a foto para trocar, as duas marcas e, no nome, a quantidade para mudar", () => {
     const [alicate, luva] = linhas(ver(ferramentas(), "todas"));
     expect(alicate.html).toContain('aria-label="Trocar a foto: Alicate universal"');
-    expect(marcados(alicate.html)).toEqual(["Do caminhão 2 por caminhão"]);
+    // a quantidade não fica no botão da marca: tocar nela para mudar tirava a ferramenta do caminhão
+    expect(marcados(alicate.html)).toEqual(["Do caminhão"]);
     expect(nomes(alicate.html)).toEqual([
-      "Alicate universal",
-      "Do caminhão 2 por caminhão",
+      "Alicate universal 2 por caminhão Mudar",
+      "Do caminhão",
       "Do eletricista",
     ]);
     expect(luva.html).toContain('aria-label="Pôr foto: Luva isolante"');
     expect(texto(luva.html)).toContain("Pôr foto");
-    expect(marcados(luva.html)).toEqual(["Do eletricista 1 por pessoa"]);
+    expect(marcados(luva.html)).toEqual(["Do eletricista"]);
+    expect(nomes(luva.html)[0]).toBe("Luva isolante 1 por pessoa Mudar");
     // sem "capture": no iPhone a pessoa escolhe entre a câmera e a galeria
     expect(luva.html).toMatch(/<input type="file" accept="image\/\*"/);
     expect(luva.html).not.toContain("capture");
@@ -664,9 +727,13 @@ describe("Ferramentas", () => {
       />
     );
 
-  it("a linha diz o caminhão que é diferente, e a que saiu da lista pode voltar", () => {
+  it("a linha diz o caminhão que é diferente e a que ficou sem dono; a que saiu da lista pode voltar", () => {
     const so = { ...FERRAMENTA, por_caminhao: { c2: 0 } };
     expect(texto(linha(so))).toContain("Caminhão 2: não tem.");
+    expect(texto(linha(SEM_DONO))).toContain("Cavadeira Sem dono: não aparece no celular.");
+    expect(nomes(linha({ ...FERRAMENTA, eletricista: true }))[0]).toBe(
+      "Alicate universal 2 por caminhão e 1 por pessoa Mudar"
+    );
     expect(nomes(linha(FORA_DA_LISTA))).toEqual(["Foice", "Pôr de volta na lista"]);
   });
 

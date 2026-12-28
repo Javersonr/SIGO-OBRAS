@@ -81,6 +81,16 @@ export const deQuem = (f) =>
     .map((marca) => `${MARCAS[marca].nome}: ${f[MARCAS[marca].campo]} ${MARCAS[marca].cada}.`)
     .join(" ") || "Sem dono.";
 
+/** "2 por caminhão e 1 por pessoa" */
+export const quantasDeCada = (f) =>
+  Object.keys(MARCAS)
+    .filter((marca) => f[marca])
+    .map((marca) => `${f[MARCAS[marca].campo]} ${MARCAS[marca].cada}`)
+    .join(" e ");
+
+/** Quantas este caminhão tem de ter: a quantidade dele, ou a mesma dos outros. */
+export const quantasNo = (f, caminhaoId) => f.por_caminhao[caminhaoId] ?? f.quantidade;
+
 /** "Caminhão 2: não tem. Caminhão 3: 1." Só o que é diferente dos outros. */
 export const excecoes = (f, caminhoes) =>
   caminhoes
@@ -106,6 +116,9 @@ export const quaisAparecem = (itens, filtro, busca) =>
   );
 
 export const contadas = (n) => (n === 1 ? "1 ferramenta" : `${n} ferramentas`);
+
+/** O que a pessoa digita num campo de quantidade. */
+export const soNumeros = (texto, digitos) => texto.replace(/\D/g, "").slice(0, digitos);
 
 /** A frase do que falta na folha de edição; null = pode gravar. */
 export function faltaNaFerramenta(f) {
@@ -147,6 +160,21 @@ export function soOQueMudou(form, f) {
     "quantidade" in mudou || emTexto(por_caminhao) !== emTexto(antes.por_caminhao);
   return { id: f.id, ...mudou, ...(excecoesTambem && { por_caminhao }) };
 }
+
+/**
+ * O que a tela Quantidade por equipe manda gravar. `mudadas`: { ferramenta: { caminhão: texto } }; em branco = a mesma dos
+ * outros. O banco troca todas as exceções da ferramenta de uma vez: as que não mudaram vão junto.
+ */
+export const paraGravarPorEquipe = (itens, mudadas) =>
+  itens.flatMap((f) => {
+    const por_caminhao = { ...f.por_caminhao };
+    for (const [id, texto] of Object.entries(mudadas[f.id] ?? {})) {
+      const n = texto === "" ? f.quantidade : Number(texto);
+      if (n === f.quantidade) delete por_caminhao[id];
+      else por_caminhao[id] = n;
+    }
+    return emTexto(por_caminhao) === emTexto(f.por_caminhao) ? [] : [{ id: f.id, por_caminhao }];
+  });
 
 /** O banco recebe até 400 de uma vez. */
 export const emBlocos = (itens, tamanho = 400) =>

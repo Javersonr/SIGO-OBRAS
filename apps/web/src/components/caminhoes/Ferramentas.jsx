@@ -27,6 +27,8 @@ import {
   MARCAS,
   quaisAparecem,
   quantas,
+  quantasDeCada,
+  soNumeros,
   soOQueMudou,
   trazerDoSigo,
 } from "@/lib/caminhoes/ferramentas";
@@ -43,6 +45,7 @@ import {
   useDados,
   Vazio,
 } from "./comum";
+import PorEquipe from "./PorEquipe";
 import { PedirFoto } from "./TirarFoto";
 
 /** Reduz e manda. Devolve "bucket/caminho", que é o que o banco guarda. */
@@ -124,25 +127,16 @@ function Foto({ f, trocar, className }) {
 /** Uma das duas marcas: liga e desliga com um toque, e grava na hora. */
 function Marca({ f, marca, gravar }) {
   const { fazer, ocupado } = useAcao();
-  const { nome, campo, cada } = MARCAS[marca];
   const ligada = f[marca];
   return (
     <Opcao
       cor="verde"
       marcada={ligada}
       disabled={ocupado}
-      className="min-h-16"
       onClick={() => fazer(() => gravar(f, { [marca]: !ligada }))}
     >
       {!ligada && <Square className="text-slate-400" />}
-      <span>
-        {nome}
-        {ligada && (
-          <span className="block text-sm font-normal">
-            {f[campo]} {cada}
-          </span>
-        )}
-      </span>
+      {MARCAS[marca].nome}
     </Opcao>
   );
 }
@@ -184,7 +178,20 @@ export const Linha = memo(function Linha({
               className="flex min-h-16 min-w-0 flex-1 items-center gap-2 text-left"
               onClick={() => abrir(f)}
             >
-              <span className="min-w-0 flex-1 break-words font-semibold">{f.nome}</span>
+              <span className="min-w-0 flex-1 break-words">
+                <span className="font-semibold">{f.nome}</span>
+                {f.ativo &&
+                  (f.caminhao || f.eletricista ? (
+                    <span className="block text-sm text-slate-600">
+                      {quantasDeCada(f)}{" "}
+                      <span className="font-medium text-slate-900 underline">Mudar</span>
+                    </span>
+                  ) : (
+                    <span className="block text-sm text-amber-800">
+                      Sem dono: não aparece no celular.
+                    </span>
+                  ))}
+              </span>
               <ChevronRight
                 className={cn(
                   "h-5 w-5 shrink-0 text-slate-500",
@@ -285,7 +292,6 @@ const NOVA = {
   ativo: true,
   por_caminhao: {},
 };
-const soNumeros = (texto, digitos) => texto.replace(/\D/g, "").slice(0, digitos);
 
 /** A folha de uma ferramenta: `f` é a que foi tocada, ou uma nova. */
 export function Edicao({ f, caminhoes, salvar, aoFechar }) {
@@ -800,6 +806,7 @@ export default function Ferramentas({ empresaId, versao, filtro, abrir, aoFechar
   const [mudados, setMudados] = useState(null);
   useEffect(() => setMudados(dados?.itens ?? null), [dados]);
   const [mudando, setMudando] = useState(false);
+  const [porEquipe, setPorEquipe] = useState(false);
   if (!dados) return erro ? <Faixa tom="erro">{erro.message}</Faixa> : <Carregando />;
 
   const itens = mudados ?? dados.itens;
@@ -832,13 +839,16 @@ export default function Ferramentas({ empresaId, versao, filtro, abrir, aoFechar
           )}
         </div>
       </div>
-      <BotaoGrande
-        variant={edita ? "default" : "outline"}
-        className="w-full md:w-auto"
-        onClick={() => abrir("todas")}
-      >
-        {edita ? "Abrir a lista" : "Ver as ferramentas"}
-      </BotaoGrande>
+      <div className="grid gap-2 sm:flex">
+        <BotaoGrande variant={edita ? "default" : "outline"} onClick={() => abrir("todas")}>
+          {edita ? "Abrir a lista" : "Ver as ferramentas"}
+        </BotaoGrande>
+        {edita && dados.caminhoes.length > 1 && n("caminhao") > 0 && (
+          <BotaoGrande variant="outline" onClick={() => setPorEquipe(true)}>
+            Quantidade por equipe
+          </BotaoGrande>
+        )}
+      </div>
       <div className="flex items-center gap-3 border-t pt-4">
         <p className="min-w-0 flex-1">
           <span className="font-semibold">{regra}</span>
@@ -859,6 +869,15 @@ export default function Ferramentas({ empresaId, versao, filtro, abrir, aoFechar
           filtro={filtro}
           aoFechar={aoFechar}
           aoGravar={aoGravar}
+        />
+      )}
+      {porEquipe && (
+        <PorEquipe
+          empresaId={empresaId}
+          caminhoes={dados.caminhoes}
+          itens={itens}
+          aoFechar={() => setPorEquipe(false)}
+          aoSalvar={setMudados}
         />
       )}
       {mudando && (

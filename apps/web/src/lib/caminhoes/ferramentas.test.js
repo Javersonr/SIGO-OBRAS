@@ -8,8 +8,11 @@ import {
   gravarNaHora,
   nomeCurto,
   paraGravar,
+  paraGravarPorEquipe,
   quaisAparecem,
   quantas,
+  quantasDeCada,
+  quantasNo,
   soOQueMudou,
   trazerDoSigo,
 } from "./ferramentas";
@@ -124,6 +127,8 @@ describe("a lista", () => {
   it("diz de quem é, com a quantidade de cada marca", () => {
     expect(deQuem(itens[2])).toBe("Do caminhão: 2 por caminhão. Do eletricista: 1 por pessoa.");
     expect(deQuem(itens[3])).toBe("Sem dono.");
+    expect(quantasDeCada(itens[2])).toBe("2 por caminhão e 1 por pessoa");
+    expect(quantasDeCada(itens[3])).toBe("");
     expect([contadas(1), contadas(12)]).toEqual(["1 ferramenta", "12 ferramentas"]);
   });
 
@@ -132,6 +137,37 @@ describe("a lista", () => {
     const f = { ...itens[1], por_caminhao: { c2: 0, c3: 12, c4: 20, c9: 5 } };
     expect(excecoes(f, caminhoes)).toBe("Caminhão 2: não tem. Caminhão 3: 12.");
     expect(excecoes(itens[1], caminhoes)).toBe("");
+  });
+});
+
+describe("a quantidade de cada equipe", () => {
+  const cones = ferramenta("1", "Cones", {
+    quantidade: 20,
+    por_caminhao: { c1: 12, c2: 0, c9: 5 },
+  });
+  const escada = ferramenta("2", "Escada");
+
+  it("o caminhão tem a quantidade dele, ou a mesma dos outros", () => {
+    expect(["c1", "c2", "c3"].map((id) => quantasNo(cones, id))).toEqual([12, 0, 20]);
+  });
+
+  it("vai só a ferramenta que mudou, com as exceções dos outros caminhões junto", () => {
+    const mudadas = { 1: { c1: "15", c3: "0" } };
+    expect(paraGravarPorEquipe([cones, escada], mudadas)).toEqual([
+      { id: "1", por_caminhao: { c1: 15, c2: 0, c3: 0, c9: 5 } },
+    ]);
+  });
+
+  it("igual aos outros, ou em branco, deixa de ser exceção", () => {
+    expect(paraGravarPorEquipe([cones], { 1: { c1: "20", c2: "" } })).toEqual([
+      { id: "1", por_caminhao: { c9: 5 } },
+    ]);
+  });
+
+  it("o que voltou ao que era não é mudança", () => {
+    const mudadas = { 1: { c1: "12", c2: "0", c3: "20" }, 2: { c1: "1" } };
+    expect(paraGravarPorEquipe([cones, escada], mudadas)).toEqual([]);
+    expect(paraGravarPorEquipe([cones, escada], {})).toEqual([]);
   });
 });
 
