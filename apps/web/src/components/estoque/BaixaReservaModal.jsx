@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { X, Check, AlertCircle } from "lucide-react";
+import { itensAtivos } from "@/lib/reservas-estoque";
 
 export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave }) {
   const [itens, setItens] = useState([]);
@@ -12,21 +13,10 @@ export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave 
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open && reserva?.id) {
-      loadItensReserva();
-    }
-  }, [open, reserva?.id]);
-
-  const loadItensReserva = async () => {
-    try {
-      const todasReservas = await sigo.entities.ReservaMaterial.filter({
-        numero: reserva.numero,
-      });
-      setItens(todasReservas.map((r) => ({ ...r, selecionado: true })));
-    } catch (error) {
-      console.error("Erro ao carregar itens:", error);
-    }
-  };
+    if (!open || !reserva) return;
+    setItens(itensAtivos(reserva).map((r) => ({ ...r, selecionado: true })));
+    setObservacoes("");
+  }, [open, reserva]);
 
   const handleBaixa = async () => {
     const itensSelecionados = itens.filter((i) => i.selecionado);
@@ -105,7 +95,7 @@ export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave 
 
         <div className="p-6 flex-1 overflow-y-auto space-y-4">
           {itens.length === 0 ? (
-            <p className="text-slate-500 text-center py-8">Carregando itens...</p>
+            <p className="text-slate-500 text-center py-8">Nenhum item ativo nesta reserva</p>
           ) : (
             <>
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">

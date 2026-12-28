@@ -73,6 +73,7 @@ import SortableTableHeader from "@/components/shared/SortableTableHeader";
 import PermissionGate from "../components/PermissionGate";
 import ReservaMateriaisModal from "../components/estoque/ReservaMateriaisModal";
 import ReservaDetalheModal from "../components/estoque/ReservaDetalheModal";
+import BaixaReservaModal from "../components/estoque/BaixaReservaModal";
 import EstoqueCaminhaoTab from "../components/estoque/EstoqueCaminhaoTab";
 import NotaDevolucaoModal from "../components/estoque/NotaDevolucaoModal";
 import ImportarMovimentacoesModal from "../components/estoque/ImportarMovimentacoesModal";
@@ -82,6 +83,7 @@ import { safeUrl } from "@/lib/safe-url";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
 import { gravar, porQueNaoGravou } from "@/lib/ferramental-movimento";
+import { agruparReservas, cancelarReserva, itensAtivos } from "@/lib/reservas-estoque";
 
 export default function Estoque() {
   const { empresaAtiva, perfil, user, temPermissao } = useEmpresa();
@@ -158,6 +160,7 @@ export default function Estoque() {
   });
   const [reservaDetalheOpen, setReservaDetalheOpen] = useState(false);
   const [reservaDetalheGrupo, setReservaDetalheGrupo] = useState(null);
+  const [reservaDarBaixa, setReservaDarBaixa] = useState(null);
 
   const loadData = React.useCallback(async () => {
     setLoading(true);
@@ -218,6 +221,16 @@ export default function Estoque() {
       loadData();
     }
   }, [empresaAtiva?.id, loadData]);
+
+  const handleCancelarReserva = async (grupo) => {
+    try {
+      await cancelarReserva(sigo, grupo);
+    } catch (error) {
+      console.error("Erro ao cancelar reserva:", error);
+      alert(porQueNaoGravou(error));
+    }
+    loadData();
+  };
 
   // Handlers Material
   const handleOpenMaterial = (mat = null) => {
@@ -878,16 +891,7 @@ export default function Estoque() {
               </TableHeader>
               <TableBody>
                 {(() => {
-                  // Agrupar reservas por grupo_id
-                  const grupos = {};
-                  reservas.forEach((r) => {
-                    const key = r.grupo_id || r.id;
-                    if (!grupos[key]) {
-                      grupos[key] = { ...r, grupo_id: key, _count: 0 };
-                    }
-                    grupos[key]._count++;
-                  });
-                  const gruposList = Object.values(grupos).filter((g) => {
+                  const gruposList = agruparReservas(reservas).filter((g) => {
                     return (
                       !searchTerm ||
                       normalizarTexto(g.numero).includes(
@@ -925,7 +929,7 @@ export default function Estoque() {
                       <TableCell className="font-medium">{g.projeto_nome || "-"}</TableCell>
                       <TableCell>{g.solicitante_nome || "-"}</TableCell>
                       <TableCell className="text-right">
-                        {g._count} {g._count === 1 ? "item" : "itens"}
+                        {g.itens.length} {g.itens.length === 1 ? "item" : "itens"}
                       </TableCell>
                       <TableCell>
                         {g.data_necessidade ? formatarDataBR(g.data_necessidade) : "-"}
@@ -935,7 +939,7 @@ export default function Estoque() {
                           className={
                             g.status === "Ativa"
                               ? "bg-blue-100 text-blue-700"
-                              : g.status === "Concluída"
+                              : g.status === "Utilizada"
                                 ? "bg-green-100 text-green-700"
                                 : "bg-slate-100 text-slate-600"
                           }
@@ -944,48 +948,26 @@ export default function Estoque() {
                         </Badge>
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon">
-                              <MoreHorizontal className="w-4 h-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() => {
-                                const itens = reservas.filter(
-                                  (r) => (r.grupo_id || r.id) === g.grupo_id
-                                );
-                                Promise.all(
-                                  itens.map((r) =>
-                                    sigo.entities.ReservaMaterial.update(r.id, {
-                                      status: "Concluída",
-                                    })
-                                  )
-                                ).then(loadData);
-                              }}
-                            >
-                              Marcar Concluída
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className="text-red-600"
-                              onClick={() => {
-                                const itens = reservas.filter(
-                                  (r) => (r.grupo_id || r.id) === g.grupo_id
-                                );
-                                Promise.all(
-                                  itens.map((r) =>
-                                    sigo.entities.ReservaMaterial.update(r.id, {
-                                      status: "Cancelada",
-                                    })
-                                  )
-                                ).then(loadData);
-                              }}
-                            >
-                              Cancelar Reserva
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        {itensAtivos(g).length > 0 && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon">
+                                <MoreHorizontal className="w-4 h-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={() => setReservaDarBaixa(g)}>
+                                Dar Baixa
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="text-red-600"
+                                onClick={() => handleCancelarReserva(g)}
+                              >
+                                Cancelar Reserva
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </TableCell>
                     </TableRow>
                   ));
@@ -1678,6 +1660,13 @@ export default function Estoque() {
         reservas={reservas}
         grupo={reservaDetalheGrupo}
         onUpdate={loadData}
+      />
+
+      <BaixaReservaModal
+        open={!!reservaDarBaixa}
+        onOpenChange={(aberto) => !aberto && setReservaDarBaixa(null)}
+        reserva={reservaDarBaixa}
+        onSave={loadData}
       />
 
       {/* Modal de Reserva */}

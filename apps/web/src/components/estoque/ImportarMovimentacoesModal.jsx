@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Download, Upload, FileText, AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
-import { hojeLocalISO } from "@/lib/data-calendario";
+import { importarMovimentacoes } from "@/lib/importar-movimentacoes";
 
 export default function ImportarMovimentacoesModal({
   open,
@@ -180,81 +180,21 @@ export default function ImportarMovimentacoesModal({
   const handleImportar = async () => {
     const validos = preview.filter((l) => l.valido);
     if (!validos.length) return;
+    const gravadas = new Set();
     setImporting(true);
     setProgresso(0);
     try {
-      for (let i = 0; i < validos.length; i++) {
-        const item = validos[i];
-
-        // Delay a cada 5 itens para evitar rate limit
-        if (i > 0 && i % 5 === 0) await sleep(1000);
-
-        // Criar material se não existir
-        if (item.criar_material) {
-          const novoMaterial = await sigo.entities.Material.create({
-            empresa_id: empresaAtiva.id,
-            codigo: item.material_codigo || undefined,
-            nome: item.material_descricao,
-            descricao: item.material_descricao,
-            unidade: item.material_unidade || "UN",
-            ativo: true,
-          });
-          item.material_id = novoMaterial.id;
-          item.material_codigo = novoMaterial.codigo || item.material_codigo;
-        }
-
-        const saldos = await sigo.entities.EstoqueSaldo.filter({
-          empresa_id: empresaAtiva.id,
-          material_id: item.material_id,
-          almoxarifado_id: item.almoxarifado_id,
-        });
-        const saldoExistente = saldos[0] || null;
-
-        const movimento = {
-          empresa_id: empresaAtiva.id,
-          material_id: item.material_id,
-          material_descricao: item.material_descricao,
-          almoxarifado_id: item.almoxarifado_id,
-          almoxarifado_nome: item.almoxarifado_nome,
-          tipo,
-          quantidade: item.quantidade,
-          valor_unitario: item.valor_unitario,
-          valor_total: item.quantidade * item.valor_unitario,
-          data_movimento: hojeLocalISO(),
-          projeto_id: item.projeto_id || null,
-          projeto_nome: item.projeto_nome || null,
-          referencia_tipo: "Importação",
-          usuario_nome: user?.full_name,
-          observacoes: item.observacoes,
-        };
-
-        await sigo.entities.EstoqueMovimento.create(movimento);
-        await sleep(200);
-
-        if (saldoExistente) {
-          const novaQtd =
-            tipo === "Entrada" || tipo === "Ajuste"
-              ? saldoExistente.quantidade + item.quantidade
-              : Math.max(0, saldoExistente.quantidade - item.quantidade);
-          await sigo.entities.EstoqueSaldo.update(saldoExistente.id, { quantidade: novaQtd });
-        } else {
-          await sigo.entities.EstoqueSaldo.create({
-            empresa_id: empresaAtiva.id,
-            material_id: item.material_id,
-            material_codigo: item.material_codigo,
-            material_descricao: item.material_descricao,
-            almoxarifado_id: item.almoxarifado_id,
-            almoxarifado_nome: item.almoxarifado_nome,
-            quantidade: item.quantidade,
-            valor_medio: item.valor_unitario,
-            estoque_minimo: 0,
-            unidade: materiais.find((m) => m.id === item.material_id)?.unidade || "UN",
-          });
-        }
-
-        setProgresso(Math.round(((i + 1) / validos.length) * 100));
-        await sleep(200);
-      }
+      await importarMovimentacoes(sigo, validos, {
+        tipo,
+        empresaId: empresaAtiva.id,
+        usuario: user?.full_name,
+        aoGravar: async (linha) => {
+          gravadas.add(linha);
+          setProgresso(Math.round((gravadas.size / validos.length) * 100));
+          // pausa para não passar do limite de chamadas do servidor
+          await sleep(gravadas.size % 5 === 0 ? 1400 : 400);
+        },
+      });
       onSave();
       onOpenChange(false);
       setPreview([]);
@@ -262,7 +202,12 @@ export default function ImportarMovimentacoesModal({
       setProgresso(0);
     } catch (err) {
       console.error("Erro ao importar:", err);
-      alert("Erro ao importar: " + err.message);
+      // o que já entrou sai da lista: importar de novo não lança duas vezes
+      setPreview((linhas) => linhas.filter((l) => !gravadas.has(l)));
+      alert(
+        `Erro ao importar: ${err.message}\n\n` +
+          `Entraram ${gravadas.size} de ${validos.length} linhas. As que faltam continuam na lista.`
+      );
     } finally {
       setImporting(false);
     }

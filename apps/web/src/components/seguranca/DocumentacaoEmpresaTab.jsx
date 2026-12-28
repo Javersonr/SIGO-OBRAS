@@ -56,6 +56,7 @@ import { ptBR } from "date-fns/locale";
 import { cn } from "@/lib/utils";
 import { estaVencido } from "@/lib/financeiro-utils";
 import { diasAte } from "@/lib/data-calendario";
+import { registroDoVencimento } from "@/lib/vencimento-registro";
 
 const TIPO_CORES = {
   PCMSO: "bg-blue-100 text-blue-700 border-blue-200",
@@ -303,11 +304,12 @@ export default function DocumentacaoEmpresaTab({ empresaAtiva, temPermissao, per
 
   const handleSalvarVencimento = async (vencData) => {
     try {
+      const registro = registroDoVencimento(vencData, empresaAtiva);
       if (vencimentoEditando) {
-        await sigo.entities.Vencimento.update(vencimentoEditando.id, vencData);
+        await sigo.entities.Vencimento.update(vencimentoEditando.id, registro);
         toast.success("Vencimento atualizado");
       } else {
-        await sigo.entities.Vencimento.create({ ...vencData, empresa_id: empresaAtiva.id });
+        await sigo.entities.Vencimento.create(registro);
         toast.success("Vencimento criado");
       }
       setShowVencimentoModal(false);

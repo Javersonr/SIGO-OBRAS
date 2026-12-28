@@ -117,7 +117,7 @@ export default function ReservasEstoque() {
                   <Button
                     size="sm"
                     onClick={() => {
-                      setReservaSelecionada(itens[0]);
+                      setReservaSelecionada({ ...itens[0], itens });
                       setShowBaixaModal(true);
                     }}
                     className="gap-2"

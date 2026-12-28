@@ -42,6 +42,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select-busca";
+import { linkDoEmail } from "@/lib/cotacao-email";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { diasAte } from "@/lib/data-calendario";
 
@@ -50,6 +51,8 @@ export default function LinksModal({ open, onOpenChange, cotacao, empresaAtiva, 
   // "Enviar nova senha": a mesma permissão do "Enviar aos Fornecedores" (o servidor confere de novo)
   const podeEnviarSenha =
     temPermissao("Compras", "Cotações", "enviar") || ehAdministrador({ isSuperAdmin, vinculo });
+  const nomeDaEmpresa =
+    empresaAtiva?.nome_fantasia || empresaAtiva?.razao_social || empresaAtiva?.nome;
 
   const [fornecedores, setFornecedores] = useState([]);
   // situação de cada fornecedor no portal (tem_acesso, ativo, tem_email, tem_telefone, email): a senha
@@ -70,7 +73,6 @@ export default function LinksModal({ open, onOpenChange, cotacao, empresaAtiva, 
   // o navegador não abriu a janela do WhatsApp: a tela mostra o botão "Abrir WhatsApp" com o convite pronto
   const [conviteBloqueado, setConviteBloqueado] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [reenviando, setReenviando] = useState({});
   const [filtroStatus, setFiltroStatus] = useState("todos");
   const [ordenacao, setOrdenacao] = useState("nome");
   const [excluindo, setExcluindo] = useState(false);
@@ -193,7 +195,7 @@ ${cotacao.projeto_nome ? `📋 Projeto: ${cotacao.projeto_nome}\n` : ""}${cotaca
 ${link}
 
 Atenciosamente,
-*${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}*`;
+*${nomeDaEmpresa}*`;
 
     return mensagem;
   };
@@ -212,84 +214,6 @@ Atenciosamente,
       const texto = `A senha não foi enviada: ${textoDoMotivo(r)}.`;
       setResultadoSenha((prev) => ({ ...prev, [fornecedor.id]: texto }));
       toast.error(texto, { duration: 12000 });
-    }
-  };
-
-  const enviarEmail = async (fornecedor, isReenvio = false) => {
-    const link = links[fornecedor.id];
-    if (!link) {
-      toast.error("O link deste fornecedor não está disponível. Feche e abra o painel de novo.");
-      return;
-    }
-
-    try {
-      setReenviando((prev) => ({ ...prev, [fornecedor.id]: true }));
-
-      const diasRestantes = diasAte(cotacao.data_limite);
-      const urgencia =
-        diasRestantes === 0
-          ? " (último dia!)"
-          : diasRestantes > 0 && diasRestantes <= 3
-            ? ` (${diasRestantes} dias restantes!)`
-            : "";
-
-      await sigo.functions.invoke("enviarEmailSMTP", {
-        to: fornecedor.fornecedor_email,
-        subject: isReenvio
-          ? `LEMBRETE - Cotação ${cotacao.numero} - ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}`
-          : `Cotação ${cotacao.numero} - ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}`,
-        body: `
-Olá ${fornecedor.fornecedor_nome},
-
-${isReenvio ? `Este é um LEMBRETE sobre a cotação ${cotacao.numero} que ainda aguarda sua resposta.\n\n` : `Você foi convidado a participar da cotação ${cotacao.numero}.\n\n`}${cotacao.projeto_nome ? `Projeto: ${cotacao.projeto_nome}\n` : ""}${cotacao.data_limite ? `⏰ Prazo para resposta: ${formatarDataBR(cotacao.data_limite)}${urgencia}\n` : ""}
-🔗 Clique para acessar a cotação:
-${link}
-
-Atenciosamente,
-${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
-        `,
-      });
-
-      alert(isReenvio ? "Lembrete enviado com sucesso!" : "Email enviado com sucesso!");
-
-      await sigo.entities.CotacaoFornecedor.update(fornecedor.id, {
-        ultima_notificacao: new Date().toISOString(),
-      });
-
-      loadFornecedores();
-    } catch (error) {
-      console.error("Erro ao enviar email:", error);
-      alert("Erro ao enviar email");
-    } finally {
-      setReenviando((prev) => ({ ...prev, [fornecedor.id]: false }));
-    }
-  };
-
-  const reenviarParaTodos = async () => {
-    const naoRespondidos = fornecedores.filter(
-      (f) =>
-        f.status === "Enviada" ||
-        f.status === "Visualizada" ||
-        f.status === "Respondida Parcialmente"
-    );
-
-    if (naoRespondidos.length === 0) {
-      alert("Todos os fornecedores já responderam!");
-      return;
-    }
-
-    if (
-      !confirm(
-        `Enviar lembrete para ${naoRespondidos.length} fornecedor(es) que ainda não responderam?`
-      )
-    ) {
-      return;
-    }
-
-    for (const fornecedor of naoRespondidos) {
-      if (fornecedor.fornecedor_email) {
-        await enviarEmail(fornecedor, true);
-      }
     }
   };
 
@@ -471,18 +395,6 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
                     </div>
                   </div>
                 )}
-
-                {/* Botão Reenviar para Todos */}
-                {totalAguardando > 0 && (
-                  <Button
-                    onClick={reenviarParaTodos}
-                    variant="outline"
-                    className="w-full text-orange-600 border-orange-600 hover:bg-orange-50"
-                  >
-                    <RefreshCw className="w-4 h-4 mr-2" />
-                    Enviar Lembrete para {totalAguardando} Fornecedor(es)
-                  </Button>
-                )}
               </CardContent>
             </Card>
           </div>
@@ -605,6 +517,10 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
                 })
                 .map((fornecedor) => {
                   const link = links[fornecedor.id] || "";
+                  const respondeuTudo = fornecedor.status === "Respondida Totalmente";
+                  const lembrete = ["Enviada", "Visualizada", "Respondida Parcialmente"].includes(
+                    fornecedor.status
+                  );
 
                   return (
                     <Card
@@ -635,20 +551,6 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
                                 {fornecedor.fornecedor_email}
                               </p>
                             )}
-                            {fornecedor.ultima_notificacao &&
-                              fornecedor.status === "Aguardando" && (
-                                <p className="text-xs text-slate-400 mt-1 ml-7">
-                                  Último envio:{" "}
-                                  {new Date(fornecedor.ultima_notificacao).toLocaleDateString(
-                                    "pt-BR"
-                                  )}{" "}
-                                  às{" "}
-                                  {new Date(fornecedor.ultima_notificacao).toLocaleTimeString(
-                                    "pt-BR",
-                                    { hour: "2-digit", minute: "2-digit" }
-                                  )}
-                                </p>
-                              )}
                           </div>
                           <Badge
                             className={
@@ -804,43 +706,31 @@ ${empresaAtiva.nome_fantasia || empresaAtiva.razao_social || empresaAtiva.nome}
 
                         {/* Ações de Compartilhamento */}
                         <div className="flex gap-2 pt-2">
-                          {(fornecedor.status === "Enviada" ||
-                            fornecedor.status === "Visualizada" ||
-                            fornecedor.status === "Respondida Parcialmente") &&
-                            fornecedor.fornecedor_email && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => enviarEmail(fornecedor, true)}
-                                disabled={reenviando[fornecedor.id]}
-                                className="flex-1 text-orange-600 border-orange-600 hover:bg-orange-50"
-                              >
-                                {reenviando[fornecedor.id] ? (
-                                  <>
-                                    <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
-                                    Enviando...
-                                  </>
-                                ) : (
-                                  <>
-                                    <RefreshCw className="w-4 h-4 mr-2" />
-                                    Reenviar Lembrete
-                                  </>
-                                )}
-                              </Button>
-                            )}
-                          {fornecedor.status === "Respondida Totalmente" &&
-                            fornecedor.fornecedor_email && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => enviarEmail(fornecedor, false)}
-                                disabled={reenviando[fornecedor.id]}
-                                className="flex-1 text-blue-600 border-blue-600 hover:bg-blue-50"
+                          {link && fornecedor.fornecedor_email && (lembrete || respondeuTudo) && (
+                            <Button
+                              asChild
+                              size="sm"
+                              variant="outline"
+                              className={`flex-1 ${
+                                lembrete
+                                  ? "text-orange-600 border-orange-600 hover:bg-orange-50"
+                                  : "text-blue-600 border-blue-600 hover:bg-blue-50"
+                              }`}
+                            >
+                              <a
+                                href={linkDoEmail({
+                                  cotacao,
+                                  fornecedor,
+                                  link,
+                                  empresa: nomeDaEmpresa,
+                                  lembrete,
+                                })}
                               >
                                 <Mail className="w-4 h-4 mr-2" />
-                                Enviar Email
-                              </Button>
-                            )}
+                                {lembrete ? "Lembrete por e-mail" : "E-mail"}
+                              </a>
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"
