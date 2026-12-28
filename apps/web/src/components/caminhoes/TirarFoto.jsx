@@ -2,9 +2,8 @@
 // pede uma imagem, mostra só a galeria: nele a câmera abre aqui dentro.
 import React, { forwardRef, useEffect, useRef, useState } from "react";
 import { Camera, Images, Loader2 } from "lucide-react";
-import { abrirCamera, largarCamera } from "@/campo/dados/camera";
-import { reduzirFoto } from "@/campo/dados/foto";
 import { buttonVariants } from "@/components/ui/button";
+import { ligarNaPagina } from "@/lib/caminhoes/camera-da-pagina";
 import { cn } from "@/lib/utils";
 import { BotaoGrande, Faixa, Folha, useAcao } from "./comum";
 
@@ -54,7 +53,20 @@ const NAO_ABRIU = {
   fechada: "A câmera não abriu aqui. Use um dos botões de baixo.",
 };
 
-/** modo: abrindo, viva, parada (a foto que a pessoa acabou de tirar), negada ou fechada (não abriu). */
+/** Os botões trocam no mesmo lugar: num toque duplo, o segundo não responde pela tela que acabou de aparecer. */
+function useToqueDuplo(tela) {
+  const desde = useRef(0);
+  useEffect(() => {
+    desde.current = performance.now();
+  }, [tela]);
+  return (e) => {
+    if (performance.now() - desde.current > 350) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+}
+
+/** `modo`: os da ligarNaPagina. */
 export function TelaDaCamera({
   nome,
   tipos,
@@ -65,9 +77,11 @@ export function TelaDaCamera({
   tirar,
   outra,
   usar,
+  chamarCelular,
   escolher,
   voltar,
 }) {
+  const segurar = useToqueDuplo(modo === "parada");
   const grande = { className: "h-14 text-base", disabled: ocupado };
   return (
     <Folha
@@ -78,7 +92,7 @@ export function TelaDaCamera({
         <>
           <Faixa tom="erro">{erro}</Faixa>
           {modo === "parada" ? (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2" onClickCapture={segurar}>
               <BotaoGrande {...grande} variant="outline" onClick={outra}>
                 Tirar outra
               </BotaoGrande>
@@ -87,7 +101,7 @@ export function TelaDaCamera({
               </BotaoGrande>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2" onClickCapture={segurar}>
               <CampoDeArquivo tipos={tipos} escolher={escolher} className={BOTAO}>
                 <Images />
                 Galeria
@@ -98,6 +112,7 @@ export function TelaDaCamera({
                   capture="environment"
                   escolher={escolher}
                   className={BOTAO}
+                  onClick={chamarCelular}
                 >
                   <Camera />
                   Câmera
@@ -136,81 +151,24 @@ export function TelaDaCamera({
   );
 }
 
-const ESPERA_MS = 8000;
-
 function CameraDaPagina({ nome, tipos, entregar, voltar }) {
   const video = useRef(null);
+  const camera = useRef(null);
   const [modo, setModo] = useState("abrindo");
   const { fazer, ocupado, erro } = useAcao();
 
   useEffect(() => {
-    let aqui = true;
-    let relogio;
-    // depois que não abriu, nada muda ao voltar para a página: é assim que chega a foto que a câmera do celular tirou
-    let desistiu = false;
-    const naoAbriu = (qual) => {
-      if (!aqui || document.hidden) return;
-      desistiu = true;
-      setModo(qual);
-    };
-    const ligar = async () => {
-      setModo("abrindo");
-      clearTimeout(relogio);
-      relogio = setTimeout(() => naoAbriu("fechada"), ESPERA_MS);
-      try {
-        const imagem = await abrirCamera();
-        if (!aqui || document.hidden) return;
-        video.current.srcObject = imagem;
-        await video.current.play();
-        if (!aqui || document.hidden) return;
-        clearTimeout(relogio);
-        desistiu = false;
-        setModo("viva");
-      } catch (e) {
-        clearTimeout(relogio);
-        naoAbriu(e?.name === "NotAllowedError" ? "negada" : "fechada");
-      }
-    };
-    const trocou = () => {
-      if (document.hidden)
-        clearTimeout(relogio); // a câmera fecha ao sair da página
-      else if (!desistiu) ligar();
-    };
-    ligar();
-    document.addEventListener("visibilitychange", trocou);
-    return () => {
-      aqui = false;
-      clearTimeout(relogio);
-      document.removeEventListener("visibilitychange", trocou);
-      largarCamera();
-    };
+    camera.current = ligarNaPagina(video, setModo);
+    return () => camera.current.fechar();
   }, []);
-
-  const tirar = () => {
-    // a câmera parou com a tela aberta: a foto sairia preta
-    if (video.current.srcObject?.getVideoTracks()[0]?.readyState !== "live") {
-      setModo("fechada");
-      return;
-    }
-    video.current.pause();
-    setModo("parada");
-  };
-  const outra = () => {
-    setModo("viva");
-    video.current.play().catch(() => setModo("fechada"));
-  };
-  const usar = () =>
-    fazer(async () => {
-      const v = video.current;
-      const { bytes, mime } = await reduzirFoto(v, v.videoWidth, v.videoHeight).catch(() => {
-        throw new Error("A foto não saiu. Tire outra.");
-      });
-      entregar(new File([bytes], "foto.jpg", { type: mime }));
-    });
 
   return (
     <TelaDaCamera
-      {...{ nome, tipos, modo, video, ocupado, erro, tirar, outra, usar, voltar }}
+      {...{ nome, tipos, modo, video, ocupado, erro, voltar }}
+      tirar={() => camera.current.tirar()}
+      outra={() => camera.current.outra()}
+      usar={() => fazer(async () => entregar(await camera.current.usar()))}
+      chamarCelular={() => camera.current.chamarCelular()}
       escolher={entregar}
     />
   );

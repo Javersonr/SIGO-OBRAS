@@ -2,18 +2,21 @@
 let aberta = null;
 let abrindo = null;
 let relogio = null;
+let esperada = false; // alguma tela ainda quer a câmera? Ela pode abrir depois que a pessoa já saiu
 
 const faixa = () => aberta?.getVideoTracks()[0];
 const viva = () => faixa()?.readyState === "live";
 
 export function fecharCamera() {
   clearTimeout(relogio);
+  esperada = false;
   aberta?.getTracks().forEach((t) => t.stop());
   aberta = null;
 }
 
 export async function abrirCamera() {
   clearTimeout(relogio);
+  esperada = true;
   if (viva()) return aberta;
   abrindo ??= (async () => {
     const boa = {
@@ -30,6 +33,7 @@ export async function abrirCamera() {
     return aberta;
   })().finally(() => {
     abrindo = null;
+    if (!esperada) fecharCamera();
   });
   return abrindo;
 }
