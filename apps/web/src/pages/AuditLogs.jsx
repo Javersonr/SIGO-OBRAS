@@ -52,7 +52,7 @@ export default function AuditLogs() {
     "Treinamento",
     "Certificado",
     "Empresa",
-    "UsuarioEmpresa",
+    "usuario_empresa",
   ];
 
   const carregarLogs = async () => {
@@ -129,6 +129,7 @@ export default function AuditLogs() {
   };
 
   const getStatusColor = (status) => {
+    if (status === "iniciado") return "text-slate-500";
     return status === "sucesso" ? "text-green-600" : "text-red-600";
   };
 

@@ -42,7 +42,8 @@ export interface VinculoAtivo {
 }
 
 /**
- * Por que o chamador (que não é super admin) não define a senha do alvo; null = pode. Recebe os vínculos ATIVOS dos dois.
+ * O que falta para o chamador (que não é super admin) controlar a credencial do alvo; null = controla. Recebe os
+ * vínculos ATIVOS dos dois.
  *
  * A senha é uma só e abre todas as empresas em que o alvo entra. Então, em cada uma delas, o chamador precisa:
  *   - administrar ou ser dono: senão entraria como o alvo numa empresa que não é dele;
@@ -62,4 +63,44 @@ export function motivoSemControle(chamador: VinculoAtivo[], alvo: VinculoAtivo[]
     return "Só outro Admin Holding ou o suporte SIGO redefine a senha de um Admin Holding";
   }
   return null;
+}
+
+/** A mesma frase para quem não existe, é de outra empresa ou saiu de todas: não conta quem usa o SIGO. */
+export const FORA_DO_ALCANCE = "Você não administra nenhuma empresa em que este usuário entra.";
+
+/**
+ * Por que a senha do alvo não pode ser redefinida; null = pode.
+ *
+ * Quem não é super admin só alcança quem entra HOJE numa empresa que ele administra. Conta de quem saiu ganha senha nova
+ * no cadastro (gerenciar-usuario): redefinir aqui deixava quem criou a conta mandar nela para sempre, e a senha dele
+ * valia na empresa que cadastrasse a pessoa depois.
+ */
+export function motivoDaRecusa(p: {
+  superAdmin: boolean;
+  /** vínculos ativos do chamador */
+  chamador: VinculoAtivo[];
+  /** conta do alvo; null = não existe */
+  conta: { ativo: boolean | null; is_super_admin: boolean | null } | null;
+  /** vínculos ativos do alvo */
+  alvo: VinculoAtivo[];
+}): string | null {
+  const { conta } = p;
+  if (p.superAdmin) {
+    if (!conta) return "Usuário não encontrado.";
+    return conta.ativo === true
+      ? null
+      : "Esta conta está desativada. Para reativar, remova o usuário da empresa e cadastre de novo.";
+  }
+  const emComum = p.alvo.some((v) =>
+    p.chamador.some((c) => c.empresa_id === v.empresa_id && controlaCredenciais(c))
+  );
+  if (!conta || !emComum) return FORA_DO_ALCANCE;
+  if (conta.is_super_admin === true) {
+    return "Só um super administrador redefine a senha de outro super administrador.";
+  }
+  const semControle = motivoSemControle(p.chamador, p.alvo);
+  if (semControle) return semControle;
+  return conta.ativo === true
+    ? null
+    : "Esta conta está desativada. Peça ao suporte do SIGO para reativar.";
 }

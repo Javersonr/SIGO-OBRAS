@@ -6,12 +6,10 @@
  *      dono do token. Recebe { alvo_id, nova_senha?, forcar_troca? } OU o
  *      formato legacy { usuario_email, nova_senha? }. `admin_id` do corpo é
  *      ignorado (antes decidia quem era o admin — qualquer um se passava por ele).
- *   2. Confirma que o admin está ativo e tem privilégio (perfil "Admin", "Admin
- *      Holding" ou Owner na mesma empresa do alvo, OU is_super_admin). Só super admin redefine a
- *      senha de outro super admin — e a de quem tem vínculo ativo em alguma
- *      empresa onde o chamador NÃO é Admin/Owner (a senha nova abriria também
- *      essas empresas para quem redefiniu). Senha de quem é DONO de uma empresa
- *      só o dono dessa empresa (ou super admin) redefine (regras.ts, C-08).
+ *   2. Quem pode (motivoDaRecusa, em regras.ts): o super admin, ou quem
+ *      administra TODAS as empresas em que o alvo entra (a senha nova abre todas).
+ *      Senha de dono, de Admin Holding e de super admin têm regra própria. Até 30
+ *      por hora, e a recusa não conta quem usa o SIGO.
  *   3. Se `nova_senha` vier: usa ela (política única de senha, _shared/politica-senha)
  *      Se não vier: gera senha aleatória de 12 chars
  *   4. Salva senha_hash + senha_provisoria = true SEMPRE (quem definiu também
@@ -28,7 +26,13 @@ import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
-import { controlaCredenciais, motivoSemControle, senhaDoAdmin } from "./regras.ts";
+import { consumirTentativa, MSG_MUITAS_TENTATIVAS } from "../_shared/limite-tentativas.ts";
+import { comTravaDoEmail, MSG_EMAIL_OCUPADO } from "../_shared/trava-email.ts";
+import { motivoDaRecusa, senhaDoAdmin } from "./regras.ts";
+
+const MAX_POR_HORA = 30;
+const CAMPOS_CONTA =
+  "id, email, nome_completo, empresa_id, is_super_admin, ativo, deleted_at, auth_user_id";
 
 interface RedefinirBody {
   alvo_id?: string;
@@ -64,26 +68,18 @@ Deno.serve(
     const supabase = createAdminClient();
 
     // 1. Carrega admin (do TOKEN, nunca do corpo) e alvo (por id ou email)
-    const alvoQuery = supabase
-      .from("usuario_custom")
-      .select(
-        "id, email, nome_completo, empresa_id, is_super_admin, ativo, deleted_at, auth_user_id"
-      )
-      .is("deleted_at", null);
+    const alvoQuery = supabase.from("usuario_custom").select(CAMPOS_CONTA).is("deleted_at", null);
 
     let admin;
     let alvo;
     try {
-      const [adminDoToken, { data: alvoData }] = await Promise.all([
-        usuarioCustomDoCaller(
-          supabase,
-          caller,
-          "id, email, nome_completo, empresa_id, is_super_admin, ativo, deleted_at, auth_user_id"
-        ),
+      const [adminDoToken, { data: alvoData, error }] = await Promise.all([
+        usuarioCustomDoCaller(supabase, caller, CAMPOS_CONTA),
         alvo_id
           ? alvoQuery.eq("id", alvo_id).maybeSingle()
           : alvoQuery.eq("email", (usuario_email || "").toLowerCase().trim()).maybeSingle(),
       ]);
+      if (error) throw error;
       admin = adminDoToken;
       alvo = alvoData;
     } catch (e) {
@@ -92,139 +88,134 @@ Deno.serve(
     }
 
     if (!admin || !admin.ativo) return fail("Admin inválido", 403);
-    if (!alvo || !alvo.ativo) return fail("Usuário alvo inválido", 404);
-    if (admin.id === alvo.id) {
-      return fail("Use alterar-senha para mudar a própria senha", 400);
+    if (admin.id === alvo?.id) {
+      return fail(
+        "Para trocar a sua própria senha, clique no seu nome, no alto da tela, e em Meu Perfil.",
+        400
+      );
     }
 
-    // Admin comum não mexe na senha de super admin (seria tomar a conta dele)
-    if (alvo.is_super_admin === true && admin.is_super_admin !== true) {
-      return fail("Sem permissão para redefinir senha deste usuário", 403);
-    }
+    const limite = await consumirTentativa(supabase, "redefinir-senha-admin", 3600, [
+      { tipo: "conta", valor: admin.id, max: MAX_POR_HORA },
+    ]);
+    if (!limite.permitido) return fail(MSG_MUITAS_TENTATIVAS, 429);
 
-    // 2. Verifica privilégios do admin
-    let autorizado = admin.is_super_admin === true;
-
-    if (!autorizado) {
-      // Admin precisa administrar a empresa do alvo ou ser o dono dela
-      const { data: vinculo } = await supabase
-        .from("usuario_empresa")
-        .select("perfil, is_owner")
-        .eq("usuario_email", admin.email)
-        .eq("empresa_id", alvo.empresa_id)
-        .eq("ativo", true)
-        .is("deleted_at", null)
-        .maybeSingle();
-
-      autorizado = !!vinculo && controlaCredenciais(vinculo);
-    }
-
-    if (!autorizado) {
-      return fail("Sem permissão para redefinir senha deste usuário", 403);
-    }
-
-    // 2b. A senha abre TODAS as empresas do alvo: motivoSemControle diz se o
-    //     chamador pode defini-la. Se não, só o super admin (suporte SIGO).
-    if (admin.is_super_admin !== true) {
-      const [vincAlvo, vincAdmin] = await Promise.all([
+    // 2. Confere quem pode e grava sem outra empresa cadastrar o mesmo e-mail no meio
+    const email = String(alvo?.email ?? usuario_email ?? "")
+      .trim()
+      .toLowerCase();
+    const resposta = await comTravaDoEmail(supabase, email, async () => {
+      const ativosDe = (dono: string) =>
         supabase
           .from("usuario_empresa")
           .select("empresa_id, perfil, is_owner")
-          .eq("usuario_email", String(alvo.email).toLowerCase())
+          .eq("usuario_email", dono)
           .eq("ativo", true)
-          .is("deleted_at", null),
-        supabase
-          .from("usuario_empresa")
-          .select("empresa_id, perfil, is_owner")
-          .eq("usuario_email", String(admin.email).toLowerCase())
-          .eq("ativo", true)
-          .is("deleted_at", null),
+          .is("deleted_at", null);
+      const [doAlvo, doAdmin] = await Promise.all([
+        ativosDe(email),
+        ativosDe(String(admin.email).toLowerCase()),
       ]);
-      if (vincAlvo.error || vincAdmin.error) {
+      if (doAlvo.error || doAdmin.error) {
         console.error(
           "[redefinir-senha-admin] erro lendo vínculos:",
-          vincAlvo.error?.message ?? vincAdmin.error?.message
+          doAlvo.error?.message ?? doAdmin.error?.message
         );
         return fail("Erro interno", 500);
       }
-      const motivo = motivoSemControle(vincAdmin.data ?? [], vincAlvo.data ?? []);
+      const motivo = motivoDaRecusa({
+        superAdmin: admin.is_super_admin === true,
+        chamador: doAdmin.data ?? [],
+        conta: alvo,
+        alvo: doAlvo.data ?? [],
+      });
       if (motivo) return fail(motivo, 403);
-    }
 
-    // 3. Define a senha: usa a que o admin enviou, ou gera aleatória. Nos dois
-    //    casos senha_provisoria = true (o dono da conta troca no primeiro acesso).
-    const usouSenhaCustomizada = escolha.senha !== null;
-    const novaSenha = escolha.senha ?? generateProvisionalPassword();
-    const flagProvisoria = escolha.provisoria;
-    const novoHash = await hashPassword(novaSenha);
-    const agora = new Date().toISOString();
+      // 3. Define a senha: usa a que o admin enviou, ou gera aleatória. Nos dois
+      //    casos senha_provisoria = true (o dono da conta troca no primeiro acesso).
+      const usouSenhaCustomizada = escolha.senha !== null;
+      const novaSenha = escolha.senha ?? generateProvisionalPassword();
+      const flagProvisoria = escolha.provisoria;
+      const novoHash = await hashPassword(novaSenha);
+      const agora = new Date().toISOString();
 
-    // 4. Atualiza alvo
-    const { error: updateErr } = await supabase
-      .from("usuario_custom")
-      .update({
-        senha_hash: novoHash,
-        senha_provisoria: flagProvisoria,
-        reset_token: null,
-        reset_token_expira: null,
-        reset_tentativas: 0,
-        // revogação implícita do conector do Claude (0124)
-        senha_alterada_em: agora,
-        updated_at: agora,
-      })
-      .eq("id", alvo.id);
+      // 4. Atualiza alvo
+      const { error: updateErr } = await supabase
+        .from("usuario_custom")
+        .update({
+          senha_hash: novoHash,
+          senha_provisoria: flagProvisoria,
+          reset_token: null,
+          reset_token_expira: null,
+          reset_tentativas: 0,
+          // revogação implícita do conector do Claude (0124)
+          senha_alterada_em: agora,
+          updated_at: agora,
+        })
+        .eq("id", alvo.id);
 
-    if (updateErr) {
-      console.error("Erro redefinindo senha:", updateErr);
-      return fail("Erro ao redefinir senha", 500);
-    }
+      if (updateErr) {
+        console.error("Erro redefinindo senha:", updateErr);
+        return fail("Erro ao redefinir senha", 500);
+      }
 
-    // Senha redefinida = sessões abertas do alvo caem (quem estava com a conta
-    // dele, inclusive por sessão roubada, precisa da senha nova)
-    try {
-      await revogarSessoesAuth(supabase, {
-        email: alvo.email,
-        authUserId: alvo.auth_user_id,
+      // Senha redefinida = sessões abertas do alvo caem (quem estava com a conta
+      // dele, inclusive por sessão roubada, precisa da senha nova)
+      try {
+        await revogarSessoesAuth(supabase, {
+          email: alvo.email,
+          authUserId: alvo.auth_user_id,
+        });
+      } catch (e) {
+        console.error(
+          "[redefinir-senha-admin] revogar sessões (não-fatal):",
+          (e as Error)?.message
+        );
+      }
+
+      // Conector do Claude do alvo cai junto (quem tinha a conta também tinha o Claude).
+      // Limpeza explícita; se falhar, a revogação implícita (senha_alterada_em) já vale.
+      try {
+        await revogarConectorDoUsuario(supabase, alvo.id, "senha_redefinida_admin");
+      } catch (e) {
+        console.error(
+          "[redefinir-senha-admin] revogar conector (não-fatal):",
+          (e as Error)?.message
+        );
+      }
+
+      // 5. Audit log (best-effort, não bloqueia o sucesso), na empresa aberta por quem redefiniu
+      const empresas = (doAlvo.data ?? []).map((v: { empresa_id: string }) => v.empresa_id);
+      try {
+        await supabase.from("audit_log").insert({
+          empresa_id: empresas.includes(caller.empresa_id)
+            ? caller.empresa_id
+            : (empresas[0] ?? alvo.empresa_id),
+          tipo_acao: "redefinir_senha",
+          entidade: "usuario_custom",
+          entidade_id: alvo.id,
+          descricao: usouSenhaCustomizada
+            ? `Admin ${admin.email} redefiniu a senha de ${alvo.email} (senha customizada, forcar_troca=${flagProvisoria})`
+            : `Admin ${admin.email} redefiniu a senha de ${alvo.email} (senha aleatória gerada)`,
+          usuario_email: admin.email,
+        });
+      } catch (e) {
+        console.warn("Falha ao gravar audit_log (não-fatal):", e);
+      }
+
+      return ok({
+        // Compatibilidade: nome legado + nome novo
+        senha_provisoria: usouSenhaCustomizada ? null : novaSenha,
+        senha_gerada: usouSenhaCustomizada ? null : novaSenha,
+        senha_definida_admin: usouSenhaCustomizada,
+        forcar_troca: flagProvisoria,
+        alvo_email: alvo.email,
+        alvo_nome: alvo.nome_completo,
+        message: usouSenhaCustomizada
+          ? `Senha redefinida pelo admin. ${flagProvisoria ? "Usuário precisará trocar no primeiro acesso." : "Usuário já pode entrar com esta senha."}`
+          : "Senha aleatória gerada. Entregue ao usuário por canal seguro. Será obrigado a trocar no primeiro acesso.",
       });
-    } catch (e) {
-      console.error("[redefinir-senha-admin] revogar sessões (não-fatal):", (e as Error)?.message);
-    }
-
-    // Conector do Claude do alvo cai junto (quem tinha a conta também tinha o Claude).
-    // Limpeza explícita; se falhar, a revogação implícita (senha_alterada_em) já vale.
-    try {
-      await revogarConectorDoUsuario(supabase, alvo.id, "senha_redefinida_admin");
-    } catch (e) {
-      console.error("[redefinir-senha-admin] revogar conector (não-fatal):", (e as Error)?.message);
-    }
-
-    // 5. Audit log (best-effort, não bloqueia o sucesso)
-    try {
-      await supabase.from("audit_log").insert({
-        empresa_id: alvo.empresa_id,
-        tipo_acao: "redefinir_senha",
-        entidade: "usuario_custom",
-        entidade_id: alvo.id,
-        descricao: usouSenhaCustomizada
-          ? `Admin ${admin.email} redefiniu a senha de ${alvo.email} (senha customizada, forcar_troca=${flagProvisoria})`
-          : `Admin ${admin.email} redefiniu a senha de ${alvo.email} (senha aleatória gerada)`,
-        usuario_email: admin.email,
-      });
-    } catch (e) {
-      console.warn("Falha ao gravar audit_log (não-fatal):", e);
-    }
-
-    return ok({
-      // Compatibilidade: nome legado + nome novo
-      senha_provisoria: usouSenhaCustomizada ? null : novaSenha,
-      senha_gerada: usouSenhaCustomizada ? null : novaSenha,
-      senha_definida_admin: usouSenhaCustomizada,
-      forcar_troca: flagProvisoria,
-      alvo_email: alvo.email,
-      alvo_nome: alvo.nome_completo,
-      message: usouSenhaCustomizada
-        ? `Senha redefinida pelo admin. ${flagProvisoria ? "Usuário precisará trocar no primeiro acesso." : "Usuário já pode entrar com esta senha."}`
-        : "Senha aleatória gerada. Entregue ao usuário por canal seguro. Será obrigado a trocar no primeiro acesso.",
     });
+    return resposta ?? fail(MSG_EMAIL_OCUPADO, 409);
   })
 );

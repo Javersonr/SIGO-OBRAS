@@ -405,8 +405,8 @@ export default function UsuarioEditModal({
                   className="mt-1.5"
                 />
                 <p className="text-xs text-slate-500 mt-1">
-                  WhatsApp da própria pessoa, com DDD: é para ele que vai o código de "Esqueci minha
-                  senha".
+                  WhatsApp da própria pessoa, com DDD: é para ele que vai o código de "Esqueceu sua
+                  senha?".
                 </p>
               </div>
 

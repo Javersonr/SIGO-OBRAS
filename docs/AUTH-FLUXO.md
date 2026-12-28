@@ -34,16 +34,24 @@ sequenceDiagram
   Holding e super admin.
 - **Um e-mail é de uma pessoa só**: a conta e a senha são do e-mail, não do cadastro na empresa. Cadastrar outra pessoa
   com um e-mail em uso é recusado.
+- **A senha digitada no cadastro vale sempre**, também quando a conta já existe: aproveitar a antiga abriria a empresa a
+  quem a conhece. A exceção é a conta de super admin, que já entra em todas.
 - **O e-mail de quem saiu** pode passar para outra pessoa, depois de o administrador confirmar: a senha antiga deixa de
   valer, e o que era dado ao e-mail (assinar com o certificado A1, decidir como gestor dos caminhões) não vai junto. Papel
   novo que dependa do e-mail tem de sair também ali, no `criar` de `nucleo.ts`. A troca só acontece 1 hora depois da
   retirada do acesso: o token antigo vive até lá, e a guarda do banco (0182) confere se o e-mail tem cadastro ativo, não se
-  a sessão ainda existe. A mesma pessoa (nome e sobrenome) cadastrada de novo volta na hora, para o cadastro que já tinha.
+  a sessão ainda existe. A mesma pessoa (nome e sobrenome iguais aos do cadastro e aos da conta) volta na hora, para o
+  cadastro que já tinha.
 - **Quem já entra em outra empresa** só é ligado a esta por um super admin ou por quem administra todas as empresas da
-  pessoa: a senha é uma só, então quem a conhece lá entraria aqui. O telefone passa a ser obrigatório.
+  pessoa. A senha digitada e o telefone, que passa a ser obrigatório, valem em todas elas: a tela avisa antes de gravar.
 - **O telefone é uma credencial**: o `recuperar-senha` manda o código para ele. Quem pode trocar é quem pode redefinir a
   senha (`motivoSemControle`, em `redefinir-senha-admin/regras.ts`), e o novo vale em todas as empresas da pessoa. Antes
   de tornar alguém super admin, confira o telefone nos cadastros dessa pessoa.
+- **Uma alteração por vez em cada e-mail** (`_shared/trava-email.ts`): quem define senha ou telefone confere em quais
+  empresas a pessoa entra e grava com a trava na mão. Função nova que mude a senha de outra pessoa precisa dela; a que
+  muda a própria grava só se a senha ainda for a que conferiu (`alterar-senha`, `redefinir-senha-codigo`).
+- **Redefinir a senha** (`redefinir-senha-admin`) só alcança quem entra hoje numa empresa de quem redefine. Quem saiu de
+  todas ganha senha nova no cadastro.
 - O navegador não grava em `usuario_empresa` (0115): cadastrar, alterar e remover passam pela função. As regras estão em
   `supabase/functions/gerenciar-usuario/regras.ts`.
 
@@ -70,18 +78,20 @@ sequenceDiagram
 
 Fluxo normal: email + senha → JWT → dashboard. Sem prompt de troca de senha.
 
-### "Esqueci minha senha"
+### "Esqueceu sua senha?"
 
 ```mermaid
 sequenceDiagram
-    Usuário->>Admin: WhatsApp: "Esqueci a senha"
-    Admin->>+Sistema: Página "Usuários" → encontra o usuário → "Redefinir senha"
-    Sistema->>Sistema: Gera nova senha provisória
-    Sistema->>Sistema: senha_hash = bcrypt(nova), senha_provisoria = true
-    Sistema-->>-Admin: ✓ Nova senha provisória: XYZ789ghi012
-    Admin->>Usuário: Entrega a nova senha
-    Note over Usuário: Volta pro fluxo de primeiro login
+    Usuário->>EsqueciSenha.jsx: e-mail
+    EsqueciSenha.jsx->>Edge Function recuperar-senha: { email }
+    Edge Function recuperar-senha->>Usuário: código de 6 dígitos no WhatsApp do cadastro (vale 10 minutos)
+    Usuário->>EsqueciSenha.jsx: código + senha nova
+    EsqueciSenha.jsx->>Edge Function redefinir-senha-codigo: { email, codigo, nova_senha }
+    Edge Function redefinir-senha-codigo-->>Usuário: ✓ Entra com a senha nova
 ```
+
+Sem o WhatsApp no cadastro, o administrador define uma senha: Usuários → lápis → Redefinir senha. Ela é sempre provisória,
+e a pessoa troca no primeiro acesso.
 
 ## Modelagem no banco
 
@@ -198,22 +208,6 @@ export function ProtectedRoute({ children }) {
 }
 ```
 
-### Tela `EsqueciSenha.jsx`
-
-Vira tela informativa:
-
-```jsx
-<div>
-  <h1>Esqueceu sua senha?</h1>
-  <p>Por segurança, redefinições de senha são feitas exclusivamente pelo administrador da sua empresa.</p>
-  <p>
-    <strong>Entre em contato com o administrador</strong> e peça a redefinição. Você receberá uma nova senha provisória
-    e poderá definir uma nova no próximo login.
-  </p>
-  <Link to="/login">Voltar para login</Link>
-</div>
-```
-
 ## Functions legadas descartadas
 
 Não precisam ser portadas para Edge Functions Supabase:
@@ -229,13 +223,12 @@ Não precisam ser portadas para Edge Functions Supabase:
 
 ## Functions que ficam (e ganham mais sentido)
 
-| Function                | Pra que serve                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------- |
-| `loginCustom`           | Login normal — adicionar check `senha_provisoria → must_change_password` no JWT |
-| `gerenciarUsuario`      | Admin lista, cadastra (com senha provisória), altera e remove usuários          |
-| `alterarSenha`          | Usuário muda própria senha (no primeiro acesso ou depois)                       |
-| `redefinirSenhaAdmin`   | Admin reseta senha de outro pra nova provisória                                 |
-| `redefinirSenhaUsuario` | (alternativa de `redefinirSenhaAdmin`)                                          |
+| Function              | Pra que serve                                                                   |
+| --------------------- | ------------------------------------------------------------------------------- |
+| `loginCustom`         | Login normal — adicionar check `senha_provisoria → must_change_password` no JWT |
+| `gerenciarUsuario`    | Admin lista, cadastra (com senha provisória), altera e remove usuários          |
+| `alterarSenha`        | Usuário muda própria senha (no primeiro acesso ou depois)                       |
+| `redefinirSenhaAdmin` | Admin reseta senha de outro pra nova provisória                                 |
 
 ## Política de senha
 
@@ -264,4 +257,3 @@ Recomendações pro frontend validar antes de enviar pra Edge Function:
 | ⏳ Edge Function `redefinir-senha-admin` | Próxima                                                |
 | ⏳ Frontend `MudarSenhaProvisoria.jsx`   | Após Edge Functions                                    |
 | ⏳ Frontend `ProtectedRoute` ajustado    | Após Edge Functions                                    |
-| ⏳ Reescrita da `EsqueciSenha.jsx`       | Pequena, mas obrigatória pra UX                        |

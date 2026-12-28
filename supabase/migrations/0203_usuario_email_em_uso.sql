@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0203: um e-mail é de uma pessoa só (trava no banco).
+-- 0203: um e-mail é de uma pessoa só (trava no banco), e o próprio usuário alcança só o cadastro em uso.
 -- ============================================================================
 -- 1. A 0023 tirou as regras de unicidade para importar os dados antigos e elas não voltaram: a tela cadastrou duas
 --    pessoas com o mesmo e-mail na mesma empresa (28/12). Como a conta e a senha são do e-mail, as duas ficaram com um
@@ -8,13 +8,17 @@
 --    o e-mail pode ser cadastrado de novo.
 -- 2. O próprio usuário lê e altera os cadastros do e-mail dele (0115), também os removidos. Quando o e-mail passa para
 --    outra pessoa, o cadastro de quem saiu (CPF, endereço, telefone) ficava ao alcance dela pela API. Agora, só os ativos.
--- 3. O checklist dos caminhões gravava "quem fez" com o nome do cadastro mais antigo do e-mail, mesmo removido. Agora, o
+-- 3. O próprio usuário não troca mais o `id` do cadastro dele, que o projeto e a oportunidade guardam como responsável, e
+--    só altera o cadastro com a sessão aberta: o token vale até 1 hora depois de ela cair, e com ele ainda dava para trocar
+--    o telefone que recebe o código da senha nova.
+-- 4. O checklist dos caminhões gravava "quem fez" com o nome do cadastro mais antigo do e-mail, mesmo removido. Agora, o
 --    do ativo.
 -- Não altera dados. Conferido em produção em 28/12: não há repetição que impeça criar os índices, e o site só lê os
 -- cadastros ativos de quem está logado.
--- ORDEM: depois de publicar a gerenciar-usuario e o site. Rodar de novo não muda nada.
--- Desfazer: drop index public.usuario_custom_email_em_uso; drop index public.usuario_empresa_email_em_uso; as duas regras
--- como estão na 0115 e a _cam_quem como está na 0196.
+-- ORDEM: ANTES de publicar a gerenciar-usuario e o site: é por eles que um e-mail passa de uma pessoa para outra, e sem o
+-- item 2 a nova leria o CPF e o endereço da antiga. Com o site antigo no ar, nada muda na tela. Rodar de novo não muda nada.
+-- Desfazer: drop index public.usuario_custom_email_em_uso; drop index public.usuario_empresa_email_em_uso; as duas regras e
+-- a usuario_empresa_protege_vinculo como estão na 0115 e a _cam_quem como está na 0196.
 -- ============================================================================
 
 create unique index if not exists usuario_custom_email_em_uso
@@ -41,6 +45,40 @@ alter policy usuario_empresa_self_update on public.usuario_empresa
     and ativo
     and deleted_at is null
   );
+
+create or replace function public.usuario_empresa_protege_vinculo()
+returns trigger
+language plpgsql
+security definer -- chamador_eh_servidor() não é executável por authenticated (0110)
+set search_path = public
+as $$
+begin
+  if public.chamador_eh_servidor() or public.current_user_is_super_admin() then
+    return new;
+  end if;
+
+  if auth.jwt() ? 'session_id' and not exists (
+       select 1 from auth.sessions s where s.id = (auth.jwt() ->> 'session_id')::uuid
+     ) then
+    raise exception 'Sua sessão foi encerrada. Entre de novo.' using errcode = '42501';
+  end if;
+
+  if (new.id, new.usuario_email, new.empresa_id, new.grupo_id, new.perfil, new.permissoes,
+      new.is_owner, new.ativo, new.deleted_at, new.projeto_id, new.projeto_nome,
+      new.senha_hash, new.usuario_id)
+     is distinct from
+     (old.id, old.usuario_email, old.empresa_id, old.grupo_id, old.perfil, old.permissoes,
+      old.is_owner, old.ativo, old.deleted_at, old.projeto_id, old.projeto_nome,
+      old.senha_hash, old.usuario_id) then
+    raise exception 'Acesso negado: perfil, permissões e vínculo só pelo administrador'
+      using errcode = '42501';
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke all on function public.usuario_empresa_protege_vinculo() from public, anon, authenticated;
 
 create or replace function public._cam_quem(p_empresa_id uuid, out email text, out nome text)
 language sql stable security definer set search_path = public as $$

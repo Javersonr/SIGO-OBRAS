@@ -5,11 +5,11 @@
  * para o registro.
  */
 import { PERFIL_CLIENTE } from "../_shared/perfis.ts";
+import { MSG_EMAIL_OCUPADO } from "../_shared/trava-email.ts";
 import {
   Recusa,
   USADO_FORA_DAQUI,
   administraEmpresa,
-  cadastroDeAntes,
   conferirPerfil,
   emailObrigatorio,
   idValido,
@@ -23,10 +23,11 @@ import {
   perguntaDaTrocaDeNome,
   planejarCadastro,
   podeDefinirCredencial,
+  quemRecebeOCodigo,
   removidosDaqui,
   senhaObrigatoria,
   soAtivos,
-  telefoneComDdd,
+  telefoneValido,
   type Chamador,
   type Conta,
   type Vinculo,
@@ -52,6 +53,8 @@ export interface Banco {
   tirarDasAssinaturas(empresaId: string, email: string, porQuem: string): Promise<number>;
   /** tira do e-mail o papel de gestor ou substituto dos caminhões da empresa; devolve de quantos saiu */
   tirarDosCaminhoes(empresaId: string, email: string, porQuem: string): Promise<number>;
+  /** uma alteração de login por vez neste e-mail; null = há outra em andamento, e esta nem começou */
+  umPorVez<T>(email: string, fazer: () => Promise<T>): Promise<T | null>;
   /** conta mais uma tentativa na última hora; false = passou do máximo */
   dentroDoLimite(escopo: string, chave: string, max: number): Promise<boolean>;
   auditar(linha: Campos): Promise<void>;
@@ -111,10 +114,27 @@ export async function gerenciarUsuario(banco: Banco, sessao: Sessao, pedido: Cam
   }
   const ctx = { banco, chamador, empresaId };
   if (pedido.acao === "listar") return listar(ctx, pedido.removidos === true);
-  if (pedido.acao === "criar") return criar(ctx, pedido);
-  if (pedido.acao === "atualizar") return atualizar(ctx, pedido);
   if (pedido.acao === "remover") return remover(ctx, pedido);
+  if (pedido.acao === "criar") {
+    // a resposta diz se o e-mail é usado fora daqui: não pode ser varrida
+    await limitar(ctx, "cadastro-usuario", empresaId, 60);
+    const email = emailObrigatorio(pedido.email);
+    return umPorVez(ctx, email, () => criar(ctx, pedido, email));
+  }
+  if (pedido.acao === "atualizar") {
+    const { vinculo } = await alvo(ctx, pedido.vinculo_id);
+    // mudar o perfil derruba as sessões da pessoa em todas as empresas dela (gatilho da 0182)
+    await limitar(ctx, "alteracao-usuario", vinculo.id, 30);
+    return umPorVez(ctx, vinculo.usuario_email, () => atualizar(ctx, pedido));
+  }
   throw new Recusa("ACAO_INVALIDA", "Ação inválida.");
+}
+
+/** Quem define senha ou telefone confere e grava sem outra empresa mexer no mesmo e-mail no meio (trava-email.ts). */
+async function umPorVez<T>({ banco }: Contexto, email: string, fazer: () => Promise<T>) {
+  const feito = await banco.umPorVez(email, fazer);
+  if (feito === null) throw new Recusa("OCUPADO", MSG_EMAIL_OCUPADO, 409);
+  return feito;
 }
 
 async function listar({ banco, chamador, empresaId }: Contexto, comRemovidos: boolean) {
@@ -131,28 +151,28 @@ async function listar({ banco, chamador, empresaId }: Contexto, comRemovidos: bo
   return { usuarios };
 }
 
-async function criar(ctx: Contexto, pedido: Campos) {
+async function criar(ctx: Contexto, pedido: Campos, email: string) {
   const { banco, chamador, empresaId } = ctx;
-  // a resposta diz se o e-mail é usado fora daqui: não pode ser varrida
-  await limitar(ctx, "cadastro-usuario", empresaId, 60);
-  const email = emailObrigatorio(pedido.email);
   const nome = nomeObrigatorio(pedido.nome_completo);
   const acesso = await acessoPedido(ctx, pedido, null);
   const [contas, vinculos] = await Promise.all([banco.contas([email]), banco.vinculos(email)]);
   const conta = contaDe(contas, email);
   const plano = planejarCadastro({ chamador, empresaId, email, nome, conta, vinculos });
+  const { deAntes } = plano;
+  const emOutras = soAtivos(vinculos);
   const senha = plano.conta === "manter" ? null : senhaObrigatoria(pedido.senha);
-  const telefone = limparTexto(pedido.telefone, 30) || null;
-  if (!senha && !telefoneComDdd(telefone)) {
+  const digitado = telefoneValido(pedido.telefone);
+  if (!digitado && emOutras.length) {
     throw new Recusa(
       "TELEFONE_OBRIGATORIO",
-      'Esta pessoa já usa o SIGO em outra empresa. Informe o telefone dela com DDD: é para ele que vai o código de "Esqueci minha senha".'
+      "Esta pessoa já usa o SIGO em outra empresa. Informe o telefone dela com DDD: é para ele que vai o código quando ela esquece a senha."
     );
   }
   confirmar(plano.pergunta, pedido);
 
-  const removidos = removidosDaqui(vinculos, empresaId);
-  const deAntes = cadastroDeAntes(removidos, nome);
+  const telefone = digitado ?? deAntes?.telefone ?? null;
+  // só o super admin devolve à empresa o dono que foi removido
+  const voltaComoDono = chamador.superAdmin && deAntes?.is_owner === true;
   const vinculo = {
     usuario_email: email,
     empresa_id: empresaId,
@@ -160,7 +180,7 @@ async function criar(ctx: Contexto, pedido: Campos) {
     ...acesso,
     telefone,
     // o que o cadastro de antes concedia não volta sozinho
-    is_owner: false,
+    is_owner: voltaComoDono,
     grupo_id: null,
     ativo: true,
   };
@@ -182,7 +202,8 @@ async function criar(ctx: Contexto, pedido: Campos) {
     },
     async () => {
       // estes papéis são do e-mail: não passam de quem o usava aqui para a pessoa nova
-      if (removidos.length && removidos[0] !== deAntes) {
+      const [ultimo] = removidosDaqui(vinculos, empresaId);
+      if (ultimo && ultimo !== deAntes) {
         const papel = [empresaId, email, chamador.email] as const;
         if (await banco.tirarDasAssinaturas(...papel)) {
           naoPassou.push("a autorização para assinar com o certificado digital");
@@ -191,6 +212,7 @@ async function criar(ctx: Contexto, pedido: Campos) {
           naoPassou.push("o papel de gestor ou substituto dos caminhões");
         }
       }
+      await telefoneEmTodos(ctx, emOutras, telefone);
       if (plano.conta === "criar") {
         const contaId = await banco.criarConta(await contaNova(ctx, email, nome, senha as string));
         try {
@@ -200,34 +222,39 @@ async function criar(ctx: Contexto, pedido: Campos) {
           throw e;
         }
       }
-      // a senha e as sessões antigas (ou o telefone que as recupera) caem ANTES de o vínculo dar o acesso
-      if (plano.conta === "redefinir" && conta) {
-        await banco.alterarConta(conta.id, await contaNova(ctx, email, nome, senha as string));
-        await banco.derrubarAcessos(conta);
-      } else {
-        await telefoneEmTodos(ctx, soAtivos(vinculos), telefone);
-      }
-      return await gravarVinculo();
+      if (plano.conta === "manter" || !conta) return await gravarVinculo();
+      // a senha e as sessões antigas caem ANTES de o vínculo dar o acesso
+      await banco.alterarConta(conta.id, await contaNova(ctx, email, nome, senha as string));
+      await banco.derrubarAcessos(conta);
+      const vinculoId = await gravarVinculo();
+      // e de novo DEPOIS: um login com a senha antiga que já estava no meio do caminho
+      await banco
+        .derrubarAcessos(conta)
+        .catch((e) => console.warn("[gerenciar-usuario] segunda derrubada:", e?.message));
+      return vinculoId;
     }
   );
-  const mensagem = senha
-    ? `${nome} já pode entrar com este e-mail e a senha que você definiu. No primeiro acesso, o SIGO pede uma senha nova.`
-    : `${nome} agora tem acesso a esta empresa e entra com a senha que já usa: a digitada aqui não foi usada. O telefone passou a valer em todas as empresas dessa pessoa.`;
-  return {
-    id,
-    mensagem:
-      mensagem +
-      (naoPassou.length
-        ? ` Não passou de uma pessoa para a outra: ${naoPassou.join(" e ")}. Se for o caso, escolha ${nome} de novo.`
-        : ""),
-  };
+  const mensagem = [
+    senha
+      ? `${nome} já pode entrar com este e-mail e a senha que você definiu. No primeiro acesso, o SIGO pede uma senha nova.`
+      : `${nome} agora tem acesso a esta empresa e entra com a senha que já usa: a digitada aqui não foi usada.`,
+  ];
+  if (emOutras.length) {
+    const oQue = senha ? "A senha e o telefone passaram" : "O telefone passou";
+    mensagem.push(`${oQue} a valer em todas as empresas dessa pessoa.`);
+  }
+  if (voltaComoDono) mensagem.push("Voltou como dono da conta desta empresa.");
+  if (naoPassou.length) {
+    mensagem.push(
+      `Não passou de uma pessoa para a outra: ${naoPassou.join(" e ")}. Se for o caso, escolha ${nome} de novo.`
+    );
+  }
+  return { id, mensagem: mensagem.join(" ") };
 }
 
 async function atualizar(ctx: Contexto, pedido: Campos) {
   const { banco, chamador } = ctx;
   const { vinculo, conta } = await alvo(ctx, pedido.vinculo_id);
-  // mudar o perfil derruba as sessões da pessoa em todas as empresas dela (gatilho da 0182)
-  await limitar(ctx, "alteracao-usuario", vinculo.id, 30);
   if (pedido.versao !== vinculo.updated_at) {
     throw new Recusa(
       "MUDOU",
@@ -235,8 +262,16 @@ async function atualizar(ctx: Contexto, pedido: Campos) {
       409
     );
   }
-  // o login procura o e-mail em minúsculas: cadastro antigo com maiúscula nunca entrava
-  const email = vinculo.usuario_email.trim().toLowerCase();
+  // o login procura o e-mail em minúsculas. Acertar aqui daria a empresa a quem já tem a conta deste e-mail em outra,
+  // sem passar pelas conferências do cadastro
+  const email = vinculo.usuario_email;
+  if (email !== email.trim().toLowerCase()) {
+    throw new Recusa(
+      "EMAIL_FORA_DO_PADRAO",
+      "O e-mail deste cadastro está com letra maiúscula ou espaço, por isso a pessoa não consegue entrar. Remova este usuário e cadastre de novo com o e-mail certo.",
+      409
+    );
+  }
   const nome = nomeObrigatorio(pedido.nome_completo);
   const acesso = await acessoPedido(ctx, pedido, vinculo.perfil);
   if (
@@ -261,13 +296,27 @@ async function atualizar(ctx: Contexto, pedido: Campos) {
   const vinculos = await banco.vinculos(email);
   const controla = podeDefinirCredencial({ chamador, email, conta, vinculos });
   if (senha && !controla) throw new Recusa("OUTRA_EMPRESA", USADO_FORA_DAQUI, 403);
-  confirmar(perguntaDaTrocaDeNome(vinculo.nome_completo, nome), pedido);
+  const mudouTelefone = !mesmoTelefone(pedido.telefone, vinculo.telefone);
+  const trocaTelefone = mudouTelefone && controla;
+  const telefone = trocaTelefone ? telefoneValido(pedido.telefone) : vinculo.telefone;
+  confirmar(
+    perguntaDaTrocaDeNome({
+      antes: vinculo.nome_completo,
+      daConta: controla ? conta?.nome_completo : null,
+      depois: nome,
+    }),
+    pedido
+  );
 
-  const telefone = limparTexto(pedido.telefone, 30) || null;
-  const mudouTelefone = !mesmoTelefone(telefone, vinculo.telefone);
   const campos: Campos = { nome_completo: nome, ...acesso };
-  if (mudouTelefone && controla) campos.telefone = telefone;
-  if (email !== vinculo.usuario_email) campos.usuario_email = email;
+  if (trocaTelefone) campos.telefone = telefone;
+  const ativos = soAtivos(vinculos);
+  const recebeOCodigo = trocaTelefone ? null : quemRecebeOCodigo(ativos, vinculo);
+  const daConta: Campos = {};
+  // o nome que aparece para a pessoa depois do login é o da conta
+  if (controla && conta && conta.nome_completo !== nome) daConta.nome_completo = nome;
+  // o código de recuperação que já saiu para o telefone antigo deixa de valer
+  if (trocaTelefone) daConta.reset_token = null;
   await comRastro(
     ctx,
     {
@@ -281,16 +330,14 @@ async function atualizar(ctx: Contexto, pedido: Campos) {
       dados_novos: campos,
     },
     async () => {
-      if (campos.telefone !== undefined) {
-        const outros = soAtivos(vinculos).filter((v) => v.id !== vinculo.id);
-        await telefoneEmTodos(ctx, outros, telefone);
-      }
+      const outros = ativos.filter((v) => v.id !== vinculo.id);
+      if (trocaTelefone) await telefoneEmTodos(ctx, outros, telefone);
       if (senha) await banco.criarConta(await contaNova(ctx, email, nome, senha));
-      // o nome que aparece para a pessoa depois do login é o da conta
-      else if (conta && controla && conta.nome_completo !== nome) {
-        await banco.alterarConta(conta.id, { nome_completo: nome });
-      }
       await banco.alterarVinculo(vinculo.id, campos);
+      if (conta && Object.keys(daConta).length) await banco.alterarConta(conta.id, daConta);
+      if (recebeOCodigo) {
+        await banco.alterarVinculo(recebeOCodigo.id, { telefone: recebeOCodigo.telefone });
+      }
     }
   );
   const mensagem = senha
@@ -302,32 +349,31 @@ async function atualizar(ctx: Contexto, pedido: Campos) {
 async function remover(ctx: Contexto, pedido: Campos) {
   const { banco, chamador } = ctx;
   const { vinculo, conta } = await alvo(ctx, pedido.vinculo_id);
-  const nome = vinculo.nome_completo || vinculo.usuario_email;
-  if (mesmoEmail(chamador.email, vinculo.usuario_email) && !chamador.superAdmin) {
+  const { usuario_email: email } = vinculo;
+  const nome = vinculo.nome_completo || email;
+  if (mesmoEmail(chamador.email, email) && !chamador.superAdmin) {
     throw new Recusa("PROPRIO_ACESSO", "Você não pode remover o próprio acesso.", 403);
   }
-  // quem segue em outra empresa passa a ser de lá: é o administrador da empresa de origem que redefine a senha
-  const segueEm = soAtivos(await banco.vinculos(vinculo.usuario_email)).find(
-    (v) => v.empresa_id !== ctx.empresaId
-  );
-  const mudaDeOrigem =
-    segueEm && conta && conta.is_super_admin !== true && conta.empresa_id === ctx.empresaId;
+  // quem segue em outra empresa só volta para esta pelas mãos de quem administra as duas
+  const vinculos = (await banco.vinculos(email)).filter((v) => v.id !== vinculo.id);
+  const soComSuporte = !podeDefinirCredencial({ chamador, email, conta, vinculos });
   await comRastro(
     ctx,
     {
       tipo_acao: "deletar",
       entidade_id: vinculo.id,
       entidade_nome: nome,
-      descricao: `Removeu o acesso de ${nome} (${vinculo.usuario_email}) à empresa`,
+      descricao: `Removeu o acesso de ${nome} (${email}) à empresa`,
       dados_anteriores: { ativo: true, perfil: vinculo.perfil },
       dados_novos: { ativo: false },
     },
-    async () => {
-      if (mudaDeOrigem) await banco.alterarConta(conta.id, { empresa_id: segueEm.empresa_id });
-      await banco.alterarVinculo(vinculo.id, { ativo: false });
-    }
+    () => banco.alterarVinculo(vinculo.id, { ativo: false })
   );
-  return { mensagem: `${nome} não tem mais acesso a esta empresa.` };
+  return {
+    mensagem:
+      `${nome} não tem mais acesso a esta empresa.` +
+      (soComSuporte ? " Se foi engano, peça ao suporte do SIGO para devolver o acesso." : ""),
+  };
 }
 
 // ---------------------------------------------------------------- peças

@@ -5,6 +5,7 @@
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import { consumirTentativa } from "../_shared/limite-tentativas.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
+import { comTravaDoEmail } from "../_shared/trava-email.ts";
 import type { Banco } from "./nucleo.ts";
 import { mesmoEmail, type Conta, type Vinculo } from "./regras.ts";
 
@@ -63,9 +64,9 @@ export function criarBanco(
       const r = await db
         .from("usuario_empresa")
         .select(COLUNAS_VINCULO)
-        .ilike("usuario_email", email)
+        .ilike("usuario_email", `%${email}%`)
         .is("deleted_at", null);
-      // `_` do e-mail é curinga no ilike: a igualdade exata é conferida aqui
+      // o ilike acha também o gravado com maiúscula ou espaço; a igualdade é conferida aqui
       return conferir<Vinculo[]>("usuario_empresa", r).filter((v) =>
         mesmoEmail(v.usuario_email, email)
       );
@@ -138,6 +139,7 @@ export function criarBanco(
         .select("id");
       return conferir<{ id: string }[]>("cam_pessoa", r).length;
     },
+    umPorVez: (email, fazer) => comTravaDoEmail(db, email, fazer),
     async dentroDoLimite(escopo, chave, max) {
       const limites = [{ tipo: "conta" as const, valor: chave, max }];
       return (await consumirTentativa(db, escopo, 3600, limites)).permitido;

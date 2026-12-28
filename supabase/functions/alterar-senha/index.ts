@@ -143,15 +143,22 @@ async function trocarComSessao(req: Request, body: AlterarBody): Promise<Respons
   if (!senhaCorreta) return fail("Senha atual incorreta", 401);
   await liberarTentativas(supabase, limite);
 
+  // Grava só se a senha ainda é a que acabou de ser conferida: um administrador pode ter definido outra nesse
+  // instante (gerenciar-usuario, redefinir-senha-admin), e a dele não pode ser desfeita por quem sabia a antiga.
   const novoHash = await hashPassword(nova_senha);
-  const { error: updateErr } = await supabase
+  const { data: gravados, error: updateErr } = await supabase
     .from("usuario_custom")
     .update(camposDaSenhaNova(novoHash, new Date().toISOString()))
-    .eq("id", usuario.id);
+    .eq("id", usuario.id)
+    .eq("senha_hash", usuario.senha_hash)
+    .select("id");
 
   if (updateErr) {
     console.error("Erro atualizando senha:", updateErr);
     return fail("Erro ao salvar nova senha", 500);
+  }
+  if (!gravados || gravados.length === 0) {
+    return fail("A senha acabou de ser trocada. Entre de novo com a senha nova.", 409);
   }
 
   // Todas as sessões caem — inclusive a desta aba, que recebe uma nova logo abaixo.

@@ -115,10 +115,6 @@ export default function EntrarSistema() {
   const [logosAssinados, setLogosAssinados] = useState({});
   const [usuarioBase, setUsuarioBase] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
-  const [showEsqueciSenha, setShowEsqueciSenha] = useState(false);
-  const [emailReset, setEmailReset] = useState("");
-  const [loadingReset, setLoadingReset] = useState(false);
-  const [messageReset, setMessageReset] = useState("");
   // Passo "Defina sua nova senha" (senha provisória, login-custom novo):
   // { token, email, nome } só em memória — some ao recarregar a página.
   const [trocaObrigatoria, setTrocaObrigatoria] = useState(null);
@@ -379,111 +375,6 @@ export default function EntrarSistema() {
       setLoading(false);
     }
   };
-
-  const handleEsqueciSenha = async (e) => {
-    e.preventDefault();
-    setLoadingReset(true);
-    setMessageReset("");
-
-    try {
-      const response = await sigo.functions.invoke("redefinirSenhaUsuario", {
-        usuario_email: emailReset.trim(),
-      });
-
-      if (response.data.success) {
-        setMessageReset("✓ Nova senha enviada para seu email!");
-        setEmailReset("");
-        setTimeout(() => {
-          setShowEsqueciSenha(false);
-          setMessageReset("");
-        }, 2000);
-      } else {
-        setMessageReset(response.data.error || "Erro ao enviar");
-      }
-    } catch (err) {
-      console.error("Erro:", err);
-      setMessageReset("Erro ao processar. Verifique se o email existe.");
-    } finally {
-      setLoadingReset(false);
-    }
-  };
-
-  // Modal de "Esqueci minha senha"
-  if (showEsqueciSenha) {
-    return (
-      <div
-        className="min-h-screen flex items-center justify-center p-6"
-        style={{ background: "linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)" }}
-      >
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="w-16 h-16 bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-              <HardHat className="w-8 h-8 text-white" />
-            </div>
-            <CardTitle className="text-2xl">Redefinir Senha</CardTitle>
-            <CardDescription>Digite seu email para receber uma nova senha</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {messageReset && (
-              <div
-                className={`p-3 rounded-lg text-sm ${
-                  messageReset.includes("✓")
-                    ? "bg-green-50 text-green-700 border border-green-200"
-                    : "bg-red-50 text-red-700 border border-red-200"
-                }`}
-              >
-                {messageReset}
-              </div>
-            )}
-
-            <form onSubmit={handleEsqueciSenha} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-slate-700">E-mail corporativo</label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                  <Input
-                    type="email"
-                    placeholder="seu.email@empresa.com"
-                    value={emailReset}
-                    onChange={(e) => setEmailReset(e.target.value)}
-                    className="h-12 pl-10"
-                    required
-                  />
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                disabled={loadingReset}
-                className="w-full h-12 bg-slate-900 hover:bg-slate-800 text-white font-medium"
-              >
-                {loadingReset ? (
-                  <>
-                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                    Enviando...
-                  </>
-                ) : (
-                  "Enviar nova senha"
-                )}
-              </Button>
-            </form>
-
-            <Button
-              variant="ghost"
-              className="w-full"
-              onClick={() => {
-                setShowEsqueciSenha(false);
-                setEmailReset("");
-                setMessageReset("");
-              }}
-            >
-              Voltar ao Login
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
 
   // Se há empresas disponíveis, mostrar seleção de empresa e grupo juntos
   if (empresasDisponiveis) {
@@ -813,7 +704,7 @@ export default function EntrarSistema() {
 
                 <button
                   type="button"
-                  onClick={() => setShowEsqueciSenha(true)}
+                  onClick={() => navigate(createPageUrl("EsqueciSenha"))}
                   className="w-full text-center text-sm text-slate-600 hover:text-slate-900 font-medium py-2"
                 >
                   Esqueceu sua senha?

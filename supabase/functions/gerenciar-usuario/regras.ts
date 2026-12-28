@@ -13,10 +13,14 @@
  * Um e-mail é de UMA pessoa (dono, 28/12): a conta e a senha são do e-mail, não do cadastro na empresa. Cadastrar
  * outra pessoa com um e-mail em uso daria a ela a conta de quem já o usa, então é recusado. O e-mail de quem saiu
  * pode passar para outra pessoa, com senha nova e depois de o administrador confirmar (`planejarCadastro`).
+ *
+ * A senha definida no cadastro vale SEMPRE, também para quem já entra em outra empresa: aproveitar a antiga abriria
+ * esta empresa a quem a conhece lá (a exceção é a conta de super admin, que já entra em todas).
  */
 import { lerPermissoes } from "../_shared/conector/acesso.ts";
 import { PERFIL_CLIENTE, PERFIL_HOLDING, PERFIS_ADMINISTRADOR } from "../_shared/perfis.ts";
 import { motivoSenhaFraca } from "../_shared/politica-senha.ts";
+import { normalizarTelefoneBR } from "../_shared/whatsapp-envio.ts";
 import { motivoSemControle } from "../redefinir-senha-admin/regras.ts";
 
 /** Perfis que o administrador da empresa concede. "Admin Holding" alcança o grupo: só o super admin. */
@@ -26,10 +30,10 @@ export interface Conta {
   id: string;
   email: string;
   nome_completo: string | null;
-  /** empresa de origem: o administrador dela é quem redefine a senha */
   empresa_id: string | null;
   is_super_admin: boolean | null;
   ativo: boolean | null;
+  /** gravado no primeiro acesso: vazio = ninguém nunca entrou com esta conta */
   auth_user_id: string | null;
 }
 
@@ -95,9 +99,23 @@ export function limparTexto(v: unknown, max: number): string {
     .slice(0, max);
 }
 
+/** O número como o recuperar-senha manda o código; null = ele não aceita (sem DDD, dígitos a mais). */
+const numeroDoCodigo = (v: unknown) => normalizarTelefoneBR(String(v ?? ""));
 const soDigitos = (v: unknown) => String(v ?? "").replace(/\D/g, "");
-export const telefoneComDdd = (v: unknown) => soDigitos(v).length >= 10;
-export const mesmoTelefone = (a: unknown, b: unknown) => soDigitos(a) === soDigitos(b);
+export const mesmoTelefone = (a: unknown, b: unknown) =>
+  (numeroDoCodigo(a) ?? soDigitos(a)) === (numeroDoCodigo(b) ?? soDigitos(b));
+
+/** Telefone digitado: em branco (null) ou um que receba o código da senha. */
+export function telefoneValido(v: unknown): string | null {
+  const telefone = limparTexto(v, 30) || null;
+  if (telefone && !numeroDoCodigo(telefone)) {
+    throw new Recusa(
+      "TELEFONE_INVALIDO",
+      "Informe o telefone com DDD, por exemplo (34) 98888-0002."
+    );
+  }
+  return telefone;
+}
 
 const LIGACOES = new Set(["de", "da", "do", "das", "dos", "e"]);
 const palavras = (nome: unknown) =>
@@ -228,8 +246,13 @@ export function conferirPerfil(perfil: unknown, chamador: Chamador, atual: strin
 // ---------------------------------------------------------------- cadastro novo
 
 export interface PlanoDoCadastro {
-  /** criar = não há conta; redefinir = conta que ninguém usa, com senha nova; manter = em uso, senha intocada */
+  /** criar = não há conta; redefinir = vale a senha definida agora; manter = conta de super admin, senha intocada */
   conta: "criar" | "redefinir" | "manter";
+  /**
+   * O cadastro removido que volta a valer porque a pessoa é a mesma: as oportunidades dela apontam para o id dele, e o
+   * que ela preencheu em Meu Perfil está ali. null = cadastro novo.
+   */
+  deAntes: Vinculo | null;
   /** o que o administrador precisa confirmar antes de gravar; null = segue direto */
   pergunta: string | null;
 }
@@ -245,7 +268,7 @@ export const USADO_FORA_DAQUI =
  */
 const ESPERA_DO_TOKEN_MS = 61 * 60_000;
 
-const maisRecentePrimeiro = (vinculos: Vinculo[]) =>
+export const maisRecentePrimeiro = (vinculos: Vinculo[]) =>
   [...vinculos].sort((a, b) =>
     String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? ""))
   );
@@ -256,35 +279,31 @@ export const removidosDaqui = (vinculos: Vinculo[], empresaId: string) =>
 
 /**
  * É a pessoa de antes que voltou? Ela retoma o cadastro (CPF, endereço) e o que assina, sem pergunta nem espera: só o
- * primeiro nome igual ("Maria" × "Maria Souza"), ou um cadastro sem nome, não prova que é ela.
+ * primeiro nome igual ("Maria" × "Maria Souza") não prova que é ela.
  */
 function mesmaPessoaDeVolta(antes: unknown, agora: unknown): boolean {
   const [a, b] = [palavras(antes), palavras(agora)];
   return (a.length > 1 && b.length > 1 && mesmaPessoa(antes, agora)) || a.join(" ") === b.join(" ");
 }
 
-/**
- * O cadastro removido que volta a valer quando a mesma pessoa é cadastrada de novo: as oportunidades dela apontam para
- * o id dele, e o que ela preencheu em Meu Perfil está ali.
- */
-export const cadastroDeAntes = (removidos: Vinculo[], nome: string): Vinculo | null =>
-  removidos.find((v) => mesmaPessoaDeVolta(v.nome_completo, nome)) ?? null;
-
-function recusaJaCadastrado(nomeAtual: string, nomeNovo: string, temConta: boolean): Recusa {
-  const quem = nomeAtual || "Este usuário";
-  const mensagem = !mesmaPessoa(nomeAtual, nomeNovo)
-    ? `Este e-mail já é de ${quem} nesta empresa, e cada pessoa precisa do próprio e-mail. Se ${quem} não usa mais o SIGO, remova esse usuário antes.`
-    : temConta
-      ? `${quem} já está cadastrado nesta empresa com este e-mail. Abra o usuário na lista para alterar.`
-      : `${quem} já está cadastrado nesta empresa, mas ainda sem senha. Abra o usuário na lista e defina a senha.`;
-  return new Recusa("JA_CADASTRADO", mensagem, 409);
+function recusaJaCadastrado(nomeAtual: string, temConta: boolean): Recusa {
+  const cadastro = `Este e-mail já está no cadastro de ${nomeAtual || "outro usuário"} nesta empresa`;
+  const comoAlterar = temConta
+    ? ". Para alterar, abra o usuário na lista."
+    : ", ainda sem senha. Para definir a senha, abra o usuário na lista.";
+  return new Recusa(
+    "JA_CADASTRADO",
+    `${cadastro}${comoAlterar} Se for outra pessoa, use o e-mail dela: cada uma precisa do próprio.`,
+    409
+  );
 }
 
 /**
  * Situação do e-mail na hora de cadastrar.
  *
- * Conta que ninguém usa (nenhum vínculo ativo em empresa nenhuma) ganha SEMPRE a senha nova, venha de onde vier:
- * aproveitar a antiga abriria esta empresa a quem a conhece (quem saiu, ou quem criou a conta em outra empresa).
+ * A conta ganha SEMPRE a senha definida agora, venha de onde vier: aproveitar a antiga abriria esta empresa a quem a
+ * conhece (quem saiu, ou quem criou a conta em outra empresa). Só a de super admin fica como está: ela já entra em
+ * todas as empresas, e o cadastro não abre nada de novo a quem sabe a senha.
  */
 export function planejarCadastro(p: {
   chamador: Chamador;
@@ -299,12 +318,37 @@ export function planejarCadastro(p: {
   const { chamador, conta, nome } = p;
   const ativos = soAtivos(p.vinculos);
   const aqui = ativos.find((v) => v.empresa_id === p.empresaId);
-  if (aqui) throw recusaJaCadastrado(limparTexto(aqui.nome_completo, 120), nome, !!conta);
+  if (aqui) throw recusaJaCadastrado(limparTexto(aqui.nome_completo, 120), !!conta);
   if (!podeDefinirCredencial(p)) throw new Recusa("OUTRA_EMPRESA", USADO_FORA_DAQUI, 403);
-  if (!conta) return { conta: "criar", pergunta: null };
+
+  // de quem era o e-mail em OUTRA empresa não é da conta desta
+  const removidos = removidosDaqui(p.vinculos, p.empresaId);
+  const [ultimo] = removidos;
+  /** o nome do cadastro a própria pessoa troca em Meu Perfil; o da conta, não: para o último dono, valem os dois */
+  const nomesDe = (v: Vinculo) =>
+    [v.nome_completo, v === ultimo ? conta?.nome_completo : null]
+      .map((n) => limparTexto(n, 120))
+      .filter((n) => palavras(n).length > 0);
+  const eraDe = (v: Vinculo, alguem: string) => {
+    const nomes = nomesDe(v);
+    return nomes.length > 0 && nomes.every((n) => mesmaPessoaDeVolta(n, alguem));
+  };
+  const deAntes = removidos.find((v) => eraDe(v, nome)) ?? null;
+
+  const quemUsa =
+    limparTexto(maisRecentePrimeiro(ativos)[0]?.nome_completo, 120) ||
+    limparTexto(conta?.nome_completo, 120) ||
+    "outra pessoa";
+  const seForOutra = "Se for outra pessoa, cancele e use o e-mail dela.";
+  if (conta?.is_super_admin === true && conta.ativo === true) {
+    const pergunta = mesmaPessoa(quemUsa, nome)
+      ? null
+      : `Este e-mail já é usado no SIGO por ${quemUsa}. Se for a mesma pessoa, continue: ela entra com a senha que já usa. ${seForOutra}`;
+    return { conta: "manter", deAntes, pergunta };
+  }
 
   const avisos: string[] = [];
-  if (conta.ativo !== true) {
+  if (conta && conta.ativo !== true) {
     if (!chamador.superAdmin || conta.is_super_admin === true) {
       throw new Recusa(
         "CONTA_DESATIVADA",
@@ -315,29 +359,22 @@ export function planejarCadastro(p: {
     avisos.push(
       "Este e-mail tem uma conta desativada. Se continuar, ela volta a funcionar com a senha que você definiu agora."
     );
-  } else if (ativos.length || conta.is_super_admin === true) {
-    const deQuem = limparTexto(
-      maisRecentePrimeiro(ativos)[0]?.nome_completo || conta.nome_completo,
-      120
-    );
-    if (mesmaPessoa(deQuem, nome)) return { conta: "manter", pergunta: null };
-    return {
-      conta: "manter",
-      pergunta: `Este e-mail já é usado no SIGO por ${deQuem}. Se for a mesma pessoa, continue: ela entra com a senha que já usa. Se for outra pessoa, cancele e use o e-mail dela.`,
-    };
   }
-
-  // de quem era o e-mail em OUTRA empresa não é da conta desta
-  const [ultimo] = removidosDaqui(p.vinculos, p.empresaId);
-  if (ultimo && !mesmaPessoaDeVolta(ultimo.nome_completo, nome)) {
-    const nomeDeAntes = limparTexto(ultimo.nome_completo, 120);
-    const deQuem = nomeDeAntes || "outra pessoa";
-    const seForEla =
-      nomeDeAntes && mesmaPessoa(nomeDeAntes, nome)
-        ? ` Se for a mesma pessoa, escreva o nome como estava antes: ${nomeDeAntes}.`
-        : "";
+  if (ativos.length) {
+    avisos.push(
+      `Este e-mail já é usado no SIGO por ${quemUsa}, em outra empresa. Se for a mesma pessoa, continue: a senha que você definiu agora passa a valer em todas as empresas dela, a antiga deixa de valer, e o SIGO pede uma senha nova no próximo acesso. ${seForOutra}`
+    );
+  }
+  // sem conta, ninguém nunca entrou com este e-mail: não há login para passar de uma pessoa para a outra
+  if (conta && ultimo && ultimo !== deAntes) {
+    const nomes = nomesDe(ultimo);
+    const deQuem = nomes.find((n) => !mesmaPessoaDeVolta(n, nome)) ?? "outra pessoa";
+    const comoEstava = nomes.find((n) => mesmaPessoa(n, nome) && eraDe(ultimo, n));
+    const seForEla = comoEstava
+      ? ` Se for a mesma pessoa, escreva o nome como estava antes: ${comoEstava}.`
+      : "";
     const livre = Math.ceil((Date.parse(ultimo.updated_at ?? "") + ESPERA_DO_TOKEN_MS) / 60_000);
-    if (livre * 60_000 > (p.agora ?? Date.now())) {
+    if (conta.auth_user_id && livre * 60_000 > (p.agora ?? Date.now())) {
       const hora = new Date(livre * 60_000).toLocaleTimeString("pt-BR", {
         timeZone: "America/Sao_Paulo",
         hour: "2-digit",
@@ -353,13 +390,40 @@ export function planejarCadastro(p: {
       `Este e-mail era de ${deQuem}, que não tem mais acesso. Se continuar, o login passa para ${nome}: a senha antiga deixa de valer, vale a que você definiu agora, e ${nome} fica com o que está neste e-mail: as conversas, os avisos e as obras e contas em que ele é o responsável. Para não misturar, use um e-mail só de ${nome}.${seForEla}`
     );
   }
-  return { conta: "redefinir", pergunta: avisos.join(" ") || null };
+  return { conta: conta ? "redefinir" : "criar", deAntes, pergunta: avisos.join(" ") || null };
 }
 
-/** Trocar o nome para o de outra pessoa entregaria a ela o login de quem já o usa. null = não há o que perguntar. */
-export function perguntaDaTrocaDeNome(antes: unknown, depois: string): string | null {
-  if (mesmaPessoa(antes, depois)) return null;
-  return `O nome vai mudar de ${limparTexto(antes, 120)} para ${depois}, mas o login e a senha continuam os mesmos. Se for outra pessoa, cancele, remova este usuário e cadastre a pessoa nova.`;
+/**
+ * Trocar o nome para o de outra pessoa entregaria a ela o login de quem já o usa. `daConta` = nome que aparece depois do
+ * login, quando a alteração também o troca: cadastros antigos passaram para outra pessoa e a conta ficou com o nome da
+ * primeira. null = não há o que perguntar.
+ */
+export function perguntaDaTrocaDeNome(p: {
+  antes: unknown;
+  daConta: unknown;
+  depois: string;
+}): string | null {
+  const { depois } = p;
+  if (!mesmaPessoa(p.antes, depois)) {
+    return `O nome vai mudar de ${limparTexto(p.antes, 120)} para ${depois}, mas o login e a senha continuam os mesmos. Se for outra pessoa, cancele, remova este usuário e cadastre a pessoa nova.`;
+  }
+  if (mesmaPessoa(p.daConta, depois)) return null;
+  const deQuem = limparTexto(p.daConta, 120);
+  return `O login deste e-mail ainda está no nome de ${deQuem}. Se continuar, passa para o nome de ${depois}, com a senha de hoje. Se ${deQuem} ainda souber essa senha, redefina a senha depois de salvar.`;
+}
+
+/**
+ * O recuperar-senha manda o código para o cadastro ativo mexido por último que tenha um telefone válido. Se salvar este
+ * aqui o desviar para outro número, devolve quem recebe hoje: ele tem de continuar sendo o último mexido.
+ */
+export function quemRecebeOCodigo(ativos: Vinculo[], salvo: Vinculo): Vinculo | null {
+  const recebe = maisRecentePrimeiro(ativos).find((v) => numeroDoCodigo(v.telefone));
+  const desvia =
+    recebe &&
+    recebe.id !== salvo.id &&
+    numeroDoCodigo(salvo.telefone) &&
+    !mesmoTelefone(recebe.telefone, salvo.telefone);
+  return desvia ? recebe : null;
 }
 
 // ---------------------------------------------------------------- lista da tela

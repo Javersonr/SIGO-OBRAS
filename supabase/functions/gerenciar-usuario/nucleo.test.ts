@@ -47,15 +47,21 @@ function cenario(dados: { contas?: Partial<Conta>[]; vinculos?: Partial<Vinculo>
   /** gestor ou substituto dos caminhões de cada empresa: "empresa e-mail" */
   const gestores = new Set<string>();
   const consumos: string[] = [];
+  /** e-mails que outra função está alterando neste instante */
+  const ocupados = new Set<string>();
   const falhar: Partial<Record<keyof Banco, Error>> = {};
   const passo = (nome: keyof Banco) => {
     if (falhar[nome]) throw falhar[nome];
     passos.push(nome);
   };
   const banco: Banco = {
-    contas: async (emails) => contas.filter((c) => emails.some((e) => mesmoEmail(e, c.email))),
-    vinculos: async (email) => vinculos.filter((v) => mesmoEmail(v.usuario_email, email)),
-    vinculosDaEmpresa: async (id) => vinculos.filter((v) => v.empresa_id === id),
+    // cópias, como numa leitura de verdade: a gravação seguinte não muda o que já foi lido
+    contas: async (emails) =>
+      contas.filter((c) => emails.some((e) => mesmoEmail(e, c.email))).map((c) => ({ ...c })),
+    vinculos: async (email) =>
+      vinculos.filter((v) => mesmoEmail(v.usuario_email, email)).map((v) => ({ ...v })),
+    vinculosDaEmpresa: async (id) =>
+      vinculos.filter((v) => v.empresa_id === id).map((v) => ({ ...v })),
     projeto: async (empresaId, id) =>
       empresaId === A && id === OBRA ? { id, nome: "Obra Modelo" } : null,
     async criarConta(campos) {
@@ -92,6 +98,15 @@ function cenario(dados: { contas?: Partial<Conta>[]; vinculos?: Partial<Vinculo>
       passo("tirarDosCaminhoes");
       return Number(gestores.delete(`${empresaId} ${email}`));
     },
+    async umPorVez(email, fazer) {
+      if (ocupados.has(email)) return null;
+      ocupados.add(email);
+      try {
+        return await fazer();
+      } finally {
+        ocupados.delete(email);
+      }
+    },
     async dentroDoLimite(escopo, chave, max) {
       consumos.push(`${escopo} ${chave}`);
       return consumos.filter((c) => c === `${escopo} ${chave}`).length <= max;
@@ -122,6 +137,7 @@ function cenario(dados: { contas?: Partial<Conta>[]; vinculos?: Partial<Vinculo>
     assinantes,
     gestores,
     consumos,
+    ocupados,
     falhar,
     chamar,
     vinculoDe,
@@ -203,7 +219,7 @@ test("duas pessoas com o mesmo e-mail: recusado sem gravar nada", async () => {
   });
   await assert.rejects(
     c.chamar({ ...nova, nome_completo: "Bruno Reis", confirmar: true }),
-    recusa("JA_CADASTRADO", /já é de Ana Lima/)
+    recusa("JA_CADASTRADO", /já está no cadastro de Ana Lima/)
   );
   assert.deepEqual(c.passos, []);
 });
@@ -227,6 +243,8 @@ test("e-mail de quem saiu: pergunta; confirmado, a senha e as sessões antigas c
     "alterarConta",
     "derrubarAcessos",
     "criarVinculo",
+    // e de novo: um login com a senha antiga que estava no meio do caminho
+    "derrubarAcessos",
   ]);
   assert.equal(c.assinantes.size, 0, "não herda a assinatura digital de quem saiu");
   assert.equal(c.gestores.size, 0, "não vira gestor dos caminhões no lugar de quem saiu");
@@ -252,18 +270,26 @@ test("a mesma pessoa cadastrada de novo volta ao cadastro dela, sem o que ele co
         nome_completo: "Ana Lima",
         perfil: "Admin",
         is_owner: true,
+        telefone: "(34) 97777-0000",
         ativo: false,
       },
     ],
   });
   c.assinantes.add(`${A} ana@exemplo.com`);
-  const { id } = await c.chamar(nova);
+  const { id, mensagem } = await c.chamar({ ...nova, telefone: "" });
   // as oportunidades dela apontam para o id do cadastro
   assert.equal(id, "de-antes");
-  assert.deepEqual(c.passos, ["alterarConta", "derrubarAcessos", "alterarVinculo"]);
+  assert.deepEqual(c.passos, [
+    "alterarConta",
+    "derrubarAcessos",
+    "alterarVinculo",
+    "derrubarAcessos",
+  ]);
   const v = c.vinculoDe("ana@exemplo.com");
   assert.equal(v?.perfil, "Gestor");
   assert.equal(v?.is_owner, false, "não volta como dona da empresa");
+  assert.equal(v?.telefone, "(34) 97777-0000", "campo em branco não apaga o telefone de antes");
+  assert.doesNotMatch(mensagem, /dono/);
   assert.equal(c.assinantes.size, 1, "é a mesma pessoa: continua autorizada a assinar");
   // o e-mail passou por outra pessoa no meio do caminho: a autorização pode ser dela
   Object.assign(c.vinculos[1], { ativo: false, updated_at: "2026-01-02T00:00:00Z" });
@@ -277,6 +303,23 @@ test("a mesma pessoa cadastrada de novo volta ao cadastro dela, sem o que ele co
   assert.equal(c.assinantes.size, 0);
 });
 
+test("só o super admin devolve à empresa o dono que foi removido", async () => {
+  const c = cenario({
+    contas: [{ email: "ana@exemplo.com", nome_completo: "Ana Lima" }],
+    vinculos: [
+      {
+        usuario_email: "ana@exemplo.com",
+        nome_completo: "Ana Lima",
+        is_owner: true,
+        ativo: false,
+      },
+    ],
+  });
+  const r = await c.chamar({ ...nova, perfil: "Admin" }, { superAdmin: true });
+  assert.equal(c.vinculoDe("ana@exemplo.com")?.is_owner, true);
+  assert.match(r.mensagem, /Voltou como dono da conta desta empresa/);
+});
+
 test("se as sessões antigas não caem, o acesso não é liberado", async () => {
   const c = cenario({
     contas: [{ email: "ana@exemplo.com", nome_completo: "Ana Lima" }],
@@ -285,6 +328,21 @@ test("se as sessões antigas não caem, o acesso não é liberado", async () => 
   c.falhar.derrubarAcessos = new Error("auth fora do ar");
   await assert.rejects(c.chamar(nova), /auth fora do ar/);
   assert.equal(c.vinculoDe("ana@exemplo.com"), undefined);
+});
+
+test("um e-mail, uma alteração por vez; tirar o acesso nunca espera", async () => {
+  const c = cenario({
+    contas: [{ email: "ana@exemplo.com", nome_completo: "Ana Lima" }],
+    vinculos: [{ usuario_email: "ana@exemplo.com", nome_completo: "Ana Lima" }],
+  });
+  const { id: vinculo_id, updated_at: versao } = c.vinculos[1];
+  c.ocupados.add("ana@exemplo.com").add("bia@exemplo.com");
+  const ocupado = recusa("OCUPADO", /neste instante.*de novo/);
+  await assert.rejects(c.chamar({ ...nova, acao: "atualizar", vinculo_id, versao }), ocupado);
+  await assert.rejects(c.chamar({ ...nova, email: "Bia@exemplo.com" }), ocupado);
+  assert.deepEqual(c.passos, []);
+  await c.chamar({ acao: "remover", vinculo_id });
+  assert.deepEqual(c.passos, ["alterarVinculo"]);
 });
 
 /** Ana entra na empresa B, onde a conta dela nasceu. */
@@ -308,29 +366,53 @@ test("e-mail em uso em outra empresa: o administrador daqui não liga a pessoa, 
   assert.deepEqual(c.passos, []);
 });
 
-test("quem administra as duas empresas liga a pessoa: senha intocada e um telefone só", async () => {
+test("quem administra as duas empresas liga a pessoa: a senha e o telefone novos valem nas duas", async () => {
   const c = anaNaB();
+  const master = { superAdmin: true };
   // quem administra a B pode ter posto ali o próprio telefone, que recupera a senha: ele não pode valer aqui
-  for (const telefone of ["", "9999-0000"]) {
-    await assert.rejects(
-      c.chamar({ ...nova, telefone }, { superAdmin: true }),
-      recusa("TELEFONE_OBRIGATORIO", /telefone.*DDD/)
-    );
-  }
+  await assert.rejects(
+    c.chamar({ ...nova, telefone: "" }, master),
+    recusa("TELEFONE_OBRIGATORIO", /telefone.*DDD/)
+  );
+  await assert.rejects(
+    c.chamar({ ...nova, telefone: "9999-0000" }, master),
+    recusa("TELEFONE_INVALIDO", /DDD/)
+  );
+  await assert.rejects(c.chamar(nova, master), recusa("CONFIRMAR", /Ana Lima, em outra empresa/));
   assert.deepEqual(c.passos, []);
-  const r = await c.chamar(nova, { superAdmin: true });
-  assert.deepEqual(c.passos, ["alterarVinculo", "criarVinculo"]);
-  assert.equal(c.contas[0].senha_hash, undefined);
-  assert.equal(c.contas[0].empresa_id, B);
+  const r = await c.chamar({ ...nova, confirmar: true }, master);
+  assert.deepEqual(c.passos, [
+    "alterarVinculo",
+    "alterarConta",
+    "derrubarAcessos",
+    "criarVinculo",
+    "derrubarAcessos",
+  ]);
+  assert.equal(c.contas[0].senha_hash, `hash(${SENHA})`);
   assert.equal(c.vinculoDe("ana@exemplo.com")?.telefone, "(34) 90000-0000");
   assert.equal(c.vinculoDe("ana@exemplo.com", B)?.telefone, "(34) 90000-0000");
+  assert.match(r.mensagem, /senha que você definiu.*senha e o telefone passaram a valer em todas/);
+});
+
+test("super admin ganha cadastro na empresa e continua com a senha dele", async () => {
+  const c = cenario({
+    contas: [{ email: "ana@exemplo.com", nome_completo: "Ana Lima", is_super_admin: true }],
+  });
+  const r = await c.chamar({ ...nova, senha: "" }, { superAdmin: true });
+  assert.deepEqual(c.passos, ["criarVinculo"]);
+  assert.equal(c.contas[0].senha_hash, undefined);
   assert.match(r.mensagem, /senha que já usa.*não foi usada/);
 });
 
 test("conta que ninguém usa mais, nascida em outra empresa: passa para esta com senha nova", async () => {
   const c = anaNaB({ ativo: false });
   await c.chamar(nova);
-  assert.deepEqual(c.passos, ["alterarConta", "derrubarAcessos", "criarVinculo"]);
+  assert.deepEqual(c.passos, [
+    "alterarConta",
+    "derrubarAcessos",
+    "criarVinculo",
+    "derrubarAcessos",
+  ]);
   assert.equal(c.contas[0].senha_hash, `hash(${SENHA})`);
   assert.equal(
     c.contas[0].empresa_id,
@@ -426,9 +508,18 @@ test("alterar: com a lista velha, recusa em vez de devolver o perfil que outro t
 });
 
 test("alterar: grava perfil, permissões e telefone, e acerta o nome da conta", async () => {
-  // a conta ficou com o nome de quem usava o e-mail antes
+  // a conta ficou com o nome de quem usava o e-mail antes: quem salva precisa saber
   const c = comAna({}, { nome_completo: "Caio Melo" });
-  await c.chamar({ ...c.pedido, perfil: "Compras" });
+  const pedido = { ...c.pedido, perfil: "Compras" };
+  await assert.rejects(
+    c.chamar(pedido),
+    recusa("CONFIRMAR", /login deste e-mail ainda está no nome de Caio Melo/)
+  );
+  assert.deepEqual(c.passos, []);
+  await c.chamar({ ...pedido, confirmar: true });
+  // o código que já saiu para o telefone antigo é anulado DEPOIS de o telefone mudar
+  assert.deepEqual(c.passos, ["alterarVinculo", "alterarConta"]);
+  assert.equal(c.contas[0].reset_token, null);
   const v = c.vinculoDe("ana@exemplo.com");
   assert.equal(v?.perfil, "Compras");
   assert.equal(v?.telefone, "(34) 90000-0000");
@@ -470,12 +561,46 @@ test("alterar: o telefone novo vale em todos os cadastros da pessoa", async () =
   assert.equal(c.vinculoDe("ana@exemplo.com", B)?.perfil, "Gestor", "só o telefone");
 });
 
-test("alterar: e-mail antigo com maiúscula é acertado, senão a pessoa não entra", async () => {
-  const c = comAna({ usuario_email: "Ana@Exemplo.com" });
-  c.contas.splice(0);
-  await c.chamar({ ...c.pedido, senha: SENHA });
-  assert.equal(c.vinculos[1].usuario_email, "ana@exemplo.com");
-  assert.equal(c.contas[0].email, "ana@exemplo.com");
+test("alterar: telefone que não recebe o código da senha é recusado; o que não mudou não atrapalha", async () => {
+  const c = comAna();
+  await assert.rejects(
+    c.chamar({ ...c.pedido, telefone: "9999-0000" }),
+    recusa("TELEFONE_INVALIDO", /DDD/)
+  );
+  assert.deepEqual(c.passos, []);
+  // o telefone antigo não tem DDD, e quem abriu a janela só quer mudar o perfil
+  await c.chamar({ ...c.pedido, telefone: "111", perfil: "Compras" });
+  assert.equal(c.vinculoDe("ana@exemplo.com")?.perfil, "Compras");
+});
+
+test("alterar: salvar um cadastro não desvia o código da senha para o telefone dele", async () => {
+  const c = comAna({ telefone: "(34) 98888-0001" });
+  c.vinculos.push({
+    ...c.vinculos[1],
+    id: "vb",
+    empresa_id: B,
+    telefone: "(34) 98888-0002",
+    updated_at: "2026-01-05T00:00:00Z",
+  });
+  await c.chamar({ ...c.pedido, telefone: "(34) 98888-0001", perfil: "Compras" });
+  assert.deepEqual(c.passos, ["alterarVinculo", "alterarVinculo"]);
+  const daB = c.vinculoDe("ana@exemplo.com", B);
+  assert.equal(daB?.telefone, "(34) 98888-0002");
+  assert.ok(
+    String(daB?.updated_at) > String(c.vinculoDe("ana@exemplo.com")?.updated_at),
+    "o da empresa B continua sendo o último mexido"
+  );
+});
+
+test("alterar: e-mail antigo com maiúscula ou espaço é recusado, com o que fazer", async () => {
+  for (const usuario_email of ["Ana@Exemplo.com", " ana@exemplo.com"]) {
+    const c = comAna({ usuario_email });
+    await assert.rejects(
+      c.chamar({ ...c.pedido, senha: SENHA }),
+      recusa("EMAIL_FORA_DO_PADRAO", /Remova este usuário e cadastre de novo/)
+    );
+    assert.deepEqual(c.passos, []);
+  }
 });
 
 test("alterar: quem nunca teve conta ganha a senha; quem já tem usa a redefinição", async () => {
@@ -516,17 +641,17 @@ test("remover: tira o acesso e mantém o cadastro; não vale para si mesmo nem p
   await assert.rejects(c.chamar({ acao: "remover", vinculo_id: id }), recusa("NAO_ENCONTRADO"));
 });
 
-test("remover: quem segue em outra empresa passa a ser de lá", async () => {
-  const c = comAna();
-  c.vinculos.push({ ...c.vinculos[1], id: "vb", empresa_id: B });
-  await c.chamar({ acao: "remover", vinculo_id: c.vinculos[1].id });
-  assert.deepEqual(c.passos, ["alterarConta", "alterarVinculo"]);
-  assert.equal(c.contas[0].empresa_id, B, "o administrador da B é quem redefine a senha agora");
-  // super admin entra pela empresa de origem mesmo sem cadastro nela: não muda
-  const master = comAna({}, { is_super_admin: true });
-  master.vinculos.push({ ...master.vinculos[1], id: "vb", empresa_id: B });
-  await master.chamar({ acao: "remover", vinculo_id: master.vinculos[1].id }, { superAdmin: true });
-  assert.equal(master.contas[0].empresa_id, A);
+test("remover: avisa quando o administrador não vai conseguir devolver o acesso sozinho", async () => {
+  const remover = async (outra: Partial<Vinculo>, sessao = {}) => {
+    const c = comAna();
+    c.vinculos.push({ ...c.vinculos[1], id: "vb", empresa_id: B, ...outra });
+    const r = await c.chamar({ acao: "remover", vinculo_id: c.vinculos[1].id }, sessao);
+    assert.deepEqual(c.passos, ["alterarVinculo"]);
+    return r.mensagem;
+  };
+  assert.match(await remover({}), /não tem mais acesso.*Se foi engano, peça ao suporte/);
+  assert.doesNotMatch(await remover({}, { superAdmin: true }), /engano/);
+  assert.doesNotMatch(await remover({ ativo: false }), /engano/);
 });
 
 test("limite por hora é da empresa, e quem não a administra não gasta o dela", async () => {
@@ -555,6 +680,33 @@ test("mudar o perfil derruba as sessões da pessoa em todas as empresas dela: te
   for (let i = 0; i < 30; i++) await alterar();
   await assert.rejects(alterar(), recusa("LIMITE"));
   await c.chamar({ acao: "remover", vinculo_id: c.vinculos[1].id });
+});
+
+test("banco: acha o e-mail gravado com maiúscula ou espaço, e não confunde com outro parecido", async () => {
+  const gravados = ["ana@exemplo.com", " Ana@Exemplo.com ", "joana@exemplo.com"];
+  const filtros: unknown[] = [];
+  const db = {
+    from: () => ({
+      select: () => ({
+        ilike: (coluna: string, valor: string) => {
+          filtros.push([coluna, valor]);
+          return {
+            is: async () => ({
+              data: gravados.map((usuario_email) => ({ usuario_email })),
+              error: null,
+            }),
+          };
+        },
+      }),
+    }),
+  };
+  const opcoes = { hashSenha: async (s: string) => s, ip: null, userAgent: null };
+  const achados = await criarBanco(db, opcoes).vinculos("ana@exemplo.com");
+  assert.deepEqual(
+    achados.map((v) => v.usuario_email),
+    ["ana@exemplo.com", " Ana@Exemplo.com "]
+  );
+  assert.deepEqual(filtros, [["usuario_email", "%ana@exemplo.com%"]]);
 });
 
 test("banco: quem sai deixa de assinar com os certificados da empresa, com registro", async () => {
