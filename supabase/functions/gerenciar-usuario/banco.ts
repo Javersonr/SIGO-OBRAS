@@ -3,6 +3,7 @@
  * o filtro dela). Sem import de URL: roda no Node.
  */
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
+import { consumirTentativa } from "../_shared/limite-tentativas.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
 import type { Banco } from "./nucleo.ts";
 import { mesmoEmail, type Conta, type Vinculo } from "./regras.ts";
@@ -14,6 +15,13 @@ const COLUNAS_CONTA = "id, email, nome_completo, empresa_id, is_super_admin, ati
 const COLUNAS_VINCULO =
   "id, usuario_email, empresa_id, perfil, is_owner, ativo, updated_at, nome_completo, telefone, " +
   "permissoes, projeto_id, projeto_nome";
+
+interface Certificado {
+  id: string;
+  titular_nome: string;
+  titular_email: string | null;
+  autorizados: string[] | null;
+}
 
 /** O erro do supabase-js é um objeto solto: vira Error, com o código do Postgres. */
 function conferir<T>(
@@ -67,7 +75,6 @@ export function criarBanco(
         .from("usuario_empresa")
         .select(COLUNAS_VINCULO)
         .eq("empresa_id", empresaId)
-        .eq("ativo", true)
         .is("deleted_at", null);
       return conferir<Vinculo[]>("usuario_empresa", r);
     },
@@ -83,11 +90,58 @@ export function criarBanco(
     },
     criarConta: (campos) => inserir("usuario_custom", campos),
     alterarConta: (id, campos) => alterar("usuario_custom", id, campos),
-    async apagarConta(id) {
-      conferir("usuario_custom", await db.from("usuario_custom").delete().eq("id", id));
-    },
+    // exclusão lógica, como em toda a base: a conta marcada não entra e não ocupa o e-mail
+    apagarConta: (id) =>
+      alterar("usuario_custom", id, { ativo: false, deleted_at: new Date().toISOString() }),
     criarVinculo: (campos) => inserir("usuario_empresa", campos),
     alterarVinculo: (id, campos) => alterar("usuario_empresa", id, campos),
+    async tirarDasAssinaturas(empresaId, email, porQuem) {
+      const r = await db
+        .from("certificado_assinatura")
+        .select("id, titular_nome, titular_email, autorizados")
+        .eq("empresa_id", empresaId)
+        .is("deleted_at", null);
+      let quantos = 0;
+      for (const c of conferir<Certificado[]>("certificado_assinatura", r)) {
+        const antes = c.autorizados ?? [];
+        const autorizados = antes.filter((a) => !mesmoEmail(a, email));
+        const titular = mesmoEmail(c.titular_email, email);
+        if (autorizados.length === antes.length && !titular) continue;
+        await alterar("certificado_assinatura", c.id, {
+          autorizados,
+          titular_email: titular ? null : c.titular_email,
+          updated_at: new Date().toISOString(),
+        });
+        await inserir("assinatura_digital_registro", {
+          empresa_id: empresaId,
+          evento: "autorizados",
+          certificado_id: c.id,
+          titular_nome: c.titular_nome,
+          usuario_email: porQuem,
+          detalhes: {
+            antes: antes.length,
+            depois: autorizados.length,
+            motivo: "o e-mail passou para outra pessoa",
+          },
+        });
+        quantos++;
+      }
+      return quantos;
+    },
+    async tirarDosCaminhoes(empresaId, email, porQuem) {
+      const r = await db
+        .from("cam_pessoa")
+        .update({ ativo: false, marcado_por: porQuem })
+        .eq("empresa_id", empresaId)
+        .eq("usuario_email", email.toLowerCase())
+        .eq("ativo", true)
+        .select("id");
+      return conferir<{ id: string }[]>("cam_pessoa", r).length;
+    },
+    async dentroDoLimite(escopo, chave, max) {
+      const limites = [{ tipo: "conta" as const, valor: chave, max }];
+      return (await consumirTentativa(db, escopo, 3600, limites)).permitido;
+    },
     async auditar(linha) {
       const completa = { ...linha, user_agent: opcoes.userAgent, endereco_ip: opcoes.ip };
       const { error } = await db.from("audit_log").insert(completa);

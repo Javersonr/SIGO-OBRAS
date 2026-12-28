@@ -33,7 +33,17 @@ sequenceDiagram
 - A tela é a mesma em Configurações → Usuários e na Administração SaaS (`UsuariosTab.jsx`). Quem pode: Admin, Admin
   Holding e super admin.
 - **Um e-mail é de uma pessoa só**: a conta e a senha são do e-mail, não do cadastro na empresa. Cadastrar outra pessoa
-  com um e-mail em uso é recusado. O e-mail de quem saiu pode passar para outra pessoa, com senha nova e confirmação.
+  com um e-mail em uso é recusado.
+- **O e-mail de quem saiu** pode passar para outra pessoa, depois de o administrador confirmar: a senha antiga deixa de
+  valer, e o que era dado ao e-mail (assinar com o certificado A1, decidir como gestor dos caminhões) não vai junto. Papel
+  novo que dependa do e-mail tem de sair também ali, no `criar` de `nucleo.ts`. A troca só acontece 1 hora depois da
+  retirada do acesso: o token antigo vive até lá, e a guarda do banco (0182) confere se o e-mail tem cadastro ativo, não se
+  a sessão ainda existe. A mesma pessoa (nome e sobrenome) cadastrada de novo volta na hora, para o cadastro que já tinha.
+- **Quem já entra em outra empresa** só é ligado a esta por um super admin ou por quem administra todas as empresas da
+  pessoa: a senha é uma só, então quem a conhece lá entraria aqui. O telefone passa a ser obrigatório.
+- **O telefone é uma credencial**: o `recuperar-senha` manda o código para ele. Quem pode trocar é quem pode redefinir a
+  senha (`motivoSemControle`, em `redefinir-senha-admin/regras.ts`), e o novo vale em todas as empresas da pessoa. Antes
+  de tornar alguém super admin, confira o telefone nos cadastros dessa pessoa.
 - O navegador não grava em `usuario_empresa` (0115): cadastrar, alterar e remover passam pela função. As regras estão em
   `supabase/functions/gerenciar-usuario/regras.ts`.
 

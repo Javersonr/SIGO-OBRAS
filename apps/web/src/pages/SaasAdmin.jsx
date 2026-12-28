@@ -1476,7 +1476,7 @@ export default function SaasAdmin() {
               </TabsContent>
 
               <TabsContent value="usuarios" className="py-4">
-                <UsuariosTab empresa={selectedEmpresa} perfilInicial="Admin" />
+                <UsuariosTab empresa={selectedEmpresa} perfilInicial="Admin" mostrarRemovidos />
               </TabsContent>
 
               <TabsContent value="assinatura">

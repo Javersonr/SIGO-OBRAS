@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   Recusa,
   administraEmpresa,
+  cadastroDeAntes,
   conferirPerfil,
   emailObrigatorio,
   limparPermissoes,
@@ -14,6 +15,7 @@ import {
   perguntaDaTrocaDeNome,
   planejarCadastro,
   podeDefinirCredencial,
+  removidosDaqui,
   senhaObrigatoria,
   type Chamador,
   type Conta,
@@ -121,26 +123,31 @@ test("administra a empresa: Admin, Admin Holding e super admin; só no vínculo 
   assert.equal(administraEmpresa(chamador([{ perfil: "Admin", ativo: false }]), "A"), false);
 });
 
-test("credencial: só quem administra a origem da conta e todas as empresas em que a pessoa entra", () => {
+test("credencial: só quem administra todas as empresas em que a pessoa entra", () => {
   const pode = (c: Chamador, dela: Conta | null, vinculos: Vinculo[]) =>
     podeDefinirCredencial({ chamador: c, email: "ana@exemplo.com", conta: dela, vinculos });
   const adminDasDuas = chamador([
     { perfil: "Admin" },
     { id: "v2", empresa_id: "B", perfil: "Admin" },
   ]);
+  const holding = chamador([{ perfil: "Admin Holding" }]);
   const emB = vinculo({ id: "vb", empresa_id: "B" });
   assert.equal(pode(adminDaA, conta(), [vinculo()]), true);
   assert.equal(pode(adminDaA, null, []), true, "e-mail novo");
   assert.equal(pode(adminDaA, conta(), [vinculo(), emB]), false, "também entra na B");
+  assert.equal(pode(adminDaA, conta(), [vinculo(), { ...emB, ativo: false }]), true, "saiu da B");
   assert.equal(pode(adminDaA, null, [emB]), false, "liberada na B, sem senha ainda");
-  assert.equal(pode(adminDaA, conta({ empresa_id: "B" }), []), false, "conta de origem na B");
-  assert.equal(pode(adminDaA, conta({ empresa_id: null }), []), false, "conta sem origem");
+  assert.equal(pode(adminDaA, conta({ empresa_id: "B" }), []), true, "não entra em lugar nenhum");
   assert.equal(pode(adminDasDuas, conta(), [vinculo(), emB]), true);
   assert.equal(pode(adminDaA, conta(), [vinculo({ is_owner: true })]), false, "dona da empresa");
+  assert.equal(pode(adminDaA, conta(), [vinculo({ perfil: "Admin Holding" })]), false, "Holding");
+  assert.equal(pode(holding, conta(), [vinculo({ perfil: "Admin Holding" })]), true);
+  assert.equal(pode(holding, conta(), [vinculo()]), true);
   assert.equal(pode(adminDaA, conta({ is_super_admin: true }), []), false);
   assert.equal(pode(superAdmin, conta({ is_super_admin: true }), [emB]), true);
-  assert.equal(pode(chamador([{ perfil: "Admin Holding" }]), conta(), [vinculo()]), true);
-  assert.equal(pode(chamador([{ perfil: "Gestor" }]), conta(), []), false);
+  assert.equal(pode(chamador([{ perfil: "Gestor" }]), conta(), [vinculo()]), false);
+  const saiu = chamador([{ perfil: "Admin", ativo: false }]);
+  assert.equal(pode(saiu, conta(), [vinculo()]), false, "administrava e saiu");
 });
 
 test("protegido: dono, Admin Holding e super admin não são alterados pelo administrador comum", () => {
@@ -178,11 +185,7 @@ const planejar = (nome: string, dela: Conta | null, vinculos: Vinculo[], c: Cham
   });
 
 test("cadastro: e-mail novo cria a conta", () => {
-  assert.deepEqual(planejar("Ana Lima", null, []), {
-    conta: "criar",
-    controla: true,
-    pergunta: null,
-  });
+  assert.deepEqual(planejar("Ana Lima", null, []), { conta: "criar", pergunta: null });
 });
 
 test("cadastro: e-mail já ativo na empresa é recusado, e o recado depende de quem é", () => {
@@ -206,14 +209,10 @@ test("cadastro: e-mail de quem saiu passa para outra pessoa só com senha nova e
   assert.equal(outra.conta, "redefinir");
   assert.match(
     String(outra.pergunta),
-    /era de Ana Lima.*passa para Bruno Reis.*senha antiga deixa/
+    /era de Ana Lima.*passa para Bruno Reis.*conversas, os avisos e as obras e contas.*só de Bruno Reis\.$/
   );
   // a mesma pessoa voltando: senha nova, sem pergunta
-  assert.deepEqual(planejar("Ana Lima", conta(), saiu), {
-    conta: "redefinir",
-    controla: true,
-    pergunta: null,
-  });
+  assert.deepEqual(planejar("Ana Lima", conta(), saiu), { conta: "redefinir", pergunta: null });
   // o nome vale o do último uso, não o que ficou velho na conta
   const depois = [
     vinculo({ ativo: false, updated_at: "2026-05-01T00:00:00Z", nome_completo: "Caio" }),
@@ -221,50 +220,121 @@ test("cadastro: e-mail de quem saiu passa para outra pessoa só com senha nova e
   assert.match(String(planejar("Bruno Reis", conta(), depois).pergunta), /era de Caio/);
 });
 
-test("cadastro: e-mail em uso em outra empresa só vincula, sem dizer de quem é", () => {
-  const emB = [vinculo({ empresa_id: "B" })];
-  const mesma = planejar("Ana Lima", conta({ empresa_id: "B" }), emB);
-  assert.equal(mesma.conta, "manter");
-  assert.equal(mesma.controla, false);
-  // o nome bate, mas quem criou a conta lá pode conhecer a senha: o administrador confirma com a pessoa
-  assert.match(String(mesma.pergunta), /em outra empresa.*Confirme com a pessoa/);
-  // quem administra as duas empresas não precisa confirmar
-  assert.equal(planejar("Ana Lima", conta({ empresa_id: "B" }), emB, superAdmin).pergunta, null);
-  const outra = planejar("Bruno Reis", conta({ empresa_id: "B" }), emB);
-  assert.equal(outra.conta, "manter");
-  assert.match(String(outra.pergunta), /com outro nome/);
-  assert.doesNotMatch(String(outra.pergunta), /Ana/);
-  // quem administra a outra empresa já conhece a pessoa: vê o nome
+test("cadastro: o e-mail só muda de pessoa depois que o acesso antigo venceu", () => {
+  const plano = (nome: string, agora: string, empresa_id = "A") =>
+    planejarCadastro({
+      chamador: adminDaA,
+      empresaId: "A",
+      email: "ana@exemplo.com",
+      nome,
+      conta: conta(),
+      vinculos: [vinculo({ ativo: false, updated_at: "2026-12-28T13:00:30Z", empresa_id })],
+      agora: Date.parse(agora),
+    });
+  // o token de quem saiu ainda vale: a aba esquecida aberta viraria a pessoa nova
+  assert.throws(
+    () => plano("Bruno Reis", "2026-12-28T14:01:59Z"),
+    recusa("AGUARDE", /Ana Lima foi retirado.*Bruno Reis depois das 11:02/)
+  );
+  assert.match(String(plano("Bruno Reis", "2026-12-28T14:02:00Z").pergunta), /era de Ana Lima/);
+  // a mesma pessoa voltando não espera, e quem saiu de OUTRA empresa tem token só de lá
+  assert.equal(plano("Ana Lima", "2026-12-28T13:01:00Z").pergunta, null);
+  assert.equal(plano("Bruno Reis", "2026-12-28T13:01:00Z", "B").pergunta, null);
+});
+
+test("cadastro de antes: só o da mesma pessoa, com nome, volta a valer", () => {
+  const vinculos = [
+    vinculo({ id: "velho", ativo: false, updated_at: "2026-01-01T00:00:00Z" }),
+    vinculo({ id: "novo", ativo: false, updated_at: "2026-05-01T00:00:00Z" }),
+    vinculo({ id: "outra", ativo: false, empresa_id: "B" }),
+    vinculo({ id: "ativo" }),
+  ];
+  const removidos = removidosDaqui(vinculos, "A");
+  assert.deepEqual(
+    removidos.map((v) => v.id),
+    ["novo", "velho"]
+  );
+  assert.equal(cadastroDeAntes(removidos, "Ana Souza Lima")?.id, "novo");
+  assert.equal(cadastroDeAntes(removidos, "Bruno Reis"), null);
+  assert.equal(cadastroDeAntes([vinculo({ nome_completo: " " })], "Ana Lima"), null);
+});
+
+test("cadastro: só o primeiro nome igual, ou cadastro sem nome, não prova que é a pessoa de antes", () => {
+  const maria = vinculo({ ativo: false, nome_completo: "Maria" });
   assert.match(
-    String(planejar("Bruno Reis", conta({ empresa_id: "B" }), emB, superAdmin).pergunta),
-    /por Ana Lima/
+    String(planejar("Maria Souza", conta(), [maria]).pergunta),
+    /era de Maria,.*passa para Maria Souza.*escreva o nome como estava antes: Maria\.$/
+  );
+  assert.equal(cadastroDeAntes([maria], "Maria Souza"), null);
+  // com o nome como estava, é ela: volta direto ao cadastro
+  assert.equal(planejar("MARIA", conta(), [maria]).pergunta, null);
+  assert.equal(cadastroDeAntes([maria], "maria")?.id, maria.id);
+  const semNome = vinculo({ ativo: false, nome_completo: " " });
+  assert.match(
+    String(planejar("Maria Souza", conta(), [semNome]).pergunta),
+    /era de outra pessoa,/
   );
 });
 
-test("cadastro: conta de outra empresa, sem uso, não tem a senha trocada por quem não a controla", () => {
-  const plano = planejar("Ana Lima", conta({ empresa_id: "B" }), []);
-  assert.equal(plano.conta, "manter");
-  assert.equal(plano.controla, false);
-  assert.match(String(plano.pergunta), /Confirme com a pessoa/);
+test("cadastro: e-mail em uso em outra empresa, só quem administra as duas liga a pessoa", () => {
+  const emB = [vinculo({ empresa_id: "B" })];
+  const dela = conta({ empresa_id: "B" });
+  // o administrador de uma empresa não alcança quem é de outra, nem fica sabendo quem é
+  for (const nome of ["Ana Lima", "Bruno Reis"]) {
+    assert.throws(
+      () => planejar(nome, dela, emB),
+      (e) => recusa("OUTRA_EMPRESA", /fora desta empresa/)(e) && !/Ana/.test((e as Error).message),
+      nome
+    );
+  }
+  assert.deepEqual(planejar("Ana Lima", dela, emB, superAdmin), {
+    conta: "manter",
+    pergunta: null,
+  });
+  const outra = planejar("Bruno Reis", dela, emB, superAdmin);
+  assert.equal(outra.conta, "manter");
+  assert.match(String(outra.pergunta), /por Ana Lima.*senha que já usa.*cancele/);
 });
 
-test("cadastro: recusas de conta desativada, super admin e pessoa liberada em outra empresa", () => {
-  assert.throws(
-    () => planejar("Ana Lima", conta({ ativo: false }), []),
-    recusa("CONTA_DESATIVADA")
-  );
-  assert.throws(
+test("cadastro: conta que ninguém usa mais, criada em outra empresa, ganha a senha nova", () => {
+  // a senha antiga pode ser conhecida por quem criou a conta lá: aproveitá-la abriria esta empresa para ele
+  const plano = { conta: "redefinir", pergunta: null };
+  assert.deepEqual(planejar("Ana Lima", conta({ empresa_id: "B" }), []), plano);
+  // de quem era o e-mail na outra empresa não é da conta desta
+  const saiuDaB = [vinculo({ empresa_id: "B", ativo: false })];
+  assert.deepEqual(planejar("Bruno Reis", conta({ empresa_id: "B" }), saiuDaB), plano);
+});
+
+test("cadastro: super admin, pessoa de outra empresa e pessoa sem senha lá têm a mesma recusa", () => {
+  const emB = [vinculo({ empresa_id: "B" })];
+  const mensagens = [
     () => planejar("Ana Lima", conta({ is_super_admin: true }), []),
-    recusa("PROTEGIDO")
-  );
-  // conta de super admin em uso mesmo sem vínculo: a senha dela nunca é trocada pelo cadastro
-  assert.equal(
-    planejar("Ana Lima", conta({ is_super_admin: true }), [], superAdmin).conta,
-    "manter"
-  );
+    () => planejar("Ana Lima", conta({ empresa_id: "B" }), emB),
+    () => planejar("Ana Lima", null, emB),
+  ].map((f) => {
+    try {
+      return f();
+    } catch (e) {
+      assert.ok(recusa("OUTRA_EMPRESA")(e), String(e));
+      return (e as Error).message;
+    }
+  });
+  assert.equal(new Set(mensagens).size, 1);
+  // a senha de um super admin nunca é trocada pelo cadastro
+  const master = planejar("Ana Lima", conta({ is_super_admin: true }), [], superAdmin);
+  assert.equal(master.conta, "manter");
+});
+
+test("cadastro: conta desativada só o super admin reativa, com senha nova e confirmação", () => {
+  const parada = conta({ ativo: false });
+  assert.throws(() => planejar("Ana Lima", parada, []), recusa("CONTA_DESATIVADA"));
+  const plano = planejar("Ana Lima", parada, [], superAdmin);
+  assert.equal(plano.conta, "redefinir");
+  assert.match(String(plano.pergunta), /desativada.*volta a funcionar/);
+  // reativar um super admin por aqui devolveria a ele o SIGO inteiro
   assert.throws(
-    () => planejar("Ana Lima", null, [vinculo({ empresa_id: "B" })]),
-    recusa("OUTRA_EMPRESA")
+    () => planejar("Ana Lima", conta({ ativo: false, is_super_admin: true }), [], superAdmin),
+    recusa("CONTA_DESATIVADA")
   );
 });
 

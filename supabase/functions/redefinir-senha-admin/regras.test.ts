@@ -1,7 +1,7 @@
 // Roda com Node 23.6+ (type stripping):  node --test supabase/functions/redefinir-senha-admin/regras.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { controlaCredenciais, podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
+import { controlaCredenciais, motivoSemControle, senhaDoAdmin } from "./regras.ts";
 
 // Dados sintéticos.
 const E1 = "00000000-0000-4000-8000-000000000001";
@@ -46,72 +46,42 @@ test("controlaCredenciais: Admin, Admin Holding e dono; os outros perfis não", 
   }
 });
 
-// ------------------------------------------------------------ podeRedefinirSenhaDeDono
-test("podeRedefinirSenhaDeDono: alvo que não é dono em lugar nenhum → qualquer admin autorizado", () => {
-  assert.equal(
-    podeRedefinirSenhaDeDono({
-      chamadorSuperAdmin: false,
-      vinculosChamador: [{ empresa_id: E1, is_owner: false }],
-      vinculosAlvo: [{ empresa_id: E1, is_owner: false }],
-    }),
-    true
-  );
-  assert.equal(
-    podeRedefinirSenhaDeDono({
-      chamadorSuperAdmin: false,
-      vinculosChamador: [],
-      vinculosAlvo: [{ empresa_id: E1, is_owner: null }],
-    }),
-    true
+// ------------------------------------------------------------ motivoSemControle
+const v = (empresa_id: string, perfil = "Gestor", is_owner: boolean | null = false) => ({
+  empresa_id,
+  perfil,
+  is_owner,
+});
+const admin = v(E1, "Admin");
+
+test("motivoSemControle: administra todas as empresas em que o alvo entra → controla", () => {
+  assert.equal(motivoSemControle([admin], [v(E1)]), null);
+  assert.equal(motivoSemControle([admin, v(E2, "Admin")], [v(E1), v(E2)]), null);
+  assert.equal(motivoSemControle([admin], []), null, "alvo sem acesso nenhum");
+  assert.match(String(motivoSemControle([admin], [v(E1), v(E2)])), /outras empresas/);
+  assert.match(String(motivoSemControle([v(E1)], [v(E1)])), /outras empresas/, "Gestor");
+});
+
+test("motivoSemControle: Admin que não é dono NÃO redefine a senha do dono (C-08)", () => {
+  const dono = v(E1, "Admin", true);
+  assert.match(String(motivoSemControle([admin], [dono])), /Só o dono/);
+  assert.equal(motivoSemControle([dono], [dono]), null, "o dono redefine a de outro dono");
+  // ser dono de OUTRA empresa não basta
+  assert.match(
+    String(motivoSemControle([dono, v(E2, "Admin")], [v(E1), v(E2, "Admin", true)])),
+    /Só o dono/
   );
 });
 
-test("podeRedefinirSenhaDeDono: Admin que não é dono NÃO redefine a senha do dono (C-08)", () => {
-  assert.equal(
-    podeRedefinirSenhaDeDono({
-      chamadorSuperAdmin: false,
-      vinculosChamador: [{ empresa_id: E1, is_owner: false }],
-      vinculosAlvo: [{ empresa_id: E1, is_owner: true }],
-    }),
-    false
-  );
-});
-
-test("podeRedefinirSenhaDeDono: o dono redefine a de outro dono da MESMA empresa", () => {
-  assert.equal(
-    podeRedefinirSenhaDeDono({
-      chamadorSuperAdmin: false,
-      vinculosChamador: [{ empresa_id: E1, is_owner: true }],
-      vinculosAlvo: [{ empresa_id: E1, is_owner: true }],
-    }),
-    true
-  );
-});
-
-test("podeRedefinirSenhaDeDono: ser dono de OUTRA empresa não basta", () => {
-  assert.equal(
-    podeRedefinirSenhaDeDono({
-      chamadorSuperAdmin: false,
-      vinculosChamador: [
-        { empresa_id: E1, is_owner: true },
-        { empresa_id: E2, is_owner: false },
-      ],
-      vinculosAlvo: [
-        { empresa_id: E1, is_owner: false },
-        { empresa_id: E2, is_owner: true },
-      ],
-    }),
-    false
-  );
-});
-
-test("podeRedefinirSenhaDeDono: super admin real sempre pode", () => {
-  assert.equal(
-    podeRedefinirSenhaDeDono({
-      chamadorSuperAdmin: true,
-      vinculosChamador: [],
-      vinculosAlvo: [{ empresa_id: E1, is_owner: true }],
-    }),
-    true
+test("motivoSemControle: a senha do Admin Holding, que vê o grupo, só outro Admin Holding redefine", () => {
+  const holding = v(E1, "Admin Holding");
+  assert.match(String(motivoSemControle([admin], [holding])), /Admin Holding/);
+  assert.match(String(motivoSemControle([v(E1, "Admin", true)], [holding])), /Admin Holding/);
+  assert.equal(motivoSemControle([holding], [holding]), null);
+  assert.equal(motivoSemControle([holding], [admin]), null);
+  // Holding em outra empresa não vale nesta
+  assert.match(
+    String(motivoSemControle([admin, v(E2, "Admin Holding")], [holding])),
+    /Admin Holding/
   );
 });

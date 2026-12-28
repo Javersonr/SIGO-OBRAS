@@ -282,8 +282,13 @@ export default function UsuarioEditModal({
     }
   };
 
+  // Fechar no meio do salvamento deixaria a resposta atrasada fechar a próxima janela, de outro usuário.
+  const fechar = () => {
+    if (!salvando) onOpenChange(false);
+  };
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={(aberta) => !aberta && fechar()}>
       <SheetContent
         side="right"
         className="w-full sm:w-[600px] h-full overflow-y-auto p-0 flex flex-col"
@@ -332,7 +337,7 @@ export default function UsuarioEditModal({
                 />
                 <p className="text-xs text-slate-500 mt-1">
                   {usuario
-                    ? "O e-mail é o login. Para trocar, remova este usuário e cadastre com o e-mail certo."
+                    ? "O e-mail é o login. Para trocar, remova este usuário, cadastre com o e-mail certo e escolha a pessoa de novo como responsável nos projetos e nas oportunidades."
                     : "O e-mail é o login: cada pessoa precisa do próprio."}
                 </p>
               </div>
@@ -399,6 +404,10 @@ export default function UsuarioEditModal({
                   placeholder="(00) 00000-0000"
                   className="mt-1.5"
                 />
+                <p className="text-xs text-slate-500 mt-1">
+                  WhatsApp da própria pessoa, com DDD: é para ele que vai o código de "Esqueci minha
+                  senha".
+                </p>
               </div>
 
               <div>
@@ -626,7 +635,7 @@ export default function UsuarioEditModal({
         </div>
 
         <div className="sticky bottom-0 bg-white border-t p-6 flex-shrink-0 flex justify-end gap-3">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={fechar} disabled={salvando}>
             Cancelar
           </Button>
           <Button

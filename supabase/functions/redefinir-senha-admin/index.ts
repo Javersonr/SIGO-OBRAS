@@ -28,7 +28,7 @@ import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
-import { controlaCredenciais, podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
+import { controlaCredenciais, motivoSemControle, senhaDoAdmin } from "./regras.ts";
 
 interface RedefinirBody {
   alvo_id?: string;
@@ -123,14 +123,13 @@ Deno.serve(
       return fail("Sem permissão para redefinir senha deste usuário", 403);
     }
 
-    // 2b. Alvo com acesso a empresa que o chamador NÃO administra: redefinir
-    //     daria ao chamador a conta do alvo também lá (troca de empresa).
-    //     Só o super admin (suporte SIGO) redefine a senha desse usuário.
+    // 2b. A senha abre TODAS as empresas do alvo: motivoSemControle diz se o
+    //     chamador pode defini-la. Se não, só o super admin (suporte SIGO).
     if (admin.is_super_admin !== true) {
       const [vincAlvo, vincAdmin] = await Promise.all([
         supabase
           .from("usuario_empresa")
-          .select("empresa_id, is_owner")
+          .select("empresa_id, perfil, is_owner")
           .eq("usuario_email", String(alvo.email).toLowerCase())
           .eq("ativo", true)
           .is("deleted_at", null),
@@ -148,28 +147,8 @@ Deno.serve(
         );
         return fail("Erro interno", 500);
       }
-      const administradas = new Set(
-        (vincAdmin.data ?? [])
-          .filter(controlaCredenciais)
-          .map((v: { empresa_id: string }) => v.empresa_id)
-      );
-      const acessoAlheio = (vincAlvo.data ?? []).some(
-        (v: { empresa_id: string }) => !administradas.has(v.empresa_id)
-      );
-      if (acessoAlheio) {
-        return fail("Usuário com acesso a outras empresas: peça ao suporte SIGO", 403);
-      }
-      // Dono só tem a senha redefinida pelo dono da mesma empresa (ou super
-      // admin): senão um Admin tomava a conta do dono.
-      if (
-        !podeRedefinirSenhaDeDono({
-          chamadorSuperAdmin: false,
-          vinculosChamador: vincAdmin.data ?? [],
-          vinculosAlvo: vincAlvo.data ?? [],
-        })
-      ) {
-        return fail("Só o dono da empresa pode redefinir a senha de outro dono", 403);
-      }
+      const motivo = motivoSemControle(vincAdmin.data ?? [], vincAlvo.data ?? []);
+      if (motivo) return fail(motivo, 403);
     }
 
     // 3. Define a senha: usa a que o admin enviou, ou gera aleatória. Nos dois

@@ -72,12 +72,12 @@ export default function AuditLogs() {
       let filtered = auditLogs;
       if (filters.data_inicio || filters.data_fim) {
         filtered = auditLogs.filter((log) =>
-          noPeriodo(log.timestamp, filters.data_inicio, filters.data_fim)
+          noPeriodo(log.created_date, filters.data_inicio, filters.data_fim)
         );
       }
 
-      // Ordenar por timestamp descendente
-      filtered.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      // Mais recentes primeiro
+      filtered.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
       setLogs(filtered);
     } catch (error) {
       console.error("Erro ao carregar logs:", error);
@@ -109,7 +109,7 @@ export default function AuditLogs() {
       ["Data/Hora", "Usuário", "Ação", "Entidade", "Descrição", "Status"].join(","),
       ...logs.map((log) =>
         [
-          format(new Date(log.timestamp), "dd/MM/yyyy HH:mm:ss"),
+          format(new Date(log.created_date), "dd/MM/yyyy HH:mm:ss"),
           log.usuario_email,
           log.tipo_acao,
           log.entidade,
@@ -284,7 +284,7 @@ export default function AuditLogs() {
                   {logs.map((log) => (
                     <TableRow key={log.id} className="text-sm">
                       <TableCell className="whitespace-nowrap">
-                        {format(new Date(log.timestamp), "dd/MM/yyyy HH:mm:ss")}
+                        {format(new Date(log.created_date), "dd/MM/yyyy HH:mm:ss")}
                       </TableCell>
                       <TableCell>{log.usuario_email}</TableCell>
                       <TableCell>

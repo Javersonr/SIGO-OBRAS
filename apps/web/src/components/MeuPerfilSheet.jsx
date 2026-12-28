@@ -44,6 +44,8 @@ export default function MeuPerfilSheet({ open, onOpenChange }) {
     const vinculos = await sigo.entities.UsuarioEmpresa.filter({
       empresa_id: empresaAtiva.id,
       usuario_email: user.email,
+      // quem usava este e-mail antes continua no histórico, inativo
+      ativo: true,
     });
     if (vinculos.length > 0) {
       const vinculo = vinculos[0];

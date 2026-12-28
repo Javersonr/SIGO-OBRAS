@@ -22,11 +22,16 @@ import UsuarioEditModal from "./UsuarioEditModal";
  * Usuários de uma empresa: lista, cadastro, alteração e remoção. Usada em Configurações e na Administração SaaS.
  * Tudo passa pela função gerenciar-usuario: desde a 0115 o navegador só enxerga e altera o próprio cadastro.
  */
-export default function UsuariosTab({ empresa, perfilInicial = "Gestor" }) {
+export default function UsuariosTab({
+  empresa,
+  perfilInicial = "Gestor",
+  mostrarRemovidos = false,
+}) {
   const { user } = useEmpresa();
-  const [usuarios, setUsuarios] = useState([]);
+  const [lista, setLista] = useState([]);
   const [situacao, setSituacao] = useState("Carregando usuários...");
   const [janela, setJanela] = useState({ aberta: false, usuario: null });
+  const usuarios = lista.filter((u) => !u.removido);
 
   const chamar = useCallback(
     async (pedido) => {
@@ -40,10 +45,10 @@ export default function UsuariosTab({ empresa, perfilInicial = "Gestor" }) {
   );
 
   const carregar = useCallback(async () => {
-    const r = await chamar({ acao: "listar" });
-    if (r?.usuarios) setUsuarios(r.usuarios);
+    const r = await chamar({ acao: "listar", removidos: mostrarRemovidos });
+    if (r?.usuarios) setLista(r.usuarios);
     setSituacao(r?.usuarios ? "" : r?.error || "Não foi possível carregar os usuários.");
-  }, [chamar]);
+  }, [chamar, mostrarRemovidos]);
 
   useEffect(() => {
     carregar();
@@ -52,19 +57,19 @@ export default function UsuariosTab({ empresa, perfilInicial = "Gestor" }) {
   const enviar = async (pedido) => {
     const r = await enviarPedidoDeUsuario(chamar, pedido, (pergunta) => window.confirm(pergunta));
     if (!r) return false;
-    if (r.success === false) {
-      toast.error(r.error, { duration: 10000 });
-      return false;
-    }
-    toast.success(r.mensagem, { duration: 10000 });
-    carregar();
-    return true;
+    if (r.success === false) toast.error(r.error, { duration: 10000 });
+    else toast.success(r.mensagem, { duration: 10000 });
+    // também na recusa: o motivo costuma ser a lista estar velha (outro administrador mexeu)
+    await carregar();
+    return r.success !== false;
   };
 
   const salvar = async (form) => {
     const { usuario } = janela;
     const gravou = await enviar(
-      usuario ? { ...form, acao: "atualizar", vinculo_id: usuario.id } : { ...form, acao: "criar" }
+      usuario
+        ? { ...form, acao: "atualizar", vinculo_id: usuario.id, versao: usuario.versao }
+        : { ...form, acao: "criar" }
     );
     if (gravou) setJanela((j) => ({ ...j, aberta: false }));
   };
@@ -161,14 +166,17 @@ export default function UsuariosTab({ empresa, perfilInicial = "Gestor" }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {usuarios.map((u) => (
-                <TableRow key={u.id}>
+              {lista.map((u) => (
+                <TableRow key={u.id} className={u.removido ? "opacity-60" : undefined}>
                   <TableCell className="font-medium">
                     {u.nome_completo || "-"}
+                    {u.removido && (
+                      <div className="text-xs text-red-600 mt-1">Removido: sem acesso</div>
+                    )}
                     {u.perfil === "Cliente" && u.projeto_nome && (
                       <div className="text-xs text-blue-600 mt-1">Projeto: {u.projeto_nome}</div>
                     )}
-                    {u.acesso !== "ok" && (
+                    {!u.removido && u.acesso !== "ok" && (
                       <div className="text-xs text-amber-700 mt-1">
                         {u.acesso === "sem_senha"
                           ? "Sem senha: ainda não consegue entrar"
@@ -205,28 +213,30 @@ export default function UsuariosTab({ empresa, perfilInicial = "Gestor" }) {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="flex gap-2" title={u.protegido || undefined}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Editar usuário"
-                        disabled={!!u.protegido}
-                        onClick={() => setJanela({ aberta: true, usuario: u })}
-                      >
-                        <Edit className="w-4 h-4" />
-                      </Button>
-                      {u.usuario_email !== user?.email && (
+                    {!u.removido && (
+                      <div className="flex gap-2" title={u.protegido || undefined}>
                         <Button
                           variant="ghost"
                           size="icon"
-                          aria-label="Remover usuário"
+                          aria-label="Editar usuário"
                           disabled={!!u.protegido}
-                          onClick={() => remover(u)}
+                          onClick={() => setJanela({ aberta: true, usuario: u })}
                         >
-                          <Trash2 className="w-4 h-4 text-red-500" />
+                          <Edit className="w-4 h-4" />
                         </Button>
-                      )}
-                    </div>
+                        {u.usuario_email !== user?.email && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Remover usuário"
+                            disabled={!!u.protegido}
+                            onClick={() => remover(u)}
+                          >
+                            <Trash2 className="w-4 h-4 text-red-500" />
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

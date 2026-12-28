@@ -6,19 +6,19 @@
  *      vínculo ativo, ou super admin. É a definição do banco (`usuario_eh_administrador`: o dono com outro perfil
  *      não conta);
  *   2. quem controla a CREDENCIAL de alguém (`podeDefinirCredencial`): a mesma regra do redefinir-senha-admin.
- *      Vale para a senha e também para o TELEFONE do vínculo, porque o recuperar-senha manda o código para ele:
- *      quem troca o telefone de uma pessoa consegue entrar como ela, em todas as empresas dela.
+ *      Vale para a senha, para o TELEFONE do vínculo (o recuperar-senha manda o código para ele: quem troca o telefone
+ *      de uma pessoa entra como ela, em todas as empresas dela) e para LIGAR a uma empresa quem já entra em outra: a
+ *      senha é a mesma nas duas, então quem a conhece ou recupera lá entraria aqui.
  *
  * Um e-mail é de UMA pessoa (dono, 28/12): a conta e a senha são do e-mail, não do cadastro na empresa. Cadastrar
  * outra pessoa com um e-mail em uso daria a ela a conta de quem já o usa, então é recusado. O e-mail de quem saiu
  * pode passar para outra pessoa, com senha nova e depois de o administrador confirmar (`planejarCadastro`).
  */
 import { lerPermissoes } from "../_shared/conector/acesso.ts";
-import { PERFIL_CLIENTE, PERFIS_ADMINISTRADOR } from "../_shared/perfis.ts";
+import { PERFIL_CLIENTE, PERFIL_HOLDING, PERFIS_ADMINISTRADOR } from "../_shared/perfis.ts";
 import { motivoSenhaFraca } from "../_shared/politica-senha.ts";
-import { controlaCredenciais } from "../redefinir-senha-admin/regras.ts";
+import { motivoSemControle } from "../redefinir-senha-admin/regras.ts";
 
-const PERFIL_HOLDING = "Admin Holding";
 /** Perfis que o administrador da empresa concede. "Admin Holding" alcança o grupo: só o super admin. */
 const PERFIS_DA_EMPRESA = ["Admin", "Gestor", "Compras", "Estoque", "Financeiro", PERFIL_CLIENTE];
 
@@ -96,6 +96,7 @@ export function limparTexto(v: unknown, max: number): string {
 }
 
 const soDigitos = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+export const telefoneComDdd = (v: unknown) => soDigitos(v).length >= 10;
 export const mesmoTelefone = (a: unknown, b: unknown) => soDigitos(a) === soDigitos(b);
 
 const LIGACOES = new Set(["de", "da", "do", "das", "dos", "e"]);
@@ -162,8 +163,10 @@ export function limparPermissoes(v: unknown): Record<string, Record<string, unkn
 
 // ---------------------------------------------------------------- quem pode o quê
 
+export const soAtivos = (vinculos: Vinculo[]) => vinculos.filter((v) => v.ativo === true);
+
 const vinculosEm = (c: Chamador, empresaId: string) =>
-  c.vinculos.filter((v) => v.ativo === true && v.empresa_id === empresaId);
+  soAtivos(c.vinculos).filter((v) => v.empresa_id === empresaId);
 
 export const administraEmpresa = (c: Chamador, empresaId: string) =>
   c.superAdmin === true ||
@@ -172,16 +175,10 @@ export const administraEmpresa = (c: Chamador, empresaId: string) =>
 const ehDono = (c: Chamador, empresaId: string) =>
   vinculosEm(c, empresaId).some((v) => v.is_owner === true);
 
-const controlaSenhasDe = (c: Chamador, empresaId: string) =>
-  vinculosEm(c, empresaId).some(controlaCredenciais);
-
 /**
  * O chamador pode definir a credencial (senha ou telefone de recuperação) deste e-mail? Mesma regra do
- * redefinir-senha-admin: super admin; ou administrador/dono da empresa de origem da conta e de TODAS as empresas em que
- * a pessoa tem acesso, e dono onde ela for dona. Conta de super admin, só outro super admin.
- *
- * `conta` nula = ainda não existe conta: os vínculos ativos em outra empresa contam do mesmo jeito. Sem isso, o
- * administrador de uma empresa criaria a senha de quem já tem acesso liberado (e nunca entrou) em outra.
+ * redefinir-senha-admin (`motivoSemControle`), em todas as empresas em que a pessoa entra. Quem não entra em nenhuma
+ * não tem o que proteger: a conta não abre nada. Conta de super admin, só outro super admin.
  */
 export function podeDefinirCredencial(p: {
   chamador: Chamador;
@@ -193,14 +190,7 @@ export function podeDefinirCredencial(p: {
   const { chamador, conta } = p;
   if (chamador.superAdmin === true || mesmoEmail(chamador.email, p.email)) return true;
   if (conta?.is_super_admin === true) return false;
-  if (conta && !(conta.empresa_id && controlaSenhasDe(chamador, conta.empresa_id))) return false;
-  return p.vinculos
-    .filter((v) => v.ativo === true)
-    .every(
-      (v) =>
-        controlaSenhasDe(chamador, v.empresa_id) &&
-        (v.is_owner !== true || ehDono(chamador, v.empresa_id))
-    );
+  return motivoSemControle(soAtivos(chamador.vinculos), soAtivos(p.vinculos)) === null;
 }
 
 const SO_SUPER_ADMIN = "Só um super administrador do SIGO altera este usuário.";
@@ -240,14 +230,45 @@ export function conferirPerfil(perfil: unknown, chamador: Chamador, atual: strin
 export interface PlanoDoCadastro {
   /** criar = não há conta; redefinir = conta que ninguém usa, com senha nova; manter = em uso, senha intocada */
   conta: "criar" | "redefinir" | "manter";
-  /** o chamador pode definir senha e telefone deste e-mail */
-  controla: boolean;
   /** o que o administrador precisa confirmar antes de gravar; null = segue direto */
   pergunta: string | null;
 }
 
-export const SEM_SENHA_EM_OUTRA_EMPRESA =
-  "Este e-mail já tem cadastro em outra empresa e ainda não tem senha. Peça ao suporte do SIGO para criar o acesso.";
+/** A mesma frase para todos os casos (pessoa de outra empresa, super admin): não conta de quem é o e-mail. */
+export const USADO_FORA_DAQUI =
+  "Este e-mail já é usado no SIGO fora desta empresa. Cadastre a pessoa com outro e-mail ou peça ao suporte do SIGO para liberar este.";
+
+/**
+ * O token de quem saiu vale até 1 hora (sessoes-auth.ts), e a guarda do banco (0182) volta a aceitá-lo assim que o
+ * e-mail tem cadastro ativo na mesma empresa: uma aba esquecida aberta viraria a pessoa nova, com direito a trocar o
+ * telefone que recupera a senha. O e-mail só muda de pessoa depois disso (com 1 minuto de folga).
+ */
+const ESPERA_DO_TOKEN_MS = 61 * 60_000;
+
+const maisRecentePrimeiro = (vinculos: Vinculo[]) =>
+  [...vinculos].sort((a, b) =>
+    String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? ""))
+  );
+
+/** Cadastros deste e-mail que já foram removidos da empresa, do mais recente para o mais antigo. */
+export const removidosDaqui = (vinculos: Vinculo[], empresaId: string) =>
+  maisRecentePrimeiro(vinculos.filter((v) => v.ativo !== true && v.empresa_id === empresaId));
+
+/**
+ * É a pessoa de antes que voltou? Ela retoma o cadastro (CPF, endereço) e o que assina, sem pergunta nem espera: só o
+ * primeiro nome igual ("Maria" × "Maria Souza"), ou um cadastro sem nome, não prova que é ela.
+ */
+function mesmaPessoaDeVolta(antes: unknown, agora: unknown): boolean {
+  const [a, b] = [palavras(antes), palavras(agora)];
+  return (a.length > 1 && b.length > 1 && mesmaPessoa(antes, agora)) || a.join(" ") === b.join(" ");
+}
+
+/**
+ * O cadastro removido que volta a valer quando a mesma pessoa é cadastrada de novo: as oportunidades dela apontam para
+ * o id dele, e o que ela preencheu em Meu Perfil está ali.
+ */
+export const cadastroDeAntes = (removidos: Vinculo[], nome: string): Vinculo | null =>
+  removidos.find((v) => mesmaPessoaDeVolta(v.nome_completo, nome)) ?? null;
 
 function recusaJaCadastrado(nomeAtual: string, nomeNovo: string, temConta: boolean): Recusa {
   const quem = nomeAtual || "Este usuário";
@@ -262,8 +283,8 @@ function recusaJaCadastrado(nomeAtual: string, nomeNovo: string, temConta: boole
 /**
  * Situação do e-mail na hora de cadastrar.
  *
- * Conta que ninguém usa (nenhum vínculo ativo em empresa nenhuma) ganha a senha nova: aproveitar a antiga devolveria
- * o acesso a quem a conhecia. Só quem controla a credencial faz isso; os outros só vinculam.
+ * Conta que ninguém usa (nenhum vínculo ativo em empresa nenhuma) ganha SEMPRE a senha nova, venha de onde vier:
+ * aproveitar a antiga abriria esta empresa a quem a conhece (quem saiu, ou quem criou a conta em outra empresa).
  */
 export function planejarCadastro(p: {
   chamador: Chamador;
@@ -273,60 +294,66 @@ export function planejarCadastro(p: {
   conta: Conta | null;
   /** vínculos do e-mail em todas as empresas, ativos ou não */
   vinculos: Vinculo[];
+  agora?: number;
 }): PlanoDoCadastro {
-  const { chamador, conta, nome, vinculos } = p;
-  const ativos = vinculos.filter((v) => v.ativo === true);
+  const { chamador, conta, nome } = p;
+  const ativos = soAtivos(p.vinculos);
   const aqui = ativos.find((v) => v.empresa_id === p.empresaId);
   if (aqui) throw recusaJaCadastrado(limparTexto(aqui.nome_completo, 120), nome, !!conta);
-  if (conta?.is_super_admin === true && !chamador.superAdmin) {
-    throw new Recusa("PROTEGIDO", SO_SUPER_ADMIN, 403);
+  if (!podeDefinirCredencial(p)) throw new Recusa("OUTRA_EMPRESA", USADO_FORA_DAQUI, 403);
+  if (!conta) return { conta: "criar", pergunta: null };
+
+  const avisos: string[] = [];
+  if (conta.ativo !== true) {
+    if (!chamador.superAdmin || conta.is_super_admin === true) {
+      throw new Recusa(
+        "CONTA_DESATIVADA",
+        "Este e-mail tem uma conta desativada. Peça ao suporte do SIGO para reativar.",
+        409
+      );
+    }
+    avisos.push(
+      "Este e-mail tem uma conta desativada. Se continuar, ela volta a funcionar com a senha que você definiu agora."
+    );
+  } else if (ativos.length || conta.is_super_admin === true) {
+    const deQuem = limparTexto(
+      maisRecentePrimeiro(ativos)[0]?.nome_completo || conta.nome_completo,
+      120
+    );
+    if (mesmaPessoa(deQuem, nome)) return { conta: "manter", pergunta: null };
+    return {
+      conta: "manter",
+      pergunta: `Este e-mail já é usado no SIGO por ${deQuem}. Se for a mesma pessoa, continue: ela entra com a senha que já usa. Se for outra pessoa, cancele e use o e-mail dela.`,
+    };
   }
-  if (conta && conta.ativo !== true) {
-    throw new Recusa(
-      "CONTA_DESATIVADA",
-      "Este e-mail tem uma conta desativada. Peça ao suporte do SIGO para reativar.",
-      409
+
+  // de quem era o e-mail em OUTRA empresa não é da conta desta
+  const [ultimo] = removidosDaqui(p.vinculos, p.empresaId);
+  if (ultimo && !mesmaPessoaDeVolta(ultimo.nome_completo, nome)) {
+    const nomeDeAntes = limparTexto(ultimo.nome_completo, 120);
+    const deQuem = nomeDeAntes || "outra pessoa";
+    const seForEla =
+      nomeDeAntes && mesmaPessoa(nomeDeAntes, nome)
+        ? ` Se for a mesma pessoa, escreva o nome como estava antes: ${nomeDeAntes}.`
+        : "";
+    const livre = Math.ceil((Date.parse(ultimo.updated_at ?? "") + ESPERA_DO_TOKEN_MS) / 60_000);
+    if (livre * 60_000 > (p.agora ?? Date.now())) {
+      const hora = new Date(livre * 60_000).toLocaleTimeString("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      throw new Recusa(
+        "AGUARDE",
+        `O acesso de ${deQuem} foi retirado há menos de uma hora, e um aparelho em que essa pessoa entrou ainda pode estar aberto. Por segurança, este e-mail só passa para ${nome} depois das ${hora}. Se tiver pressa, use outro e-mail.${seForEla}`,
+        409
+      );
+    }
+    avisos.push(
+      `Este e-mail era de ${deQuem}, que não tem mais acesso. Se continuar, o login passa para ${nome}: a senha antiga deixa de valer, vale a que você definiu agora, e ${nome} fica com o que está neste e-mail: as conversas, os avisos e as obras e contas em que ele é o responsável. Para não misturar, use um e-mail só de ${nome}.${seForEla}`
     );
   }
-
-  const controla = podeDefinirCredencial(p);
-  if (!conta) {
-    if (!controla) throw new Recusa("OUTRA_EMPRESA", SEM_SENHA_EM_OUTRA_EMPRESA, 403);
-    return { conta: "criar", controla, pergunta: null };
-  }
-
-  const semUso = !ativos.length && conta.is_super_admin !== true;
-  const acao = semUso && controla ? "redefinir" : "manter";
-  // quem usa (ou usou por último) este e-mail
-  const [ultimo] = [...(ativos.length ? ativos : vinculos)].sort((a, b) =>
-    String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? ""))
-  );
-  const deQuem = limparTexto(ultimo?.nome_completo || conta.nome_completo, 120);
-  const mesma = mesmaPessoa(deQuem, nome);
-  // conta que o chamador não controla: quem a criou em outra empresa pode conhecer a senha, mesmo com o nome certo
-  if (mesma && acao === "manter" && !controla) {
-    return {
-      conta: acao,
-      controla,
-      pergunta:
-        "Este e-mail já tem conta no SIGO em outra empresa. Confirme com a pessoa que a conta é dela: se continuar, ela entra aqui com a senha que já usa lá.",
-    };
-  }
-  if (mesma) return { conta: acao, controla, pergunta: null };
-  if (acao === "redefinir") {
-    return {
-      conta: acao,
-      controla,
-      pergunta: `Este e-mail era de ${deQuem}, que não tem mais acesso. Se continuar, o login passa para ${nome}: a senha antiga deixa de valer e vale a que você definiu agora.`,
-    };
-  }
-  // o nome só aparece para quem administra a empresa onde a pessoa está
-  const conhece = !!ultimo && administraEmpresa(chamador, ultimo.empresa_id);
-  return {
-    conta: acao,
-    controla,
-    pergunta: `Este e-mail já é usado no SIGO ${conhece ? `por ${deQuem}` : "com outro nome"}. Se for a mesma pessoa, continue: ela entra com a senha que já usa. Se for outra pessoa, cancele e use o e-mail dela.`,
-  };
+  return { conta: "redefinir", pergunta: avisos.join(" ") || null };
 }
 
 /** Trocar o nome para o de outra pessoa entregaria a ela o login de quem já o usa. null = não há o que perguntar. */
@@ -341,6 +368,9 @@ export function perguntaDaTrocaDeNome(antes: unknown, depois: string): string | 
 export function linhaDaLista(chamador: Chamador, vinculo: Vinculo, conta: Conta | null) {
   return {
     id: vinculo.id,
+    /** volta com o "atualizar": se o cadastro mudou depois que a lista abriu, a alteração é recusada */
+    versao: vinculo.updated_at,
+    removido: vinculo.ativo !== true,
     usuario_email: vinculo.usuario_email,
     nome_completo: vinculo.nome_completo ?? "",
     telefone: vinculo.telefone ?? "",

@@ -9,8 +9,11 @@
 
 export const PERFIL_CLIENTE = "Cliente";
 
+/** Administrador que também enxerga as outras empresas do grupo. */
+export const PERFIL_HOLDING = "Admin Holding";
+
 /** Perfis que administram a empresa: os mesmos do `usuario_eh_administrador` do banco. */
-export const PERFIS_ADMINISTRADOR = ["Admin", "Admin Holding"];
+export const PERFIS_ADMINISTRADOR = ["Admin", PERFIL_HOLDING];
 
 export function ehPerfilCliente(perfil: unknown): boolean {
   return perfil === PERFIL_CLIENTE;
