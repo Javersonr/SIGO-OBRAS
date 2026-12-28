@@ -5,7 +5,13 @@ import { sigo } from "@/api/sigoClient";
 import SolicitarEntregaCaminhaoModal from "@/components/seguranca/SolicitarEntregaCaminhaoModal";
 import { useConfirmar } from "@/components/shared/ConfirmarDialog";
 import { Button } from "@/components/ui/button";
-import { lugarDaFalta, oQueTem, quemFazOQue, situacaoDoCaminhao } from "@/lib/caminhoes/cadastro";
+import {
+  faltasEmOrdem,
+  lugarDaFalta,
+  oQueTem,
+  quemFazOQue,
+  situacaoDoCaminhao,
+} from "@/lib/caminhoes/cadastro";
 import { lerCadastro } from "@/lib/caminhoes/dados";
 import { etiqueta, nomeDaEtiqueta } from "@/lib/caminhoes/etiqueta";
 import { formatarDataBR } from "@/lib/financeiro-utils";
@@ -41,7 +47,7 @@ function Faltas({ cadastro, irPara }) {
   return (
     <Secao nome="faltas" titulo={config.ativo ? "Falta completar" : "Falta para ligar"}>
       <ul className="space-y-2">
-        {faltas.map((falta, i) => {
+        {faltasEmOrdem(cadastro).map((falta, i) => {
           const { grave, texto } = falta;
           const { dica, ...destino } = edita ? lugarDaFalta(falta, cadastro) : {};
           return (

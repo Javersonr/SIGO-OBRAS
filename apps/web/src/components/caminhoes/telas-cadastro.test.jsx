@@ -275,7 +275,7 @@ describe("Cadastro", () => {
     expect(html).not.toMatch(/<(input|textarea|select)\b/);
     expect(nomes(html)).toEqual(["Ver as ferramentas"]);
     for (const t of [
-      "Caminhão 1: falta o encarregado.",
+      "Caminhão 1: falta escolher o encarregado.",
       "AAA1A11 · Modelo A · 1.010 km",
       "Gil Gestor, (31) 90000-0001",
       "25/12/2026, sexta-feira",
@@ -297,7 +297,7 @@ describe("Cadastro", () => {
     );
     expect(texto(html)).toContain(
       "Falta para ligar Impede ligar Escolha o gestor que decide, com telefone. Resolver " +
-        "Pode esperar Caminhão 1: falta o encarregado. Resolver"
+        "Pode esperar Caminhão 1: falta escolher o encarregado. As vistorias funcionam sem isto. Resolver"
     );
     expect(texto(html)).toContain("Para ligar, falta: Escolha o gestor que decide, com telefone.");
     expect(botao(html, "Ligar o checklist").travado).toBe(true);
@@ -320,10 +320,30 @@ describe("Cadastro", () => {
       "Sem CPF certo no cadastro de funcionários: Novato. Escreva o CPF na aba Funcionários."
     );
     expect(texto(html)).toContain(
-      "Pode esperar Caminhão 1: o encarregado está sem telefone. " +
+      "Pode esperar 2 ferramentas estão sem foto. Resolver " +
+        "Pode esperar Caminhão 1: o encarregado está sem telefone. " +
         "Escreva o telefone dele na aba Funcionários. " +
-        "Pode esperar Uma falta nova. " +
-        "Pode esperar 2 ferramentas estão sem foto. Resolver"
+        "Pode esperar Uma falta nova."
+    );
+  });
+
+  it("ninguém marcado em três caminhões: as ferramentas vêm antes, e quem usa é um aviso só", () => {
+    const caminhoes = ["c1", "c2", "c3"].map((id, i) => ({
+      ...CAMINHAO,
+      id,
+      pessoas: [],
+      ficha: { ...FICHA, caminhao_id: id, apelido: `Caminhão ${i + 1}` },
+    }));
+    const faltas = [
+      ...["sem_dirige", "sem_opera", "sem_encarregado"].flatMap((tipo) =>
+        caminhoes.map((c) => falta(tipo, `${c.ficha.apelido}: falta.`, false, c.id))
+      ),
+      falta("ferramenta_sem_foto", "117 ferramentas estão sem foto."),
+    ];
+    expect(texto(abrir(cadastro({ caminhoes, faltas })))).toContain(
+      "Falta completar Pode esperar 117 ferramentas estão sem foto. Resolver " +
+        "Pode esperar Falta escolher quem usa: Caminhão 1, Caminhão 2 e Caminhão 3. " +
+        "Motorista, operador e encarregado. As vistorias funcionam sem isto. Resolver Caminhões"
     );
   });
 

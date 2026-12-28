@@ -3,6 +3,7 @@ import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   duracao,
+  faltasEmOrdem,
   fichaParaSalvar,
   lugarDaFalta,
   mapaDePessoas,
@@ -237,9 +238,6 @@ describe("onde se resolve cada falta", () => {
     ["sem_caminhao", { ir: "caminhoes" }],
     ["sem_gestor", { ir: "gestor" }],
     ["sem_substituto", { ir: "gestor" }],
-    ["sem_dirige", { ir: "pessoas", id: "c1" }],
-    ["sem_opera", { ir: "pessoas", id: "c1" }],
-    ["sem_encarregado", { ir: "pessoas", id: "c1" }],
     ["encarregado_sem_telefone", { dica: "Escreva o telefone dele na aba Funcionários." }],
     ["sem_placa", { ir: "editar", id: "c1" }],
     ["sem_cpf", { dica: "Escreva o CPF na aba Funcionários." }],
@@ -254,8 +252,75 @@ describe("onde se resolve cada falta", () => {
   it("toda falta que o banco manda tem lugar; a que a tela ainda não conhece fica só com a frase", () => {
     const tipos = [...funcao("_cam_faltas").matchAll(/select \d+, (?:true|false), '(\w+)'/g)];
     expect(tipos.length).toBeGreaterThan(10);
-    for (const [, tipo] of tipos) expect([tipo, lugar(tipo)]).not.toEqual([tipo, {}]);
+    for (const [, tipo] of tipos) {
+      const [junta] = faltasEmOrdem({ ...cadastro, faltas: [{ tipo, caminhao_id: "c1" }] });
+      expect([tipo, lugarDaFalta(junta, cadastro)]).not.toEqual([tipo, {}]);
+    }
     expect(lugar("uma_nova")).toEqual({});
+  });
+
+  const FUNCIONA = "As vistorias funcionam sem isto.";
+  const tres = ["c1", "c2", "c3"].map((id, i) => ({ id, ficha: { apelido: `Caminhão ${i + 1}` } }));
+  const sem = (tipo, caminhao_id = null, grave = false) => ({
+    tipo,
+    caminhao_id,
+    grave,
+    texto: `${tipo} ${caminhao_id ?? ""}`.trim(),
+  });
+
+  it("motorista, operador e encarregado não ficam na frente das ferramentas: um aviso só, no fim", () => {
+    const faltas = [
+      sem("sem_gestor", null, true),
+      sem("sem_substituto"),
+      ...["c1", "c2", "c3"].flatMap((id) => [sem("sem_dirige", id), sem("sem_opera", id)]),
+      sem("sem_encarregado", "c1"),
+      sem("sem_placa", "c2"),
+      sem("sem_celular", "c1"),
+      sem("sem_eletricista"),
+      sem("ferramenta_sem_foto"),
+    ];
+    const juntas = faltasEmOrdem({ faltas, caminhoes: tres });
+    expect(juntas.map((f) => f.texto)).toEqual([
+      "sem_gestor", // o que impede ligar
+      "sem_placa c2", // sem isto o caminhão, ou a pessoa, não abre no celular
+      "sem_eletricista",
+      "ferramenta_sem_foto",
+      "sem_substituto",
+      "sem_celular c1",
+      "Falta escolher quem usa: Caminhão 1, Caminhão 2 e Caminhão 3.",
+    ]);
+    const ultima = juntas.at(-1);
+    expect(ultima.grave).toBe(false);
+    expect(lugarDaFalta(ultima, { caminhoes: tres })).toEqual({
+      ir: "caminhoes",
+      dica: `Motorista, operador e encarregado. ${FUNCIONA}`,
+    });
+  });
+
+  it("de um caminhão só, diz o que falta nele e abre Quem usa", () => {
+    const uma = (...tipos) => {
+      const faltas = tipos.map((tipo) => sem(tipo, "c2"));
+      const [junta, ...resto] = faltasEmOrdem({ faltas, caminhoes: tres });
+      expect(resto).toEqual([]);
+      expect(lugarDaFalta(junta, { caminhoes: tres })).toEqual({
+        ir: "pessoas",
+        id: "c2",
+        dica: FUNCIONA,
+      });
+      return junta.texto;
+    };
+    expect(uma("sem_encarregado")).toBe("Caminhão 2: falta escolher o encarregado.");
+    expect(uma("sem_dirige", "sem_opera")).toBe(
+      "Caminhão 2: falta escolher o motorista e o operador."
+    );
+    expect(uma("sem_dirige", "sem_opera", "sem_encarregado")).toBe(
+      "Caminhão 2: falta escolher o motorista, o operador e o encarregado."
+    );
+  });
+
+  it("sem falta de quem usa, não inventa aviso", () => {
+    expect(faltasEmOrdem({ faltas: [], caminhoes: tres })).toEqual([]);
+    expect(faltasEmOrdem({ faltas: [sem("sem_gestor")], caminhoes: [] })).toHaveLength(1);
   });
 
   it("com mais de um caminhão no checklist, diz onde marcar o eletricista", () => {

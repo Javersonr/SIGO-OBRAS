@@ -105,7 +105,47 @@ export const quemFazOQue = ({ ficha, pessoas }) =>
     return [[PODE_FALTAR[papel] ?? nome, nomes.join(", ") || null]];
   });
 
-/** Onde se resolve cada falta, pelo `tipo` que a _cam_faltas (0196) manda: { ir, id }, com ou sem uma dica. */
+const QUEM_USA = {
+  sem_dirige: "o motorista",
+  sem_opera: "o operador",
+  sem_encarregado: "o encarregado",
+};
+const PRIMEIRO = {
+  sem_placa: 1, // sem isto o caminhão, ou a pessoa, não abre no celular
+  sem_cpf: 1,
+  sem_ferramentas: 2,
+  sem_eletricista: 2,
+  ferramenta_sem_foto: 2,
+};
+const emLista = (nomes) =>
+  nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : nomes[0];
+
+/** Os caminhões sem motorista, operador ou encarregado viram uma falta só. */
+function quemUsa(faltas, caminhoes) {
+  const ids = [...new Set(faltas.map((f) => f.caminhao_id))];
+  if (!ids.length) return [];
+  const nomes = caminhoes.filter((c) => ids.includes(c.id)).map((c) => c.ficha.apelido);
+  const texto =
+    ids.length > 1
+      ? `Falta escolher quem usa: ${emLista(nomes)}.`
+      : `${nomes[0]}: falta escolher ${emLista(faltas.map((f) => QUEM_USA[f.tipo]))}.`;
+  return [{ tipo: "quem_usa", grave: false, caminhao_id: ids.length > 1 ? null : ids[0], texto }];
+}
+
+/**
+ * As faltas da _cam_faltas (0196) na ordem de resolver: o que impede ligar, o que não abre no celular, as ferramentas e o
+ * resto. Quem usa cada caminhão vai por último e num aviso só, porque as vistorias funcionam sem isso.
+ */
+export function faltasEmOrdem({ faltas, caminhoes }) {
+  const vez = (f) => (f.grave ? 0 : (PRIMEIRO[f.tipo] ?? 3));
+  const outras = faltas.filter((f) => !QUEM_USA[f.tipo]).sort((a, b) => vez(a) - vez(b));
+  const daEquipe = faltas.filter((f) => QUEM_USA[f.tipo]);
+  return [...outras, ...quemUsa(daEquipe, caminhoes)];
+}
+
+const SEM_ISTO = "As vistorias funcionam sem isto.";
+
+/** Onde se resolve cada falta da `faltasEmOrdem`, pelo `tipo`: { ir, id }, com ou sem uma dica. */
 export function lugarDaFalta({ tipo, caminhao_id: id }, cadastro) {
   switch (tipo) {
     case "sem_caminhao":
@@ -113,10 +153,10 @@ export function lugarDaFalta({ tipo, caminhao_id: id }, cadastro) {
     case "sem_gestor":
     case "sem_substituto":
       return { ir: "gestor" };
-    case "sem_dirige":
-    case "sem_opera":
-    case "sem_encarregado":
-      return { ir: "pessoas", id };
+    case "quem_usa":
+      return id
+        ? { ir: "pessoas", id, dica: SEM_ISTO }
+        : { ir: "caminhoes", dica: `Motorista, operador e encarregado. ${SEM_ISTO}` };
     case "encarregado_sem_telefone":
       return { dica: "Escreva o telefone dele na aba Funcionários." };
     case "sem_placa":
