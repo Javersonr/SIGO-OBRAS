@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import AprovacaoConfigTab from "@/components/configuracoes/AprovacaoConfigTab";
-import UsuarioEditModal from "@/components/configuracoes/UsuarioEditModal";
 import FuncoesTab from "@/components/configuracoes/FuncoesTab";
 import KitsTab from "@/components/configuracoes/KitsTab";
 import ClientesTab from "@/components/configuracoes/ClientesTab";
@@ -35,11 +34,22 @@ import { useBulkOperations } from "@/components/configuracoes/useBulkOperations"
 import ConfiguracaoNotificacoes from "@/components/notificacoes/ConfiguracaoNotificacoes";
 import CaminhoesConfigTab from "@/components/configuracoes/CaminhoesConfigTab";
 import FluxosTab from "@/components/configuracoes/FluxosTab";
+import { ehAdministrador } from "@/lib/compras-aprovacao";
 import { hojeLocalISO } from "@/lib/data-calendario";
 
 export default function Configuracoes() {
-  const { empresaAtiva, perfil, user, reloadEmpresaAtiva, empresas, setEmpresaAtiva } =
-    useEmpresa();
+  const {
+    empresaAtiva,
+    perfil,
+    user,
+    reloadEmpresaAtiva,
+    empresas,
+    setEmpresaAtiva,
+    isSuperAdmin,
+    vinculo,
+  } = useEmpresa();
+  // O mesmo critério do servidor (gerenciar-usuario)
+  const cuidaDosUsuarios = ehAdministrador({ isSuperAdmin, vinculo });
   const { deleteProgress, deletarTodos, deletarSelecionados } = useBulkOperations();
   const [activeTab, setActiveTab] = useState("notificacoes");
   const [modulosLiberados, setModulosLiberados] = useState({});
@@ -51,11 +61,6 @@ export default function Configuracoes() {
   const [savingEmpresa, setSavingEmpresa] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [buscandoCepEmpresa, setBuscandoCepEmpresa] = useState(false);
-
-  // Usuários
-  const [usuarios, setUsuarios] = useState([]);
-  const [showUserModal, setShowUserModal] = useState(false);
-  const [selectedUser, setSelectedUser] = useState(null);
 
   // Categorias Financeiras
   const [categorias, setCategorias] = useState([]);
@@ -154,46 +159,39 @@ export default function Configuracoes() {
       tema_cores: empresaAtiva.tema_cores,
     });
 
-    // Batch 1: Fetch usuarios
-    const vinculos = await sigo.entities.UsuarioEmpresa.filter({
-      empresa_id: empresaAtiva.id,
-      ativo: true,
-    });
-    await new Promise((resolve) => setTimeout(resolve, 150));
-
-    // Batch 2: Fetch categorias financeiras
+    // Batch 1: Fetch categorias financeiras
     const cats = await sigo.entities.CategoriaFinanceira.filter({ empresa_id: empresaAtiva.id });
     await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Batch 3: Fetch clientes
+    // Batch 2: Fetch clientes
     const clientesList = await sigo.entities.Cliente.filter({
       empresa_id: empresaAtiva.id,
       ativo: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Batch 4: Fetch fornecedores
+    // Batch 3: Fetch fornecedores
     const fornecedoresList = await sigo.entities.Fornecedor.filter({
       empresa_id: empresaAtiva.id,
       ativo: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Batch 5: Fetch materiais
+    // Batch 4: Fetch materiais
     const materiaisList = await sigo.entities.Material.filter({
       empresa_id: empresaAtiva.id,
       ativo: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Batch 6: Fetch mão de obra
+    // Batch 5: Fetch mão de obra
     const maoDeObraList = await sigo.entities.MaoDeObra.filter({
       empresa_id: empresaAtiva.id,
       ativo: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
 
-    // Batch 7: Fetch categorias
+    // Batch 6: Fetch categorias
     const catsMaterial = await sigo.entities.CategoriaMaterial.filter({
       empresa_id: empresaAtiva.id,
       ativo: true,
@@ -209,7 +207,6 @@ export default function Configuracoes() {
       ativo: true,
     });
 
-    setUsuarios(vinculos);
     setCategorias(cats);
     setClientes(clientesList);
     setFornecedores(fornecedoresList);
@@ -342,81 +339,6 @@ export default function Configuracoes() {
       });
     } finally {
       setBuscandoCepEmpresa(false);
-    }
-  };
-
-  // Usuários handlers
-  const handleSaveUser = async (formData) => {
-    if (!formData.email) return;
-
-    // Validar se Cliente tem projeto vinculado
-    if (formData.perfil === "Cliente" && !formData.projeto_id) {
-      toast.error("❌ Selecione um projeto para vincular ao cliente");
-      return;
-    }
-
-    try {
-      const permissoes = formData.perfil === "Admin" ? {} : formData.permissoes || {};
-
-      const userData = {
-        nome_completo: formData.nome_completo,
-        telefone: formData.telefone,
-        perfil: formData.perfil,
-        permissoes: JSON.stringify(permissoes),
-        projeto_id: formData.perfil === "Cliente" ? formData.projeto_id : null,
-        projeto_nome: formData.perfil === "Cliente" ? formData.projeto_nome : null,
-        ativo: true,
-      };
-
-      if (selectedUser) {
-        await sigo.entities.UsuarioEmpresa.update(selectedUser.id, userData);
-        toast.success("✅ Usuário atualizado com sucesso");
-      } else {
-        // Criar novo usuário direto (já vinculado à empresa)
-        await sigo.entities.UsuarioEmpresa.create({
-          usuario_email: formData.email,
-          empresa_id: empresaAtiva.id,
-          ...userData,
-        });
-        toast.success("✅ Usuário criado com sucesso!");
-      }
-      setShowUserModal(false);
-      setSelectedUser(null);
-      loadData();
-    } catch (error) {
-      console.error("Erro:", error);
-      toast.error("❌ Erro ao processar: " + error.message);
-    }
-  };
-
-  const handleDeleteUser = async (vinculo) => {
-    if (!confirm("Remover este usuário da empresa?")) return;
-    await sigo.entities.UsuarioEmpresa.update(vinculo.id, { ativo: false });
-    loadData();
-  };
-
-  const [enviandoReset, setEnviandoReset] = useState(null);
-  const [linkResetModal, setLinkResetModal] = useState(null); // { nome, link, email }
-
-  const handleGerarLinkReset = async (usuario) => {
-    setEnviandoReset(usuario.id);
-    try {
-      const response = await sigo.functions.invoke("enviarResetSenhaAdmin", {
-        usuario_email: usuario.usuario_email,
-      });
-      if (response.data.success) {
-        setLinkResetModal({
-          nome: response.data.nome || usuario.nome_completo || usuario.usuario_email,
-          link: response.data.link,
-          email: usuario.usuario_email,
-        });
-      } else {
-        toast.error("❌ " + (response.data.error || "Erro ao gerar link"));
-      }
-    } catch (error) {
-      toast.error("❌ Erro: " + error.message);
-    } finally {
-      setEnviandoReset(null);
     }
   };
 
@@ -1038,17 +960,23 @@ export default function Configuracoes() {
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <div className="overflow-x-auto pb-1 -mx-1 px-1">
           <TabsList className="bg-slate-100 flex w-max min-w-full">
+            {cuidaDosUsuarios && (
+              <TabsTrigger value="notificacoes" className="whitespace-nowrap text-xs sm:text-sm">
+                Notificações
+              </TabsTrigger>
+            )}
+            {perfil === "Admin" && (
+              <TabsTrigger value="empresa" className="whitespace-nowrap text-xs sm:text-sm">
+                Empresa
+              </TabsTrigger>
+            )}
+            {cuidaDosUsuarios && (
+              <TabsTrigger value="usuarios" className="whitespace-nowrap text-xs sm:text-sm">
+                Usuários
+              </TabsTrigger>
+            )}
             {perfil === "Admin" && (
               <>
-                <TabsTrigger value="notificacoes" className="whitespace-nowrap text-xs sm:text-sm">
-                  Notificações
-                </TabsTrigger>
-                <TabsTrigger value="empresa" className="whitespace-nowrap text-xs sm:text-sm">
-                  Empresa
-                </TabsTrigger>
-                <TabsTrigger value="usuarios" className="whitespace-nowrap text-xs sm:text-sm">
-                  Usuários
-                </TabsTrigger>
                 {(modulosLiberados["Oportunidades"] || modulosLiberados["Projetos"]) && (
                   <TabsTrigger value="clientes" className="whitespace-nowrap text-xs sm:text-sm">
                     Clientes
@@ -1125,15 +1053,7 @@ export default function Configuracoes() {
 
         {/* Usuários */}
         <TabsContent value="usuarios">
-          <UsuariosTab
-            usuarios={usuarios}
-            user={user}
-            enviandoReset={enviandoReset}
-            setSelectedUser={setSelectedUser}
-            setShowUserModal={setShowUserModal}
-            handleDeleteUser={handleDeleteUser}
-            handleGerarLinkReset={handleGerarLinkReset}
-          />
+          {empresaAtiva && <UsuariosTab key={empresaAtiva.id} empresa={empresaAtiva} />}
         </TabsContent>
 
         {/* Aprovações */}
@@ -1277,15 +1197,6 @@ export default function Configuracoes() {
         </TabsContent>
       </Tabs>
 
-      {/* Modal Usuário */}
-      <UsuarioEditModal
-        open={showUserModal}
-        onOpenChange={setShowUserModal}
-        usuario={selectedUser}
-        onSave={handleSaveUser}
-        empresaAtiva={empresaAtiva}
-      />
-
       {/* Modais de Material/MaoDeObra movidos para componentes externos */}
 
       {/* Modal Categoria */}
@@ -1394,59 +1305,6 @@ export default function Configuracoes() {
         itemId={catalogItemId}
         tipo={catalogItemTipo}
       />
-
-      {/* Modal Link Reset Senha */}
-      {linkResetModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-md">
-            <div className="p-6">
-              <h3 className="text-lg font-semibold text-slate-800 mb-1">
-                Link de Redefinição de Senha
-              </h3>
-              <p className="text-sm text-slate-500 mb-5">
-                Copie o link abaixo ou envie direto pelo WhatsApp para{" "}
-                <strong>{linkResetModal.nome}</strong>.
-              </p>
-
-              <div className="bg-slate-50 rounded-lg p-3 border border-slate-200 mb-4">
-                <p className="text-xs text-slate-400 mb-1">Link (válido por 24h)</p>
-                <p className="text-xs text-slate-700 break-all font-mono">{linkResetModal.link}</p>
-              </div>
-
-              <div className="flex flex-col gap-3">
-                <a
-                  href={`https://wa.me/?text=${encodeURIComponent(`Olá ${linkResetModal.nome}! Acesse o link abaixo para criar sua nova senha no SIGO OBRAS (válido por 24h):\n\n${linkResetModal.link}`)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-2 bg-green-500 hover:bg-green-600 text-white font-semibold py-3 px-4 rounded-lg transition-colors"
-                >
-                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
-                  </svg>
-                  Enviar pelo WhatsApp
-                </a>
-
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(linkResetModal.link);
-                    toast.success("✅ Link copiado!");
-                  }}
-                  className="flex items-center justify-center gap-2 border border-slate-300 text-slate-700 font-medium py-2.5 px-4 rounded-lg hover:bg-slate-50 transition-colors text-sm"
-                >
-                  Copiar Link
-                </button>
-
-                <button
-                  onClick={() => setLinkResetModal(null)}
-                  className="text-sm text-slate-400 hover:text-slate-600 text-center"
-                >
-                  Fechar
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modal Nova Empresa */}
       <Sheet open={showNovaEmpresa} onOpenChange={setShowNovaEmpresa}>

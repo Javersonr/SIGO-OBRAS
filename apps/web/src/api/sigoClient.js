@@ -131,6 +131,8 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   loginCustom: "login-custom",
   alterarSenha: "alterar-senha",
   redefinirSenhaAdmin: "redefinir-senha-admin",
+  // Usuários da empresa: listar, cadastrar (com senha), alterar e remover
+  gerenciarUsuario: "gerenciar-usuario",
   trocarEmpresa: "trocar-empresa",
   // Recuperação de senha por código no WhatsApp
   recuperarSenha: "recuperar-senha",

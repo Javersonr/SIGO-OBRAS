@@ -1,7 +1,7 @@
 // Roda com Node 23.6+ (type stripping):  node --test supabase/functions/redefinir-senha-admin/regras.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
+import { controlaCredenciais, podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
 
 // Dados sintéticos.
 const E1 = "00000000-0000-4000-8000-000000000001";
@@ -33,6 +33,17 @@ test("senhaDoAdmin: senha boa é aceita (sem os espaços das pontas, como antes)
     senha: "Obra2026x",
     provisoria: true,
   });
+});
+
+// ------------------------------------------------------------ controlaCredenciais
+test("controlaCredenciais: Admin, Admin Holding e dono; os outros perfis não", () => {
+  for (const perfil of ["Admin", "Admin Holding"]) {
+    assert.equal(controlaCredenciais({ perfil, is_owner: false }), true, perfil);
+  }
+  assert.equal(controlaCredenciais({ perfil: "Gestor", is_owner: true }), true);
+  for (const perfil of ["Gestor", "Financeiro", "Cliente", null]) {
+    assert.equal(controlaCredenciais({ perfil, is_owner: null }), false, String(perfil));
+  }
 });
 
 // ------------------------------------------------------------ podeRedefinirSenhaDeDono

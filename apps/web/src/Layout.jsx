@@ -658,8 +658,8 @@ export default function Layout({ children, currentPageName }) {
         return false;
       }
 
-      // Itens apenas para admin
-      if (item.adminOnly) return false;
+      // Itens apenas para admin (Configurações). O Admin Holding entra para cuidar dos usuários.
+      if (item.adminOnly) return currentPerfil === "Admin Holding";
 
       // Dashboard, Pendências e Vencimentos sempre visíveis
       if (item.path === "Dashboard") return true;

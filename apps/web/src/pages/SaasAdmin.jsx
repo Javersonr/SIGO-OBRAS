@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
-import { Plus, AlertCircle, Loader2 } from "lucide-react";
+import { Plus, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,7 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import PermissoesTab from "@/components/saas/PermissoesTab";
-import UsuarioEmpresaModal from "@/components/saas/UsuarioEmpresaModal";
+import UsuariosTab from "@/components/configuracoes/UsuariosTab";
 import GruposEmpresariaisTab from "@/components/saas/GruposEmpresariaisTab";
 import ExportacaoDadosTab from "@/components/saas/ExportacaoDadosTab";
 import IntegracoesTab from "@/components/saas/IntegracoesTab";
@@ -78,7 +78,6 @@ export default function SaasAdmin() {
   const [propostas, setPropostas] = useState([]);
   const [boletos, setBoletos] = useState([]);
   const [pagamentos, setPagamentos] = useState([]);
-  const [usuarios, setUsuarios] = useState([]);
   const [superAdmins, setSuperAdmins] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(true);
@@ -90,17 +89,8 @@ export default function SaasAdmin() {
   const [showPropostaModal, setShowPropostaModal] = useState(false);
   const [showBoletoModal, setShowBoletoModal] = useState(false);
   const [showPagamentoModal, setShowPagamentoModal] = useState(false);
-  const [showUsuarioModal, setShowUsuarioModal] = useState(false);
   const [showSuperAdminModal, setShowSuperAdminModal] = useState(false);
   const [showEmpresaDetalheModal, setShowEmpresaDetalheModal] = useState(false);
-  const [showCriarAdminModal, setShowCriarAdminModal] = useState(false);
-  const [criarAdminForm, setCriarAdminForm] = useState({
-    nome_completo: "",
-    email: "",
-    senha: "",
-    confirmar_senha: "",
-  });
-  const [salvandoAdmin, setSalvandoAdmin] = useState(false);
   const [sqlQuery, setSqlQuery] = useState("");
   const [sqlResult, setSqlResult] = useState(null);
 
@@ -109,7 +99,6 @@ export default function SaasAdmin() {
   const [selectedAssinatura, setSelectedAssinatura] = useState(null);
   const [selectedProposta, setSelectedProposta] = useState(null);
   const [selectedBoleto, setSelectedBoleto] = useState(null);
-  const [selectedUsuario, setSelectedUsuario] = useState(null);
   const [duplicandoDados, setDuplicandoDados] = useState(false);
   const [resultadoDuplicacao, setResultadoDuplicacao] = useState(null);
   const [duplicarEmpresaOrigemId, setDuplicarEmpresaOrigemId] = useState("");
@@ -204,7 +193,6 @@ export default function SaasAdmin() {
         propostasList,
         boletosList,
         pagamentosList,
-        usuariosList,
         superAdminsList,
       ] = await Promise.all([
         sigo.entities.Empresa.filter({ ativo: true }),
@@ -213,7 +201,6 @@ export default function SaasAdmin() {
         sigo.entities.PropostaComercial.filter({}),
         sigo.entities.BoletoBancario.filter({}),
         sigo.entities.Pagamento.filter({}),
-        sigo.entities.UsuarioEmpresa.filter({}),
         sigo.entities.UsuarioCustom?.filter?.({ is_super_admin: true }) || [],
       ]);
 
@@ -223,7 +210,6 @@ export default function SaasAdmin() {
       setPropostas(propostasList);
       setBoletos(boletosList);
       setPagamentos(pagamentosList);
-      setUsuarios(usuariosList);
       setSuperAdmins(superAdminsList);
 
       const assinaturasAtivas = assinaturasList.filter((a) => a.status === "Ativa");
@@ -652,114 +638,10 @@ export default function SaasAdmin() {
     }
   };
 
-  const handleOpenUsuarioModal = (usuario = null) => {
-    setSelectedUsuario(usuario);
-    setShowUsuarioModal(true);
-  };
-
-  const handleSaveUsuario = async (data) => {
-    try {
-      if (selectedEmpresa) {
-        if (selectedUsuario) {
-          await sigo.entities.UsuarioEmpresa.update(selectedUsuario.id, {
-            ...data,
-            empresa_id: selectedEmpresa.id,
-          });
-          toast.success("Usuário atualizado");
-        } else {
-          await sigo.entities.UsuarioEmpresa.create({
-            ...data,
-            empresa_id: selectedEmpresa.id,
-          });
-          toast.success("Usuário criado");
-        }
-      }
-      setShowUsuarioModal(false);
-      loadData();
-    } catch (error) {
-      toast.error("Erro ao salvar usuário");
-    }
-  };
-
   const handleOpenEmpresaDetalheModal = (empresa) => {
     setSelectedEmpresa(empresa);
     setShowEmpresaDetalheModal(true);
   };
-
-  const handleCriarAdmin = async () => {
-    if (!criarAdminForm.nome_completo || !criarAdminForm.email || !criarAdminForm.senha) {
-      toast.error("Preencha todos os campos");
-      return;
-    }
-    if (criarAdminForm.senha !== criarAdminForm.confirmar_senha) {
-      toast.error("As senhas não coincidem");
-      return;
-    }
-    if (criarAdminForm.senha.length < 6) {
-      toast.error("Senha deve ter no mínimo 6 caracteres");
-      return;
-    }
-    setSalvandoAdmin(true);
-    try {
-      // 1. Criar UsuarioEmpresa (vínculo Admin)
-      await sigo.entities.UsuarioEmpresa.create({
-        usuario_email: criarAdminForm.email.toLowerCase().trim(),
-        empresa_id: selectedEmpresa.id,
-        nome_completo: criarAdminForm.nome_completo,
-        perfil: "Admin",
-        ativo: true,
-        is_owner: false,
-      });
-      // 2. Criar UsuarioCustom com senha hash via função
-      const { data } = await sigo.functions.invoke("criarUsuarioComSenha", {
-        usuario_email: criarAdminForm.email.toLowerCase().trim(),
-        nome_completo: criarAdminForm.nome_completo,
-        empresa_id: selectedEmpresa.id,
-        senha: criarAdminForm.senha,
-      });
-      if (data.success || data.usuarioCustomId) {
-        toast.success("Administrador criado com sucesso!");
-        setShowCriarAdminModal(false);
-        setCriarAdminForm({ nome_completo: "", email: "", senha: "", confirmar_senha: "" });
-        loadData();
-      } else {
-        toast.error(data.error || "Erro ao criar usuário");
-      }
-    } catch (error) {
-      toast.error("Erro ao criar administrador");
-      console.error(error);
-    } finally {
-      setSalvandoAdmin(false);
-    }
-  };
-
-  const handleAlterarEmailUsuario = async (usuario, novoEmail) => {
-    try {
-      await sigo.functions.invoke("alterarEmailUsuario", {
-        usuario_email: usuario.usuario_email,
-        novo_email: novoEmail,
-        empresa_id: usuario.empresa_id,
-      });
-      toast.success("Email alterado");
-      loadData();
-    } catch (error) {
-      toast.error("Erro ao alterar email");
-    }
-  };
-
-  const handleToggleUsuario = async (usuario) => {
-    try {
-      await sigo.entities.UsuarioEmpresa.update(usuario.id, {
-        ativo: !usuario.ativo,
-      });
-      toast.success(usuario.ativo ? "Usuário desativado" : "Usuário ativado");
-      loadData();
-    } catch (error) {
-      toast.error("Erro ao atualizar usuário");
-    }
-  };
-
-  const usuariosEmpresaFiltrados = usuarios.filter((u) => u.empresa_id === selectedEmpresa?.id);
 
   const customAuth = sessionStorage.getItem("custom_auth");
   const customAuthData = customAuth ? safeParseJSON(customAuth, null) : null;
@@ -1574,9 +1456,7 @@ export default function SaasAdmin() {
             <Tabs defaultValue="info" className="mt-6">
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="info">Informações</TabsTrigger>
-                <TabsTrigger value="usuarios">
-                  Usuários ({usuariosEmpresaFiltrados.length})
-                </TabsTrigger>
+                <TabsTrigger value="usuarios">Usuários</TabsTrigger>
                 <TabsTrigger value="assinatura">Assinatura</TabsTrigger>
               </TabsList>
 
@@ -1595,50 +1475,8 @@ export default function SaasAdmin() {
                 </div>
               </TabsContent>
 
-              <TabsContent value="usuarios" className="space-y-4 py-4">
-                <div className="flex gap-2">
-                  <Button
-                    onClick={() => {
-                      setCriarAdminForm({
-                        nome_completo: "",
-                        email: "",
-                        senha: "",
-                        confirmar_senha: "",
-                      });
-                      setShowCriarAdminModal(true);
-                    }}
-                    className="bg-amber-500"
-                  >
-                    <Plus className="w-4 h-4 mr-2" /> Criar Admin com Senha
-                  </Button>
-                  <Button onClick={() => handleOpenUsuarioModal()} variant="outline">
-                    <Plus className="w-4 h-4 mr-2" /> Novo Usuário (sem senha)
-                  </Button>
-                </div>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Nome</TableHead>
-                      <TableHead>Email</TableHead>
-                      <TableHead>Perfil</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {usuariosEmpresaFiltrados.map((u) => (
-                      <TableRow key={u.id}>
-                        <TableCell>{u.nome_completo}</TableCell>
-                        <TableCell>{u.usuario_email}</TableCell>
-                        <TableCell>{u.perfil}</TableCell>
-                        <TableCell>
-                          <Badge className={u.ativo ? "bg-green-100" : "bg-red-100"}>
-                            {u.ativo ? "Ativo" : "Inativo"}
-                          </Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              <TabsContent value="usuarios" className="py-4">
+                <UsuariosTab empresa={selectedEmpresa} perfilInicial="Admin" />
               </TabsContent>
 
               <TabsContent value="assinatura">
@@ -1679,89 +1517,6 @@ export default function SaasAdmin() {
           )}
           <div className="flex justify-end gap-3 mt-6">
             <Button onClick={() => setShowEmpresaDetalheModal(false)}>Fechar</Button>
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      {selectedEmpresa && (
-        <UsuarioEmpresaModal
-          open={showUsuarioModal}
-          onOpenChange={setShowUsuarioModal}
-          usuario={selectedUsuario}
-          onSave={handleSaveUsuario}
-          empresaId={selectedEmpresa.id}
-          empresaNome={selectedEmpresa.nome}
-          modulosLiberados={[]}
-        />
-      )}
-
-      {/* Modal Criar Admin com Senha */}
-      <Sheet open={showCriarAdminModal} onOpenChange={setShowCriarAdminModal}>
-        <SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>Criar Administrador</SheetTitle>
-            <p className="text-sm text-slate-500">
-              Empresa: <strong>{selectedEmpresa?.nome}</strong>
-            </p>
-          </SheetHeader>
-          <div className="space-y-4 py-4">
-            <div>
-              <Label>Nome Completo *</Label>
-              <Input
-                value={criarAdminForm.nome_completo}
-                onChange={(e) =>
-                  setCriarAdminForm({ ...criarAdminForm, nome_completo: e.target.value })
-                }
-                placeholder="Nome do administrador"
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label>Email *</Label>
-              <Input
-                type="email"
-                value={criarAdminForm.email}
-                onChange={(e) => setCriarAdminForm({ ...criarAdminForm, email: e.target.value })}
-                placeholder="email@empresa.com"
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label>Senha *</Label>
-              <Input
-                type="password"
-                value={criarAdminForm.senha}
-                onChange={(e) => setCriarAdminForm({ ...criarAdminForm, senha: e.target.value })}
-                placeholder="Mínimo 6 caracteres"
-                className="mt-1.5"
-              />
-            </div>
-            <div>
-              <Label>Confirmar Senha *</Label>
-              <Input
-                type="password"
-                value={criarAdminForm.confirmar_senha}
-                onChange={(e) =>
-                  setCriarAdminForm({ ...criarAdminForm, confirmar_senha: e.target.value })
-                }
-                placeholder="Digite a senha novamente"
-                className="mt-1.5"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end gap-3">
-            <Button variant="outline" onClick={() => setShowCriarAdminModal(false)}>
-              Cancelar
-            </Button>
-            <Button onClick={handleCriarAdmin} disabled={salvandoAdmin} className="bg-amber-500">
-              {salvandoAdmin ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Criando...
-                </>
-              ) : (
-                "Criar Administrador"
-              )}
-            </Button>
           </div>
         </SheetContent>
       </Sheet>

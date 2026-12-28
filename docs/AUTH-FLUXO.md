@@ -21,13 +21,21 @@ Pra **13 empresas atuais**, a abordagem com senha provisória é mais simples, m
 
 ```mermaid
 sequenceDiagram
-    Admin->>+Sistema: Criar usuário (email, nome, perfil, empresa)
-    Sistema->>Sistema: Gera senha provisória (12 chars)
-    Sistema->>Sistema: senha_hash = bcrypt(senha)
-    Sistema->>Sistema: senha_provisoria = true
-    Sistema-->>-Admin: ✓ Criado. Senha provisória: ABC123def456
-    Admin->>Usuário: Entrega senha por WhatsApp/papel/presencial
+    Admin->>+Tela Usuários: Novo Usuário (nome, e-mail, perfil, senha)
+    Tela Usuários->>+Edge Function gerenciar-usuario: { acao: "criar", ... }
+    Edge Function gerenciar-usuario->>Edge Function gerenciar-usuario: quem chama administra a empresa? o e-mail já é de alguém?
+    Edge Function gerenciar-usuario->>DB: usuario_custom (senha_provisoria = true) e usuario_empresa
+    Edge Function gerenciar-usuario-->>-Tela Usuários: ✓ Cadastrado
+    Tela Usuários-->>-Admin: ✓ Já pode entrar
+    Admin->>Usuário: Entrega a senha por WhatsApp/papel/presencial
 ```
+
+- A tela é a mesma em Configurações → Usuários e na Administração SaaS (`UsuariosTab.jsx`). Quem pode: Admin, Admin
+  Holding e super admin.
+- **Um e-mail é de uma pessoa só**: a conta e a senha são do e-mail, não do cadastro na empresa. Cadastrar outra pessoa
+  com um e-mail em uso é recusado. O e-mail de quem saiu pode passar para outra pessoa, com senha nova e confirmação.
+- O navegador não grava em `usuario_empresa` (0115): cadastrar, alterar e remover passam pela função. As regras estão em
+  `supabase/functions/gerenciar-usuario/regras.ts`.
 
 ### Primeiro login
 
@@ -214,7 +222,7 @@ Não precisam ser portadas para Edge Functions Supabase:
 | Function                | Pra que serve                                                                   |
 | ----------------------- | ------------------------------------------------------------------------------- |
 | `loginCustom`           | Login normal — adicionar check `senha_provisoria → must_change_password` no JWT |
-| `criarUsuarioComSenha`  | Admin cria com senha provisória gerada                                          |
+| `gerenciarUsuario`      | Admin lista, cadastra (com senha provisória), altera e remove usuários          |
 | `alterarSenha`          | Usuário muda própria senha (no primeiro acesso ou depois)                       |
 | `redefinirSenhaAdmin`   | Admin reseta senha de outro pra nova provisória                                 |
 | `redefinirSenhaUsuario` | (alternativa de `redefinirSenhaAdmin`)                                          |
@@ -231,8 +239,8 @@ Recomendações pro frontend validar antes de enviar pra Edge Function:
 
 ## Segurança operacional
 
-- **Senhas provisórias são geradas pelo sistema** (não digitadas pelo admin) para evitar fraquezas como "123456" ou nome da empresa
-- Gerador: 12 caracteres, alfanumérico, com pelo menos 1 número e 1 letra maiúscula
+- A senha provisória é digitada pelo administrador e passa pela política única (`_shared/politica-senha.ts`), que recusa fraquezas como "123456"; quem recebe troca no primeiro acesso
+- Gerador (só quando o `redefinir-senha-admin` é chamado sem senha): 12 caracteres, alfanumérico, com pelo menos 1 número e 1 letra maiúscula
 - Logs: registrar em `audit_log` toda criação de usuário e redefinição de senha (admin email + alvo + timestamp)
 - Nunca logar a senha em texto puro (nem em audit, nem em console.log)
 

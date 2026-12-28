@@ -130,6 +130,9 @@ verify_jwt = false
 [functions.redefinir-senha-admin]
 verify_jwt = false
 
+[functions.gerenciar-usuario]
+verify_jwt = false
+
 [functions.trocar-empresa]
 verify_jwt = false
 

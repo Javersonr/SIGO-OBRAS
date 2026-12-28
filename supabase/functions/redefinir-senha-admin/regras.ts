@@ -1,6 +1,7 @@
 /**
  * Regras puras do redefinir-senha-admin (sem I/O; testadas em regras.test.ts).
  */
+import { PERFIS_ADMINISTRADOR } from "../_shared/perfis.ts";
 import { motivoSenhaFraca } from "../_shared/politica-senha.ts";
 
 /**
@@ -24,6 +25,15 @@ export function senhaDoAdmin(
   if (motivo) return { ok: false, erro: motivo };
   return { ok: true, senha, provisoria: true };
 }
+
+/**
+ * Com este vínculo, a pessoa define as senhas dos usuários da empresa: administrador (Admin ou Admin Holding) ou dono
+ * da conta. O gerenciar-usuario usa a mesma regra.
+ */
+export const controlaCredenciais = (v: {
+  perfil: string | null;
+  is_owner: boolean | null;
+}): boolean => v.is_owner === true || PERFIS_ADMINISTRADOR.includes(String(v.perfil));
 
 export interface VinculoDono {
   empresa_id: string;

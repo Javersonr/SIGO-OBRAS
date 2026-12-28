@@ -1,0 +1,13 @@
+/**
+ * Manda um pedido à função gerenciar-usuario. Quando o servidor pede confirmação (o e-mail era de outra pessoa, o nome
+ * virou o de outra pessoa), mostra a pergunta dele e só repete o pedido com o sim.
+ *
+ * @param chamar    pedido → resposta da função (`{ success, codigo?, error?, ... }`)
+ * @param perguntar texto → true para continuar
+ * @returns a resposta final, ou null se a pessoa desistiu
+ */
+export async function enviarPedidoDeUsuario(chamar, pedido, perguntar) {
+  const resposta = await chamar(pedido);
+  if (resposta?.codigo !== "CONFIRMAR") return resposta;
+  return perguntar(resposta.error) ? chamar({ ...pedido, confirmar: true }) : null;
+}

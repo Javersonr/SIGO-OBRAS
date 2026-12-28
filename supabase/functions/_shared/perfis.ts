@@ -9,6 +9,9 @@
 
 export const PERFIL_CLIENTE = "Cliente";
 
+/** Perfis que administram a empresa: os mesmos do `usuario_eh_administrador` do banco. */
+export const PERFIS_ADMINISTRADOR = ["Admin", "Admin Holding"];
+
 export function ehPerfilCliente(perfil: unknown): boolean {
   return perfil === PERFIL_CLIENTE;
 }

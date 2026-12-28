@@ -1,4 +1,7 @@
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { sigo } from "@/api/sigoClient";
+import { useEmpresa } from "@/Layout";
+import { enviarPedidoDeUsuario } from "@/lib/gerenciar-usuario";
 import { safeParseJSON } from "@/lib/json-utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,17 +14,68 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Plus, Edit, Trash2, KeyRound, Shield } from "lucide-react";
+import { Plus, Edit, Trash2, Shield } from "lucide-react";
+import { toast } from "sonner";
+import UsuarioEditModal from "./UsuarioEditModal";
 
-export default function UsuariosTab({
-  usuarios,
-  user,
-  enviandoReset,
-  setSelectedUser,
-  setShowUserModal,
-  handleDeleteUser,
-  handleGerarLinkReset,
-}) {
+/**
+ * Usuários de uma empresa: lista, cadastro, alteração e remoção. Usada em Configurações e na Administração SaaS.
+ * Tudo passa pela função gerenciar-usuario: desde a 0115 o navegador só enxerga e altera o próprio cadastro.
+ */
+export default function UsuariosTab({ empresa, perfilInicial = "Gestor" }) {
+  const { user } = useEmpresa();
+  const [usuarios, setUsuarios] = useState([]);
+  const [situacao, setSituacao] = useState("Carregando usuários...");
+  const [janela, setJanela] = useState({ aberta: false, usuario: null });
+
+  const chamar = useCallback(
+    async (pedido) => {
+      const { data } = await sigo.functions.invoke("gerenciarUsuario", {
+        empresa_id: empresa.id,
+        ...pedido,
+      });
+      return data;
+    },
+    [empresa.id]
+  );
+
+  const carregar = useCallback(async () => {
+    const r = await chamar({ acao: "listar" });
+    if (r?.usuarios) setUsuarios(r.usuarios);
+    setSituacao(r?.usuarios ? "" : r?.error || "Não foi possível carregar os usuários.");
+  }, [chamar]);
+
+  useEffect(() => {
+    carregar();
+  }, [carregar]);
+
+  const enviar = async (pedido) => {
+    const r = await enviarPedidoDeUsuario(chamar, pedido, (pergunta) => window.confirm(pergunta));
+    if (!r) return false;
+    if (r.success === false) {
+      toast.error(r.error, { duration: 10000 });
+      return false;
+    }
+    toast.success(r.mensagem, { duration: 10000 });
+    carregar();
+    return true;
+  };
+
+  const salvar = async (form) => {
+    const { usuario } = janela;
+    const gravou = await enviar(
+      usuario ? { ...form, acao: "atualizar", vinculo_id: usuario.id } : { ...form, acao: "criar" }
+    );
+    if (gravou) setJanela((j) => ({ ...j, aberta: false }));
+  };
+
+  const remover = (u) => {
+    const nome = u.nome_completo || u.usuario_email;
+    if (window.confirm(`Remover ${nome} desta empresa? O acesso termina na hora.`)) {
+      enviar({ acao: "remover", vinculo_id: u.id });
+    }
+  };
+
   return (
     <>
       {/* Análise de Permissões */}
@@ -82,16 +136,19 @@ export default function UsuariosTab({
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Usuários da Empresa</CardTitle>
-          <Button
-            onClick={() => {
-              setSelectedUser(null);
-              setShowUserModal(true);
-            }}
-          >
+          <Button onClick={() => setJanela({ aberta: true, usuario: null })}>
             <Plus className="w-4 h-4 mr-2" /> Novo Usuário
           </Button>
         </CardHeader>
         <CardContent>
+          {situacao && (
+            <div className="mb-4 flex items-center gap-3 text-sm text-slate-600">
+              <span>{situacao}</span>
+              <Button variant="outline" size="sm" onClick={carregar}>
+                Atualizar
+              </Button>
+            </div>
+          )}
           <Table>
             <TableHeader>
               <TableRow>
@@ -110,6 +167,13 @@ export default function UsuariosTab({
                     {u.nome_completo || "-"}
                     {u.perfil === "Cliente" && u.projeto_nome && (
                       <div className="text-xs text-blue-600 mt-1">Projeto: {u.projeto_nome}</div>
+                    )}
+                    {u.acesso !== "ok" && (
+                      <div className="text-xs text-amber-700 mt-1">
+                        {u.acesso === "sem_senha"
+                          ? "Sem senha: ainda não consegue entrar"
+                          : "Conta desativada"}
+                      </div>
                     )}
                   </TableCell>
                   <TableCell>{u.usuario_email}</TableCell>
@@ -141,29 +205,24 @@ export default function UsuariosTab({
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="flex gap-2">
+                    <div className="flex gap-2" title={u.protegido || undefined}>
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => {
-                          setSelectedUser(u);
-                          setShowUserModal(true);
-                        }}
+                        aria-label="Editar usuário"
+                        disabled={!!u.protegido}
+                        onClick={() => setJanela({ aberta: true, usuario: u })}
                       >
                         <Edit className="w-4 h-4" />
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        disabled={enviandoReset === u.id}
-                        onClick={() => handleGerarLinkReset(u)}
-                      >
-                        <KeyRound
-                          className={`w-4 h-4 text-amber-500 ${enviandoReset === u.id ? "animate-pulse" : ""}`}
-                        />
-                      </Button>
                       {u.usuario_email !== user?.email && (
-                        <Button variant="ghost" size="icon" onClick={() => handleDeleteUser(u)}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Remover usuário"
+                          disabled={!!u.protegido}
+                          onClick={() => remover(u)}
+                        >
                           <Trash2 className="w-4 h-4 text-red-500" />
                         </Button>
                       )}
@@ -175,6 +234,15 @@ export default function UsuariosTab({
           </Table>
         </CardContent>
       </Card>
+
+      <UsuarioEditModal
+        open={janela.aberta}
+        onOpenChange={(aberta) => setJanela((j) => ({ ...j, aberta }))}
+        usuario={janela.usuario}
+        onSave={salvar}
+        empresaAtiva={empresa}
+        perfilInicial={perfilInicial}
+      />
     </>
   );
 }

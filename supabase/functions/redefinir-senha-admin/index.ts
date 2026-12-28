@@ -6,8 +6,8 @@
  *      dono do token. Recebe { alvo_id, nova_senha?, forcar_troca? } OU o
  *      formato legacy { usuario_email, nova_senha? }. `admin_id` do corpo é
  *      ignorado (antes decidia quem era o admin — qualquer um se passava por ele).
- *   2. Confirma que o admin está ativo e tem privilégio (perfil "Admin"/Owner
- *      na mesma empresa do alvo, OU is_super_admin). Só super admin redefine a
+ *   2. Confirma que o admin está ativo e tem privilégio (perfil "Admin", "Admin
+ *      Holding" ou Owner na mesma empresa do alvo, OU is_super_admin). Só super admin redefine a
  *      senha de outro super admin — e a de quem tem vínculo ativo em alguma
  *      empresa onde o chamador NÃO é Admin/Owner (a senha nova abriria também
  *      essas empresas para quem redefiniu). Senha de quem é DONO de uma empresa
@@ -28,7 +28,7 @@ import { preflightResponse, ok, fail, withCors } from "../_shared/cors.ts";
 import { revogarSessoesAuth } from "../_shared/sessoes-auth.ts";
 import { revogarConectorDoUsuario } from "../_shared/conector/revogar.ts";
 import { getCallerFromJWT, usuarioCustomDoCaller } from "../_shared/auth-jwt.ts";
-import { podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
+import { controlaCredenciais, podeRedefinirSenhaDeDono, senhaDoAdmin } from "./regras.ts";
 
 interface RedefinirBody {
   alvo_id?: string;
@@ -106,7 +106,7 @@ Deno.serve(
     let autorizado = admin.is_super_admin === true;
 
     if (!autorizado) {
-      // Admin precisa ter perfil Admin/Owner na empresa do alvo
+      // Admin precisa administrar a empresa do alvo ou ser o dono dela
       const { data: vinculo } = await supabase
         .from("usuario_empresa")
         .select("perfil, is_owner")
@@ -116,7 +116,7 @@ Deno.serve(
         .is("deleted_at", null)
         .maybeSingle();
 
-      autorizado = !!(vinculo && (vinculo.is_owner || vinculo.perfil === "Admin"));
+      autorizado = !!vinculo && controlaCredenciais(vinculo);
     }
 
     if (!autorizado) {
@@ -150,9 +150,7 @@ Deno.serve(
       }
       const administradas = new Set(
         (vincAdmin.data ?? [])
-          .filter((v: { perfil: string | null; is_owner: boolean | null }) =>
-            Boolean(v.is_owner || v.perfil === "Admin")
-          )
+          .filter(controlaCredenciais)
           .map((v: { empresa_id: string }) => v.empresa_id)
       );
       const acessoAlheio = (vincAlvo.data ?? []).some(

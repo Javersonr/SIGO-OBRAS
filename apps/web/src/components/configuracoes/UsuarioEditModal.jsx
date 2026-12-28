@@ -16,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ChevronRight, ChevronDown, Shield, User, Save, KeyRound, Mail } from "lucide-react";
+import { ChevronRight, ChevronDown, Shield, User, Save, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import EntityCombobox from "@/components/shared/EntityCombobox";
@@ -27,26 +27,34 @@ import { TEXTO_REGRA_SENHA, motivoSenhaFraca } from "@/lib/politica-senha";
 // Senha definida pelo admin é sempre provisória no servidor (redefinir-senha-admin).
 const AVISO_TROCA_NO_ACESSO = "A pessoa vai precisar trocar a senha no primeiro acesso.";
 
-export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, empresaAtiva }) {
+export default function UsuarioEditModal({
+  open,
+  onOpenChange,
+  usuario,
+  onSave,
+  empresaAtiva,
+  perfilInicial = "Gestor",
+}) {
   // user vem do Layout — é o admin logado, dono da sessão.
   // Edge Function 'redefinir-senha-admin' identifica o admin pelo JWT da
   // sessão (não pelo corpo) e valida que é Admin/Owner/SuperAdmin do alvo.
-  const { user: adminLogado } = useEmpresa();
+  const { user: adminLogado, isSuperAdmin } = useEmpresa();
+  // Novo usuário, ou cadastro antigo que nunca ganhou senha: a senha vai junto com o Salvar.
+  const temConta = !!usuario && usuario.acesso !== "sem_senha";
 
   const [form, setForm] = useState({
     nome_completo: "",
     email: "",
     telefone: "",
-    perfil: "Gestor",
+    perfil: perfilInicial,
     permissoes: {},
     projeto_id: "",
     projeto_nome: "",
   });
+  const [salvando, setSalvando] = useState(false);
   const [expandedModulos, setExpandedModulos] = useState({});
   const [expandedAbas, setExpandedAbas] = useState({});
   const [projetos, setProjetos] = useState([]);
-  const [novoEmail, setNovoEmail] = useState("");
-  const [alterandoEmail, setAlterandoEmail] = useState(false);
   const [novaSenhaAdmin, setNovaSenhaAdmin] = useState("");
   const [alterandoSenhaAdmin, setAlterandoSenhaAdmin] = useState(false);
   const [mostrarSenhaAdmin, setMostrarSenhaAdmin] = useState(false);
@@ -69,7 +77,6 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
 
   useEffect(() => {
     if (open) {
-      setNovoEmail("");
       setNovaSenhaAdmin("");
     }
   }, [open]);
@@ -104,7 +111,7 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
         nome_completo: "",
         email: "",
         telefone: "",
-        perfil: "Gestor",
+        perfil: perfilInicial,
         permissoes: {},
         projeto_id: "",
         projeto_nome: "",
@@ -112,7 +119,7 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
     }
     setExpandedModulos({});
     setExpandedAbas({});
-  }, [usuario, open]);
+  }, [usuario, open, perfilInicial]);
 
   const toggleModulo = (modulo) => {
     setExpandedModulos((prev) => ({ ...prev, [modulo]: !prev[modulo] }));
@@ -218,33 +225,18 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
     return count;
   };
 
-  const handleSave = () => {
-    onSave(form);
-  };
-
-  const handleAlterarEmail = async () => {
-    if (!novoEmail || !novoEmail.includes("@")) {
-      toast.error("❌ Informe um e-mail válido");
+  const handleSave = async () => {
+    if (temConta && novaSenhaAdmin.trim()) {
+      toast.error(
+        "Para trocar a senha, clique em Redefinir senha. Para manter a atual, apague o campo."
+      );
       return;
     }
-    setAlterandoEmail(true);
+    setSalvando(true);
     try {
-      const res = await sigo.functions.invoke("alterarEmailUsuario", {
-        vinculo_id: usuario.id,
-        email_antigo: usuario.usuario_email,
-        email_novo: novoEmail,
-      });
-      if (res.data.success) {
-        toast.success("✅ E-mail alterado com sucesso");
-        setNovoEmail("");
-        onSave({ ...form, email: novoEmail.toLowerCase().trim(), _emailAlterado: true });
-      } else {
-        toast.error("❌ " + (res.data.error || "Erro ao alterar e-mail"));
-      }
-    } catch (e) {
-      toast.error("❌ " + e.message);
+      await onSave(temConta ? form : { ...form, senha: novaSenhaAdmin });
     } finally {
-      setAlterandoEmail(false);
+      setSalvando(false);
     }
   };
 
@@ -338,76 +330,55 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
                   placeholder="email@exemplo.com"
                   className="mt-1.5"
                 />
-                {!usuario && (
-                  <p className="text-xs text-slate-500 mt-1">
-                    O usuário receberá um convite por e-mail para definir sua senha
-                  </p>
-                )}
+                <p className="text-xs text-slate-500 mt-1">
+                  {usuario
+                    ? "O e-mail é o login. Para trocar, remova este usuário e cadastre com o e-mail certo."
+                    : "O e-mail é o login: cada pessoa precisa do próprio."}
+                </p>
               </div>
 
-              {/* Alterar e-mail — apenas na edição */}
-              {usuario && (
-                <div className="border rounded-lg p-4 space-y-3 bg-slate-50">
+              {/* Sem link de email: admin escolhe a senha e entrega ao usuário. */}
+              <div className="border rounded-lg p-4 space-y-3 bg-slate-50">
+                <div>
                   <p className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5" /> Alterar E-mail
+                    <KeyRound className="w-3.5 h-3.5" />{" "}
+                    {temConta ? "Redefinir senha (sem email)" : "Senha de acesso *"}
                   </p>
-                  <div className="flex gap-2">
-                    <Input
-                      type="email"
-                      value={novoEmail}
-                      onChange={(e) => setNovoEmail(e.target.value)}
-                      placeholder="Novo e-mail"
-                      className="flex-1"
-                    />
-                    <Button
-                      variant="outline"
-                      onClick={handleAlterarEmail}
-                      disabled={alterandoEmail || !novoEmail}
-                      className="shrink-0"
-                    >
-                      {alterandoEmail ? "Salvando..." : "Alterar"}
-                    </Button>
-                  </div>
+                  {usuario && !temConta && (
+                    <p className="text-xs text-amber-700 mt-0.5">
+                      Este usuário ainda não tem senha e não consegue entrar. Defina uma e salve.
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Você define a senha aqui. Entregue ao usuário por canal seguro
+                    (presencial/WhatsApp).
+                  </p>
                 </div>
-              )}
 
-              {/* Redefinir senha diretamente — apenas na edição.
-                  Sem link de email: admin escolhe a senha e entrega ao usuário. */}
-              {usuario && (
-                <div className="border rounded-lg p-4 space-y-3 bg-slate-50">
-                  <div>
-                    <p className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                      <KeyRound className="w-3.5 h-3.5" /> Redefinir senha (sem email)
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Você define a senha aqui. Entregue ao usuário por canal seguro
-                      (presencial/WhatsApp).
-                    </p>
-                  </div>
+                <div className="flex gap-2">
+                  <Input
+                    type={mostrarSenhaAdmin ? "text" : "password"}
+                    value={novaSenhaAdmin}
+                    onChange={(e) => setNovaSenhaAdmin(e.target.value)}
+                    placeholder={temConta ? "Nova senha" : "Senha"}
+                    className="flex-1"
+                    autoComplete="new-password"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setMostrarSenhaAdmin((v) => !v)}
+                    className="shrink-0"
+                    title={mostrarSenhaAdmin ? "Ocultar" : "Mostrar"}
+                  >
+                    {mostrarSenhaAdmin ? "Ocultar" : "Mostrar"}
+                  </Button>
+                </div>
 
-                  <div className="flex gap-2">
-                    <Input
-                      type={mostrarSenhaAdmin ? "text" : "password"}
-                      value={novaSenhaAdmin}
-                      onChange={(e) => setNovaSenhaAdmin(e.target.value)}
-                      placeholder="Nova senha"
-                      className="flex-1"
-                      autoComplete="new-password"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setMostrarSenhaAdmin((v) => !v)}
-                      className="shrink-0"
-                      title={mostrarSenhaAdmin ? "Ocultar" : "Mostrar"}
-                    >
-                      {mostrarSenhaAdmin ? "Ocultar" : "Mostrar"}
-                    </Button>
-                  </div>
+                <p className="text-[11px] text-slate-500">{TEXTO_REGRA_SENHA}</p>
+                <p className="text-xs text-amber-700">{AVISO_TROCA_NO_ACESSO}</p>
 
-                  <p className="text-[11px] text-slate-500">{TEXTO_REGRA_SENHA}</p>
-                  <p className="text-xs text-amber-700">{AVISO_TROCA_NO_ACESSO}</p>
-
+                {temConta && (
                   <div className="flex justify-end">
                     <Button
                       variant="default"
@@ -417,8 +388,8 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
                       {alterandoSenhaAdmin ? "Redefinindo..." : "Redefinir senha"}
                     </Button>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               <div>
                 <Label>Telefone</Label>
@@ -438,6 +409,9 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Admin">Admin</SelectItem>
+                    {(isSuperAdmin || usuario?.perfil === "Admin Holding") && (
+                      <SelectItem value="Admin Holding">Admin Holding</SelectItem>
+                    )}
                     <SelectItem value="Gestor">Gestor</SelectItem>
                     <SelectItem value="Compras">Compras</SelectItem>
                     <SelectItem value="Estoque">Estoque</SelectItem>
@@ -450,7 +424,9 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
                     ? "✅ Admin tem acesso total a todos os módulos"
                     : form.perfil === "Cliente"
                       ? "👤 Cliente terá acesso apenas ao portal do cliente"
-                      : "Configure permissões detalhadas na aba Permissões"}
+                      : form.perfil === "Admin Holding"
+                        ? "📊 Painel consolidado do grupo. O grupo é escolhido em SAAS Admin → Grupos"
+                        : "Configure permissões detalhadas na aba Permissões"}
                 </p>
               </div>
 
@@ -653,9 +629,13 @@ export default function UsuarioEditModal({ open, onOpenChange, usuario, onSave, 
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancelar
           </Button>
-          <Button onClick={handleSave} className="bg-amber-500 hover:bg-amber-600">
+          <Button
+            onClick={handleSave}
+            disabled={salvando}
+            className="bg-amber-500 hover:bg-amber-600"
+          >
             <Save className="w-4 h-4 mr-2" />
-            Salvar
+            {salvando ? "Salvando..." : "Salvar"}
           </Button>
         </div>
       </SheetContent>
