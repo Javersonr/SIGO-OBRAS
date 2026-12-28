@@ -7,7 +7,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { registrarConserto } from "@/lib/caminhoes/dados";
 import { conferirConserto, pedeCapacitado, resumoDe } from "@/lib/caminhoes/decisao";
-import { Campo, EscolherArquivo, Gravar, Opcao, useAcao } from "./comum";
+import { Campo, Gravar, Opcao, useAcao } from "./comum";
+import { EscolherArquivo } from "./TirarFoto";
 
 // os tipos que o balde "inspecoes" aceita; com a lista, o iPhone converte a foto para JPEG
 const FOTOS = "image/jpeg,image/png,image/webp";

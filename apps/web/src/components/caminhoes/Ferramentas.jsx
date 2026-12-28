@@ -43,11 +43,12 @@ import {
   useDados,
   Vazio,
 } from "./comum";
+import { PedirFoto } from "./TirarFoto";
 
 /** Reduz e manda. Devolve "bucket/caminho", que é o que o banco guarda. */
 async function enviarFoto(arquivo) {
   const { bytes, mime } = await reduzirArquivo(arquivo, 800).catch(() => {
-    throw new Error("Não deu para abrir esta foto. Escolha outra.");
+    throw new Error("Não deu para abrir esta foto. Tire outra pela câmera.");
   });
   const file = new File([bytes], "ferramenta.jpg", { type: mime });
   const envio = sigo.integrations.Core.UploadFile({ file, bucket: "inspecoes" });
@@ -67,20 +68,22 @@ function useApareceu(caixa) {
   return apareceu;
 }
 
-/** A foto cadastrada. Com `trocar(arquivo)`, tocar nela escolhe outra, da câmera ou da galeria. */
+/** A foto cadastrada. Com `trocar(arquivo)`, tocar nela põe outra, da câmera ou da galeria. */
 function Foto({ f, trocar, className }) {
   const caixa = useRef(null);
   const apareceu = useApareceu(caixa);
   const { fazer, ocupado } = useAcao();
-  const Caixa = trocar ? "label" : "span";
-  const escolher = (e) => {
-    const [arquivo] = e.target.files;
-    e.target.value = ""; // a mesma foto pode ser escolhida de novo
-    if (arquivo) fazer(() => trocar(arquivo));
+  const Caixa = trocar ? PedirFoto : "span";
+  const pedido = trocar && {
+    nome: f.nome,
+    rotulo: `${f.foto_ref ? "Trocar a foto" : "Pôr foto"}: ${f.nome}`,
+    disabled: ocupado,
+    escolher: (arquivo) => fazer(() => trocar(arquivo)),
   };
   return (
     <Caixa
       ref={caixa}
+      {...pedido}
       className={cn(
         "relative flex h-16 w-16 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border bg-slate-50 text-center text-xs text-slate-600",
         trocar && "cursor-pointer font-semibold focus-within:ring-2 focus-within:ring-ring",
@@ -113,16 +116,6 @@ function Foto({ f, trocar, className }) {
         </>
       ) : (
         "Sem foto"
-      )}
-      {trocar && (
-        <input
-          type="file"
-          accept="image/*"
-          className="sr-only"
-          aria-label={`${f.foto_ref ? "Trocar a foto" : "Pôr foto"}: ${f.nome}`}
-          disabled={ocupado}
-          onChange={escolher}
-        />
       )}
     </Caixa>
   );

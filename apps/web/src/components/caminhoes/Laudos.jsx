@@ -34,7 +34,6 @@ import {
   BotaoGrande,
   Campo,
   Carregando,
-  EscolherArquivo,
   Faixa,
   Folha,
   Gravar,
@@ -43,6 +42,7 @@ import {
   useAcao,
   useDados,
 } from "./comum";
+import { EscolherArquivo } from "./TirarFoto";
 
 /** Devolve "bucket/caminho". O erro do armazenamento vem em inglês: a tela diz o que conferir. */
 async function enviar(file) {

@@ -616,9 +616,18 @@ describe("Ferramentas", () => {
     expect(luva.html).toContain('aria-label="Pôr foto: Luva isolante"');
     expect(texto(luva.html)).toContain("Pôr foto");
     expect(marcados(luva.html)).toEqual(["Do eletricista 1 por pessoa"]);
-    // sem "capture": no celular a pessoa escolhe entre a câmera e a galeria
+    // sem "capture": no iPhone a pessoa escolhe entre a câmera e a galeria
     expect(luva.html).toMatch(/<input type="file" accept="image\/\*"/);
     expect(luva.html).not.toContain("capture");
+  });
+
+  it("no Android, que só mostra a galeria, a foto é um botão que abre a câmera na página", () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K) Chrome/159" });
+    const [alicate, luva] = linhas(ver(ferramentas(), "todas"));
+    expect(alicate.html).toContain('<button type="button" aria-label="Trocar a foto: Alicate');
+    expect(luva.html).toContain('<button type="button" aria-label="Pôr foto: Luva isolante"');
+    expect(luva.html).not.toContain('type="file"');
+    vi.stubGlobal("navigator", { userAgent: "" });
   });
 
   it("quem só vê lê de quem é e quantas, sem botão de mudar", () => {

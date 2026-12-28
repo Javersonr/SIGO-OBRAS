@@ -2,7 +2,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Camera,
   Check,
   CheckCircle2,
   CircleDashed,
@@ -14,7 +13,7 @@ import {
 import { resolveStorageUrl } from "@/api/sigoClient";
 import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import SheetModal from "@/components/ui/sheet-modal";
 import { cn } from "@/lib/utils";
 
@@ -249,25 +248,6 @@ export const Campo = ({ nome, children }) => (
   <label className="block space-y-1.5">
     <span className="font-medium">{nome}</span>
     {children}
-  </label>
-);
-
-/** O botão que abre a câmera ou os arquivos. `children`: o que ele diz enquanto nada foi escolhido. */
-export const EscolherArquivo = ({ tipos, arquivo, escolher, icone: Icone = Camera, children }) => (
-  <label
-    className={cn(
-      buttonVariants({ variant: "outline" }),
-      "h-12 w-full cursor-pointer text-base focus-within:ring-2 focus-within:ring-ring"
-    )}
-  >
-    <Icone />
-    <span className="truncate">{arquivo ? arquivo.name : children}</span>
-    <input
-      type="file"
-      accept={tipos}
-      className="sr-only"
-      onChange={(e) => escolher(e.target.files[0] ?? null)}
-    />
   </label>
 );
 
