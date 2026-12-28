@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { criarPilha } from "./voltar";
+import { criarCalma, criarPilha } from "./voltar";
 
 /** Um histórico de mentira, com a página do roteador no começo. */
 function navegador() {
@@ -107,5 +107,18 @@ describe("o botão de voltar do celular", () => {
     fechar();
     vi.runAllTimers();
     expect(onde()).toBe(2);
+  });
+});
+
+describe("quem toca duas vezes", () => {
+  it("o segundo toque não fecha a folha que acabou de abrir, nem a que ficou embaixo", () => {
+    let agora = 1000;
+    const calma = criarCalma(() => agora);
+    expect(calma.passou()).toBe(true); // nada abriu ainda
+    calma.mudou(); // a folha abriu, ou fechou
+    agora += 200;
+    expect(calma.passou()).toBe(false);
+    agora += 400;
+    expect(calma.passou()).toBe(true);
   });
 });

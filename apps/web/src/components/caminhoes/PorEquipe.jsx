@@ -87,7 +87,8 @@ export default function PorEquipe({ empresaId, caminhoes, itens, aoFechar, aoSal
         aoSalvar((await salvarFerramentas(empresaId, bloco)).itens);
     });
     if (!deu) return;
-    setMudadas({});
+    // o que mudou enquanto salvava continua para salvar
+    setMudadas((agora) => (agora === mudadas ? {} : agora));
     setRecado(`Pronto: ${contadas(lista.length)}.`);
   };
   const voltar = async () => {

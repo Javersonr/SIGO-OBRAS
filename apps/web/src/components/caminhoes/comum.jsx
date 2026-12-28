@@ -15,7 +15,7 @@ import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { Button } from "@/components/ui/button";
 import SheetModal from "@/components/ui/sheet-modal";
-import { criarPilha } from "@/lib/caminhoes/voltar";
+import { criarCalma, criarPilha } from "@/lib/caminhoes/voltar";
 import { cn } from "@/lib/utils";
 
 /** Lê e guarda. A resposta que chega depois de outra leitura mais nova é jogada fora. */
@@ -212,7 +212,8 @@ export const BotaoGrande = ({ className, ...resto }) => (
   <Button className={cn("h-12 text-base", className)} {...resto} />
 );
 
-let porNaPilha; // uma só para a página toda
+let porNaPilha; // uma só para a página toda, como a calma
+const calma = criarCalma();
 /** Enquanto a folha está aberta, o botão de voltar do celular faz o mesmo que a seta dela. */
 function useVoltarDoCelular(voltar) {
   const seta = useRef(voltar);
@@ -221,7 +222,12 @@ function useVoltarDoCelular(voltar) {
   });
   useEffect(() => {
     porNaPilha ??= criarPilha(window);
-    return porNaPilha(() => seta.current());
+    const sair = porNaPilha(() => seta.current());
+    calma.mudou();
+    return () => {
+      calma.mudou();
+      sair();
+    };
   }, []);
 }
 
@@ -231,11 +237,12 @@ function useVoltarDoCelular(voltar) {
  */
 export function Folha({ titulo, detalhe, voltar, rodape, className, children }) {
   useVoltarDoCelular(voltar);
+  const fechar = () => calma.passou() && voltar();
   return (
     <SheetModal
       open
       className={className}
-      onOpenChange={(abrir) => !abrir && voltar()}
+      onOpenChange={(abrir) => !abrir && fechar()}
       headerClassName="!px-4 !py-3"
       contentClassName="mx-auto w-full max-w-2xl space-y-5 !px-4"
       footer={rodape && <div className="mx-auto max-w-2xl space-y-3">{rodape}</div>}
@@ -246,7 +253,7 @@ export function Folha({ titulo, detalhe, voltar, rodape, className, children }) 
             size="icon"
             aria-label="Voltar"
             className="h-12 w-12 shrink-0 [&_svg]:size-6"
-            onClick={voltar}
+            onClick={fechar}
           >
             <ArrowLeft />
           </Button>

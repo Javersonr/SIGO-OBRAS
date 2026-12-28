@@ -30,3 +30,18 @@ export function criarPilha(janela) {
     };
   };
 }
+
+const TOQUE_DUPLO_MS = 500;
+/**
+ * Quem toca duas vezes: o segundo toque cai do lado de fora da folha que ainda está entrando, ou na seta da folha que ficou
+ * embaixo, e fecharia o que a pessoa não quis fechar. `passou` diz se já dá para valer.
+ */
+export function criarCalma(agora = () => performance.now()) {
+  let quando = -Infinity;
+  return {
+    mudou: () => {
+      quando = agora();
+    },
+    passou: () => agora() - quando > TOQUE_DUPLO_MS,
+  };
+}
