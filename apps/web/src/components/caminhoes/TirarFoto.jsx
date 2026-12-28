@@ -49,7 +49,7 @@ const BOTAO = cn(
 );
 const NAO_ABRIU = {
   negada:
-    "O celular não deixou usar a câmera aqui. Para liberar, toque no desenho ao lado do endereço da página, depois em Permissões e em Câmera. Ou use um dos botões de baixo.",
+    "O celular não deixou usar a câmera aqui. Para liberar, toque no desenho ao lado do endereço da página, depois em Permissões e em Câmera, e abra a foto de novo. Ou use um dos botões de baixo.",
   fechada: "A câmera não abriu aqui. Use um dos botões de baixo.",
 };
 
@@ -87,6 +87,8 @@ export function TelaDaCamera({
     <Folha
       titulo={modo === "parada" ? "Ficou boa?" : "Tirar foto"}
       detalhe={nome}
+      // com o celular deitado sobra pouca altura: as margens encolhem, e a imagem aparece inteira
+      className="[@media(max-height:480px)]:[&>div]:!py-1"
       voltar={voltar}
       rodape={
         <>
@@ -131,7 +133,7 @@ export function TelaDaCamera({
       <Faixa>{NAO_ABRIU[modo]}</Faixa>
       <div
         hidden={Boolean(NAO_ABRIU[modo])}
-        className="relative h-full min-h-64 overflow-hidden rounded-xl bg-slate-900"
+        className="relative h-full min-h-32 overflow-hidden rounded-xl bg-slate-900"
       >
         {/* a foto que sai é a que aparece: nada fica cortado na tela */}
         <video

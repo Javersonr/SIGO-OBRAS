@@ -51,6 +51,13 @@ const abrirJa = async () => {
   expect(modos).toEqual(["abrindo", "viva"]);
 };
 
+const usar = async () => {
+  const foto = camera.usar();
+  foto.catch(() => {});
+  await passar(500);
+  return foto;
+};
+
 beforeEach(async () => {
   vi.useFakeTimers();
   sairDaPagina(true); // a câmera do teste anterior desliga
@@ -66,7 +73,7 @@ describe("a câmera dentro da página", () => {
     await abrirJa();
     camera.tirar();
     expect(modos.at(-1)).toBe("parada");
-    const foto = await camera.usar();
+    const foto = await usar();
     expect([foto.name, foto.type, foto.size]).toEqual(["foto.jpg", "image/jpeg", 2]);
     camera.fechar();
     await passar(3100);
@@ -77,7 +84,7 @@ describe("a câmera dentro da página", () => {
     reduzirFoto.mockRejectedValue(new Error("canvas"));
     await abrirJa();
     camera.tirar();
-    await expect(camera.usar()).rejects.toThrow("A foto não saiu. Tire outra.");
+    await expect(usar()).rejects.toThrow("A foto não saiu. Tire outra.");
     camera.outra();
     expect(modos.at(-1)).toBe("viva");
   });
@@ -126,7 +133,7 @@ describe("a câmera dentro da página", () => {
     sairDaPagina(false);
     await passar(1000);
     expect(modos.at(-1)).toBe("parada");
-    expect((await camera.usar()).size).toBe(2);
+    expect((await usar()).size).toBe(2);
     camera.outra();
     await passar(1000);
     expect(modos.slice(-2)).toEqual(["abrindo", "viva"]);

@@ -229,11 +229,12 @@ function useVoltarDoCelular(voltar) {
  * A folha que cobre a tela. A seta fica no cabeçalho porque ele cobre o X da SheetModal, e no celular não há "fora" para
  * tocar. `rodape` fica preso embaixo.
  */
-export function Folha({ titulo, detalhe, voltar, rodape, children }) {
+export function Folha({ titulo, detalhe, voltar, rodape, className, children }) {
   useVoltarDoCelular(voltar);
   return (
     <SheetModal
       open
+      className={className}
       onOpenChange={(abrir) => !abrir && voltar()}
       headerClassName="!px-4 !py-3"
       contentClassName="mx-auto w-full max-w-2xl space-y-5 !px-4"

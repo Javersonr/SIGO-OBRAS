@@ -778,7 +778,7 @@ describe("Ferramentas", () => {
     expect(html).not.toContain('aria-label="Quantas por pessoa"');
     expect(texto(html)).toContain("Algum caminhão é diferente?");
     expect(marcados(html)).toEqual(["Do caminhão", "Não tem"]);
-    expect(nomes(html)).toEqual(expect.arrayContaining(["Tirar a foto", "Tirar da lista"]));
+    expect(nomes(html)).toEqual(expect.arrayContaining(["Remover a foto", "Tirar da lista"]));
     expect(botao(html, "Salvar").travado).toBe(false);
   });
 

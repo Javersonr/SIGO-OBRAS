@@ -336,7 +336,7 @@ export function Edicao({ f, caminhoes, salvar, aoFechar }) {
                 disabled={foto.ocupado}
                 onClick={() => mudar({ foto_ref: null })}
               >
-                Tirar a foto
+                Remover a foto
               </Button>
             )}
           </div>

@@ -74,7 +74,7 @@ export default function Conserto({ p, outros, hoje, gravou }) {
           disabled={ocupado}
           onClick={() => setFoto(null)}
         >
-          Tirar a foto
+          Remover a foto
         </BotaoGrande>
       )}
       {pedeCapacitado(p) && (

@@ -3,6 +3,7 @@ import { abrirCamera, largarCamera } from "@/campo/dados/camera";
 import { reduzirFoto } from "@/campo/dados/foto";
 
 const ESPERA_MS = 8000;
+const TOQUE_MS = 400;
 
 /**
  * Liga a câmera no `video` (a referência do elemento). `mudar(modo)` recebe: abrindo, viva, parada (a foto que a pessoa
@@ -62,9 +63,13 @@ export function ligarNaPagina(video, mudar) {
       return video.current.play().catch(() => ir("fechada"));
     },
     async usar() {
-      const { bytes, mime } = await foto.catch(() => {
-        throw new Error("A foto não saiu. Tire outra.");
-      });
+      const [{ bytes, mime }] = await Promise.all([
+        foto.catch(() => {
+          throw new Error("A foto não saiu. Tire outra.");
+        }),
+        // num toque duplo, o segundo cairia na lista que fica embaixo desta tela
+        new Promise((certo) => setTimeout(certo, TOQUE_MS)),
+      ]);
       return new File([bytes], "foto.jpg", { type: mime });
     },
     /** A pessoa foi para a câmera do celular: a da página não abre mais por cima dela. */
