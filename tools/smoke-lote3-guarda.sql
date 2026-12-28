@@ -338,9 +338,10 @@ begin
   v_n := v_n + public.smoke_lote3_caso('recriado (linha antiga apagada ligada à conta)', 'authenticated',
     public.smoke_lote3_claims(v_id, 'smoke.lote3.g_recriado@exemplo.test', v_e1), null);
   --     super admin com duplicata ligada à MESMA conta: vale se ALGUMA linha viva e ativa for super
+  --     (com outro e-mail: a 0203 não deixa duas linhas vivas com o mesmo)
   v_id := public.smoke_lote3_conta('g_dup', null, null, true);
   insert into public.usuario_custom (auth_user_id, email, senha_hash, nome_completo, ativo, is_super_admin)
-    values (v_id, 'smoke.lote3.g_dup@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 duplicata', true, false);
+    values (v_id, 'smoke.lote3.g_dup_b@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 duplicata', true, false);
   v_n := v_n + public.smoke_lote3_caso('super com duplicata viva não-super', 'authenticated',
     public.smoke_lote3_claims(v_id, 'smoke.lote3.g_dup@exemplo.test', v_e2, true), null);
   --     a linha super é apagada: a linha morta não concede, a viva não é super → revogado
@@ -735,10 +736,10 @@ begin
   raise notice '[b_login] OK login e Meu Perfil não derrubam sessão';
 
   -- 2.9 inserir cadastro NUNCA derruba nem bane: conta sem acesso (sem vínculo) e sem banimento ganha um
-  --     cadastro duplicado inativo com o mesmo e-mail → nada muda
+  --     cadastro duplicado inativo com o mesmo e-mail → nada muda (já apagado: a 0203 não deixa dois vivos)
   v_id := public.smoke_lote3_conta('b_insert', v_e1, 'Admin');
-  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo)
-    values ('smoke.lote3.b_insert@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 duplicata', v_e1, false);
+  insert into public.usuario_custom (email, senha_hash, nome_completo, empresa_id, ativo, deleted_at)
+    values ('smoke.lote3.b_insert@exemplo.test', 'smoke-sem-senha', 'Smoke Lote3 duplicata', v_e1, false, now());
   select * into v_ses, v_ban, v_meta from public.smoke_lote3_estado(v_id);
   if v_ses <> 2 or v_ban is not null then
     raise exception 'FALHOU [b_insert]: inserir cadastro mexeu na conta (sessões %, banida até %)', v_ses, v_ban;
