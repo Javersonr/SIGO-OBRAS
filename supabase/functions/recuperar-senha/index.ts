@@ -10,7 +10,10 @@
  *
  * Em segundo plano, se o usuário existir, estiver ativo e tiver telefone:
  *   1. Gera código de 6 dígitos (crypto) e grava bcrypt(código) em reset_token
- *      com validade de 10 min — num UPDATE condicional (cooldown de 60s atômico)
+ *      com validade de 10 min — num UPDATE condicional (cooldown de 60s atômico).
+ *      O telefone é lido e o código gravado com a trava do e-mail na mão
+ *      (trava-email.ts): com o telefone mudando no meio, o código iria para o
+ *      antigo e continuaria valendo
  *   2. Envia o código por WhatsApp (canal em _shared/whatsapp-envio.ts)
  *
  * Tentativas erradas (reset_tentativas) NÃO zeram a cada código novo: somam
@@ -28,6 +31,7 @@ import {
   ipDaRequisicao,
   MSG_MUITAS_TENTATIVAS,
 } from "../_shared/limite-tentativas.ts";
+import { comTravaDoEmail } from "../_shared/trava-email.ts";
 
 const VALIDADE_MIN = 10;
 const COOLDOWN_SEG = 60;
@@ -78,20 +82,14 @@ async function emSegundoPlano(tarefa: Promise<void>): Promise<void> {
   await segura;
 }
 
-async function emitirEEnviarCodigo(supabase: Db, usuario: UsuarioReset, email: string) {
-  const agora = Date.now();
-  const emitidoEm = usuario.reset_token_expira
-    ? Date.parse(usuario.reset_token_expira) - VALIDADE_MIN * 60_000
-    : null;
-  const desde = emitidoEm == null ? Infinity : agora - emitidoEm;
-  if (desde < COOLDOWN_SEG * 1000) return;
-
-  const janelaAtiva = desde < JANELA_TENTATIVAS_MIN * 60_000;
-  if (janelaAtiva && (usuario.reset_tentativas ?? 0) >= MAX_TENTATIVAS) {
-    console.warn("[recuperar-senha] tentativas esgotadas na janela — código não emitido");
-    return;
-  }
-
+/** Grava o código e devolve o telefone que o recebe; null = nenhum código gravado. */
+async function gravarCodigo(
+  supabase: Db,
+  usuario: UsuarioReset,
+  email: string,
+  tokenHash: string,
+  janelaAtiva: boolean
+): Promise<string | null> {
   // Telefone: vínculo ativo mais recente que tenha telefone.
   const { data: vinculos, error: vincErr } = await supabase
     .from("usuario_empresa")
@@ -109,13 +107,8 @@ async function emitirEEnviarCodigo(supabase: Db, usuario: UsuarioReset, email: s
     telefone = normalizarTelefoneBR(v.telefone);
     if (telefone) break;
   }
-  if (!telefone) {
-    console.warn("[recuperar-senha] usuário sem telefone válido — código não emitido");
-    return;
-  }
+  if (!telefone) return null;
 
-  const codigo = gerarCodigo();
-  const tokenHash = await hashPassword(codigo);
   const expira = new Date(Date.now() + VALIDADE_MIN * 60_000).toISOString();
   // expira < corte  ⇔  o código vigente foi emitido há mais de COOLDOWN_SEG
   const corte = new Date(Date.now() + VALIDADE_MIN * 60_000 - COOLDOWN_SEG * 1000).toISOString();
@@ -136,7 +129,34 @@ async function emitirEEnviarCodigo(supabase: Db, usuario: UsuarioReset, email: s
     .or(`reset_token_expira.is.null,reset_token_expira.lt."${corte}"`)
     .select("id");
   if (upErr) throw new Error(`update token: ${upErr.message}`);
-  if (!gravado || gravado.length === 0) return; // outro pedido ganhou a corrida
+  return gravado?.length ? telefone : null; // vazio: outro pedido ganhou a corrida
+}
+
+async function emitirEEnviarCodigo(supabase: Db, usuario: UsuarioReset, email: string) {
+  const agora = Date.now();
+  const emitidoEm = usuario.reset_token_expira
+    ? Date.parse(usuario.reset_token_expira) - VALIDADE_MIN * 60_000
+    : null;
+  const desde = emitidoEm == null ? Infinity : agora - emitidoEm;
+  if (desde < COOLDOWN_SEG * 1000) return;
+
+  const janelaAtiva = desde < JANELA_TENTATIVAS_MIN * 60_000;
+  if (janelaAtiva && (usuario.reset_tentativas ?? 0) >= MAX_TENTATIVAS) {
+    console.warn("[recuperar-senha] tentativas esgotadas na janela — código não emitido");
+    return;
+  }
+
+  const codigo = gerarCodigo();
+  const tokenHash = await hashPassword(codigo);
+  const telefone = await comTravaDoEmail(supabase, email, () =>
+    gravarCodigo(supabase, usuario, email, tokenHash, janelaAtiva)
+  );
+  if (!telefone) {
+    console.warn(
+      "[recuperar-senha] código não emitido: sem telefone válido, outro pedido no mesmo instante ou login sendo alterado"
+    );
+    return;
+  }
 
   try {
     await enviarWhatsAppTexto(

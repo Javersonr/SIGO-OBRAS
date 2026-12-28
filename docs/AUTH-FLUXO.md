@@ -48,8 +48,9 @@ sequenceDiagram
   senha (`motivoSemControle`, em `redefinir-senha-admin/regras.ts`), e o novo vale em todas as empresas da pessoa. Antes
   de tornar alguém super admin, confira o telefone nos cadastros dessa pessoa.
 - **Uma alteração por vez em cada e-mail** (`_shared/trava-email.ts`): quem define senha ou telefone confere em quais
-  empresas a pessoa entra e grava com a trava na mão. Função nova que mude a senha de outra pessoa precisa dela; a que
-  muda a própria grava só se a senha ainda for a que conferiu (`alterar-senha`, `redefinir-senha-codigo`).
+  empresas a pessoa entra e grava com a trava na mão, e o `recuperar-senha` só emite o código com ela. Função nova que
+  mude a senha de outra pessoa precisa dela; a que muda a própria grava só se a senha ou o código ainda forem os que
+  conferiu (`alterar-senha`, `redefinir-senha-codigo`).
 - **Redefinir a senha** (`redefinir-senha-admin`) só alcança quem entra hoje numa empresa de quem redefine. Quem saiu de
   todas ganha senha nova no cadastro.
 - O navegador não grava em `usuario_empresa` (0115): cadastrar, alterar e remover passam pela função. As regras estão em

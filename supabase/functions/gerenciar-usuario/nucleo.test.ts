@@ -50,9 +50,12 @@ function cenario(dados: { contas?: Partial<Conta>[]; vinculos?: Partial<Vinculo>
   /** e-mails que outra função está alterando neste instante */
   const ocupados = new Set<string>();
   const falhar: Partial<Record<keyof Banco, Error>> = {};
+  /** o que outra pessoa faz no instante em que a operação começa */
+  const enquanto: Partial<Record<keyof Banco, () => void>> = {};
   const passo = (nome: keyof Banco) => {
     if (falhar[nome]) throw falhar[nome];
     passos.push(nome);
+    enquanto[nome]?.();
   };
   const banco: Banco = {
     // cópias, como numa leitura de verdade: a gravação seguinte não muda o que já foi lido
@@ -139,6 +142,7 @@ function cenario(dados: { contas?: Partial<Conta>[]; vinculos?: Partial<Vinculo>
     consumos,
     ocupados,
     falhar,
+    enquanto,
     chamar,
     vinculoDe,
   };
@@ -382,9 +386,9 @@ test("quem administra as duas empresas liga a pessoa: a senha e o telefone novos
   assert.deepEqual(c.passos, []);
   const r = await c.chamar({ ...nova, confirmar: true }, master);
   assert.deepEqual(c.passos, [
-    "alterarVinculo",
     "alterarConta",
     "derrubarAcessos",
+    "alterarVinculo",
     "criarVinculo",
     "derrubarAcessos",
   ]);
@@ -392,6 +396,17 @@ test("quem administra as duas empresas liga a pessoa: a senha e o telefone novos
   assert.equal(c.vinculoDe("ana@exemplo.com")?.telefone, "(34) 90000-0000");
   assert.equal(c.vinculoDe("ana@exemplo.com", B)?.telefone, "(34) 90000-0000");
   assert.match(r.mensagem, /senha que você definiu.*senha e o telefone passaram a valer em todas/);
+});
+
+test("quem ainda está com a sessão antiga aberta não desfaz o telefone novo", async () => {
+  const c = anaNaB({ telefone: "(11) 90000-0009" });
+  // até a sessão cair, ela ainda grava em Meu Perfil
+  c.enquanto.derrubarAcessos = () => {
+    (c.vinculoDe("ana@exemplo.com", B) as Vinculo).telefone = "(11) 90000-0009";
+    delete c.enquanto.derrubarAcessos;
+  };
+  await c.chamar({ ...nova, confirmar: true }, { superAdmin: true });
+  assert.equal(c.vinculoDe("ana@exemplo.com", B)?.telefone, "(34) 90000-0000");
 });
 
 test("super admin ganha cadastro na empresa e continua com a senha dele", async () => {

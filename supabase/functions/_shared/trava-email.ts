@@ -3,7 +3,8 @@
  *
  * A senha é do e-mail e abre todas as empresas da pessoa. Quem define senha ou telefone primeiro confere em quais
  * empresas ela entra e só depois grava. Sem a trava, o administrador de uma empresa passava na conferência, outra
- * empresa cadastrava a pessoa nesse instante, e a senha que ele conhece abria as duas.
+ * empresa cadastrava a pessoa nesse instante, e a senha que ele conhece abria as duas. O recuperar-senha também a usa:
+ * sem ela, o código ia para o telefone antigo enquanto o novo era gravado, e continuava valendo.
  *
  * Usa o contador atômico do limite de tentativas (0112) com máximo 1: quem conta a primeira fica com a trava. Soltar
  * apaga a contagem; se a função cair no meio, a trava vence sozinha. Sem imports de URL: roda no Node p/ teste.

@@ -212,26 +212,28 @@ async function criar(ctx: Contexto, pedido: Campos, email: string) {
           naoPassou.push("o papel de gestor ou substituto dos caminhões");
         }
       }
-      await telefoneEmTodos(ctx, emOutras, telefone);
-      if (plano.conta === "criar") {
-        const contaId = await banco.criarConta(await contaNova(ctx, email, nome, senha as string));
-        try {
-          return await gravarVinculo();
-        } catch (e) {
-          await banco.apagarConta(contaId);
-          throw e;
-        }
+      if (plano.conta === "redefinir" && conta) {
+        // a senha e as sessões antigas caem ANTES de o vínculo dar o acesso, e antes de o telefone mudar: com a sessão
+        // aberta, quem a tem trocaria o telefone de volta em Meu Perfil
+        await banco.alterarConta(conta.id, await contaNova(ctx, email, nome, senha as string));
+        await banco.derrubarAcessos(conta);
+        await telefoneEmTodos(ctx, emOutras, telefone);
+        const vinculoId = await gravarVinculo();
+        // e de novo DEPOIS: um login com a senha antiga que já estava no meio do caminho
+        await banco
+          .derrubarAcessos(conta)
+          .catch((e) => console.warn("[gerenciar-usuario] segunda derrubada:", e?.message));
+        return vinculoId;
       }
-      if (plano.conta === "manter" || !conta) return await gravarVinculo();
-      // a senha e as sessões antigas caem ANTES de o vínculo dar o acesso
-      await banco.alterarConta(conta.id, await contaNova(ctx, email, nome, senha as string));
-      await banco.derrubarAcessos(conta);
-      const vinculoId = await gravarVinculo();
-      // e de novo DEPOIS: um login com a senha antiga que já estava no meio do caminho
-      await banco
-        .derrubarAcessos(conta)
-        .catch((e) => console.warn("[gerenciar-usuario] segunda derrubada:", e?.message));
-      return vinculoId;
+      await telefoneEmTodos(ctx, emOutras, telefone);
+      if (plano.conta === "manter") return await gravarVinculo();
+      const contaId = await banco.criarConta(await contaNova(ctx, email, nome, senha as string));
+      try {
+        return await gravarVinculo();
+      } catch (e) {
+        await banco.apagarConta(contaId);
+        throw e;
+      }
     }
   );
   const mensagem = [
