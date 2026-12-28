@@ -23,6 +23,13 @@ export function mensagemDaBusca(r) {
   );
 }
 
+/** Resultado da ligação automática com as despesas; null = banco ainda sem a migração 0205. */
+export function mensagemDaConciliacao(c) {
+  if (!c) return "";
+  const falhas = c.falhas.length ? ` ${c.falhas.length} não puderam ser ligadas.` : "";
+  return `${c.feitos} ligada(s) às despesas; ${c.revisar} para conferir e ${c.criar} sem despesa, em Financeiro > Despesas.${falhas}`;
+}
+
 /** Função ainda não implantada no servidor chega como falha de conexão ou 404. */
 export function explicarErroDaReceita(erro) {
   const msg = erro?.message || String(erro);

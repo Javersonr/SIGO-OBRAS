@@ -4,12 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { buscarNotasNaReceita, situacaoDaReceita } from "@/lib/contabil/dados";
+import { conciliarAutomatico } from "@/lib/notas-despesas-dados";
 import {
   buscarTodasAsNotas,
   dataHoraBR,
   esperarReceitaAte,
   explicarErroDaReceita,
   mensagemDaBusca,
+  mensagemDaConciliacao,
 } from "@/lib/contabil/receita";
 
 /**
@@ -49,7 +51,16 @@ export default function BuscarNotasReceita({ empresaId, aoBuscar }) {
     setAviso(null);
     setErro(null);
     try {
-      setAviso(mensagemDaBusca(await buscarTodasAsNotas(buscarNotasNaReceita, setAndamento)));
+      const texto = mensagemDaBusca(await buscarTodasAsNotas(buscarNotasNaReceita, setAndamento));
+      setAviso(texto);
+      try {
+        const c = await conciliarAutomatico(empresaId);
+        setAviso([texto, mensagemDaConciliacao(c)].filter(Boolean).join(" "));
+      } catch (e) {
+        // as notas já estão gravadas: a falha é só da ligação com as despesas
+        console.error("[conciliação automática]", e);
+        setAviso(`${texto} Não consegui ligar às despesas agora: use Financeiro > Despesas.`);
+      }
     } catch (e) {
       setErro(
         explicarErroDaReceita(e) +

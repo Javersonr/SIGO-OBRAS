@@ -102,6 +102,22 @@ export function moduloNaoInstalado(erro) {
   return /PGRST205|42P01|42703|PGRST204|does not exist|Could not find/i.test(texto);
 }
 
+// Tabela da 0205: enquanto ela não estiver no banco, ninguém está autorizado.
+async function autorizacoesSemNota(idsTx) {
+  try {
+    const linhas = await porIds(
+      "despesa_sem_nota_autorizacao",
+      "transacao_id",
+      idsTx,
+      "id,transacao_id,revogado_em"
+    );
+    return linhas.filter((a) => !a.revogado_em);
+  } catch (e) {
+    if (moduloNaoInstalado(e)) return [];
+    throw e;
+  }
+}
+
 export async function carregarBase(empresaId) {
   const daEmpresa = (tabela, ordem) => () => {
     const q = supabase.from(tabela).select("*").eq("empresa_id", empresaId);
@@ -378,6 +394,13 @@ export async function carregarMes(empresaId, mes, base) {
       .filter(Boolean)
       .map(chaveDoEvento)
   );
+
+  // Despesa que o Financeiro autorizou sem nota já chega justificada
+  const autorizadas = new Set((await autorizacoesSemNota(idsTx)).map((a) => a.transacao_id));
+  for (const t of transacoes) {
+    if (!autorizadas.has(t.id)) continue;
+    for (const e of eventosDeTransacao(t)) justificados.add(chaveDoEvento(e));
+  }
 
   const calculados = montarDesejados({
     transacoes,

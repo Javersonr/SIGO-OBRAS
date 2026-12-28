@@ -4,6 +4,7 @@ import {
   esperarReceitaAte,
   explicarErroDaReceita,
   mensagemDaBusca,
+  mensagemDaConciliacao,
   percentualDaBusca,
 } from "./receita";
 
@@ -86,5 +87,15 @@ describe("andamento da busca", () => {
   it("sem documento novo a barra fecha em 100%", () => {
     expect(percentualDaBusca("5", { ultimo_nsu: "5", max_nsu: "5" })).toBe(100);
     expect(percentualDaBusca(null, { ultimo_nsu: "5", max_nsu: "5" })).toBeNull();
+  });
+});
+
+describe("mensagemDaConciliacao", () => {
+  it("fica vazia sem a migração 0205 e conta as falhas quando há", () => {
+    expect(mensagemDaConciliacao(null)).toBe("");
+    const c = { feitos: 3, falhas: [], revisar: 2, criar: 1 };
+    expect(mensagemDaConciliacao(c)).toContain("3 ligada(s)");
+    expect(mensagemDaConciliacao(c)).not.toContain("não puderam");
+    expect(mensagemDaConciliacao({ ...c, falhas: ["x"] })).toContain("1 não puderam ser ligadas");
   });
 });

@@ -1,8 +1,8 @@
 # Handoff — Contabilidade base (etapa 1)
 
 Branch `feat/contabilidade-base` (worktree `D:\Dev\sigoobras-wt-contabil`), a partir da master `cdbe9b9`; master `7d3ed95` incorporada em 22/12/2026.
-**Etapa 1 no ar desde 22/12/2026 (master `4563e8c`, migração 0193 aplicada).**
-**Versão por competência (migração 0194) construída, sem push e sem aplicar.** Implantação das duas funções não confirmada.
+**Etapa 1, competência (0194), busca na Receita pelo repasse e barra de andamento: no ar em 28/12/2026.**
+**Notas nas despesas (0205) e alíquotas por atividade (0206): construídas na branch, sem push e sem aplicar.** Ver a seção abaixo.
 
 Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 
@@ -16,6 +16,21 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 | Telas: aba "Livros contábeis" em Contabilidade          | `apps/web/src/components/contabilidade/`                            | Vitest com banco simulado, 5 testes (`telas.test.jsx`)     |
 | Busca de notas na Receita (consulta)                    | `supabase/functions/dfe-consultar/`, `_shared/dfe/`                 | `node --test`, 6 testes (só leitura da resposta)           |
 | Sugestão de nota por IA                                 | `supabase/functions/contabil-sugerir-vinculo/`, `_shared/contabil/` | `node --test`, 4 testes (pedido e conferência da resposta) |
+
+## Notas nas despesas (0205) e alíquotas pela lei (0206)
+
+- Financeiro > Despesas: quadro com as despesas sem nota (em vermelho), janela "Conciliar com as notas" (certas, conferir,
+  criar despesa) e "Autorizar sem nota" com motivo. Lógica em `lib/notas-despesas.js`; gravação só pelas funções da 0205.
+- Ligar uma nota só preenche campo vazio da despesa. Criar despesa entra em aberto e uma vez por nota.
+- Depois da busca na Receita, o que tem CNPJ e valor iguais e par único é ligado sozinho.
+- A autorização sem nota vale também como justificativa na Contabilidade.
+- A Receita costuma mandar só o resumo. O anexo só existe quando vem o XML completo, que `dfe-consultar` agora guarda em
+  `nfe-xml`. Baixar o XML das demais exige a "Ciência da Operação", que é envio ao governo e **não está autorizada**.
+- Contabilidade > Configuração > Alíquotas: `lib/contabil/tabela-tributaria.js` tem as regras do Lucro Presumido por
+  atividade, conferidas em 28/12/2026. A data da CBS (`INICIO_CBS`) e o fim do PIS/COFINS mudam se o Plenário do STF não
+  confirmar o adiamento. A CBS de 2028 em diante não foi fixada.
+- Certificado: a aba usa o mesmo cadastro da assinatura (`assinar-pdf`), que lê validade e certificadora do arquivo.
+- Ordem para publicar: 0205 e 0206 no banco, push, e por último `functions deploy dfe-consultar`.
 
 ## Como funciona
 
@@ -78,7 +93,7 @@ Plano: `docs/superpowers/plans/2026-12-21-contabilidade-base.md`.
 ## Não testado / pendente
 
 - **Nenhum teste contra banco real nem tela aberta com dados** (o `npm run dev` usa produção; regra do AGENTS.md).
-- **`dfe-consultar` nunca falou com a Receita.** Pontos a conferir no primeiro uso, com OK do Javerson:
+- `dfe-consultar` já trouxe notas da Receita (28/12/2026). Pontos a conferir no primeiro uso, com OK do Javerson:
   - 23/12: a Receita pede o certificado por renegociação do TLS 1.2, que as Edge Functions não fazem.
     A consulta passa pelo repasse do VPS: instalação e segredos em `tools/dfe-repasse/README.md`;
   - o formato real da resposta (o leitor foi testado com XML sintético);

@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/table";
 import { Plus, Edit, Trash2, X } from "lucide-react";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { nomeDaAtividade } from "@/lib/contabil/tabela-tributaria";
+import PreencherAliquotas from "./PreencherAliquotas";
 
 /**
  * CRUD de alíquotas tributárias por empresa.
@@ -44,7 +46,15 @@ const IMPOSTOS = [
   { v: "IPI", desc: "Imposto Produtos Industrializados" },
   { v: "INSS", desc: "INSS Patronal" },
   { v: "IRRF", desc: "IR Retido na Fonte" },
+  { v: "CBS", desc: "Contribuição sobre Bens e Serviços" },
+  { v: "IBS", desc: "Imposto sobre Bens e Serviços" },
 ];
+
+const SITUACAO_LEGAL = {
+  confirmada: null,
+  provisoria: "Pode mudar",
+  conferir: "Confirmar com o contador",
+};
 
 const REGIMES = ["Todos", "Simples Nacional", "Lucro Presumido", "Lucro Real"];
 
@@ -154,6 +164,12 @@ export default function AliquotasTab({ empresaAtiva }) {
 
   return (
     <div className="space-y-4">
+      <PreencherAliquotas
+        key={empresaAtiva?.id}
+        empresa={empresaAtiva}
+        gravadas={lista}
+        aoGravar={carregar}
+      />
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-base font-semibold">Alíquotas vigentes</h3>
@@ -278,7 +294,21 @@ export default function AliquotasTab({ empresaAtiva }) {
               ) : (
                 lista.map((a) => (
                   <TableRow key={a.id}>
-                    <TableCell className="font-semibold">{a.imposto}</TableCell>
+                    <TableCell>
+                      <p className="font-semibold">{a.imposto}</p>
+                      {a.atividade && <p className="text-xs">{nomeDaAtividade(a.atividade)}</p>}
+                      {a.observacoes && (
+                        <p className="text-xs text-slate-500 max-w-md">{a.observacoes}</p>
+                      )}
+                      {a.base_legal && (
+                        <p className="text-xs text-slate-400 max-w-md">{a.base_legal}</p>
+                      )}
+                      {SITUACAO_LEGAL[a.situacao_legal] && (
+                        <Badge className="bg-amber-100 text-amber-800">
+                          {SITUACAO_LEGAL[a.situacao_legal]}
+                        </Badge>
+                      )}
+                    </TableCell>
                     <TableCell className="text-right font-mono">{a.aliquota}%</TableCell>
                     <TableCell className="text-xs">
                       {a.data_inicio || "—"} → {a.data_fim || "vigente"}
@@ -287,6 +317,8 @@ export default function AliquotasTab({ empresaAtiva }) {
                     <TableCell>
                       {isVigente(a) ? (
                         <Badge className="bg-green-100 text-green-700">Vigente</Badge>
+                      ) : a.data_inicio > hojeLocalISO() ? (
+                        <Badge className="bg-blue-100 text-blue-700">Futura</Badge>
                       ) : (
                         <Badge className="bg-slate-100 text-slate-600">Histórica</Badge>
                       )}

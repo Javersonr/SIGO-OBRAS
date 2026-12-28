@@ -65,6 +65,10 @@ import DetalheDespesaModal from "./DetalheDespesaModal";
 import { parseData, parseValor, formatCurrency, formatarDataBR, hojeLocalISO } from "./utils";
 import SortableTableHeader from "../shared/SortableTableHeader";
 import DespesaModal from "./DespesaModal";
+import ConciliarNotas from "./ConciliarNotas";
+import { useNotasDasDespesas } from "./useNotasDasDespesas";
+import { SITUACAO_NOTA, notasDaDespesa } from "@/lib/notas-despesas";
+import { autorizarSemNota, desligarNota, revogarSemNota } from "@/lib/notas-despesas-dados";
 
 export default function DespesasTab({
   empresaAtiva,
@@ -117,6 +121,34 @@ export default function DespesasTab({
     projetoId: filtroProjetoInicial || "all",
     contaId: "all",
   });
+
+  // Nota fiscal de cada despesa: sem nota (e sem autorização) fica em vermelho
+  const notas = useNotasDasDespesas(empresaAtiva?.id, transacoesIniciais, fornecedores);
+  const [soSemNota, setSoSemNota] = useState(false);
+
+  const mudarNota = async (acao, mensagem) => {
+    try {
+      await acao();
+      toast.success(mensagem);
+      await notas.recarregar();
+      onReload();
+    } catch (err) {
+      toast.error("Não foi possível gravar: " + (err?.message || "tente novamente"));
+    }
+  };
+  const handleAutorizarSemNota = (d) => {
+    const motivo = window.prompt(
+      `Autorizar "${d.descricao || "despesa"}" sem nota fiscal.\nEscreva o motivo (pelo menos 10 letras):`
+    );
+    if (motivo === null) return;
+    mudarNota(() => autorizarSemNota(empresaAtiva.id, d.id, motivo), "Despesa autorizada sem nota");
+  };
+  const handleRevogarSemNota = (d) =>
+    mudarNota(() => revogarSemNota(empresaAtiva.id, d.id), "Autorização retirada");
+  const handleDesligarNota = (nota) => {
+    if (!window.confirm(`Desligar a nota ${nota.numero || ""} desta despesa?`)) return;
+    mudarNota(() => desligarNota(empresaAtiva.id, nota.id), "Nota desligada da despesa");
+  };
 
   // Colunas visíveis - carregar do localStorage
   const colunasDisponiveis = [
@@ -709,8 +741,9 @@ export default function DespesasTab({
       return true;
     });
     // Filtro extraído p/ lib/filtros-transacao (testado, inclui período).
-    return filtrarTransacoes(semConciliadasPendentes, filtros, { tipo: "despesa" });
-  }, [transacoesIniciais, filtros]);
+    const lista = filtrarTransacoes(semConciliadasPendentes, filtros, { tipo: "despesa" });
+    return soSemNota ? lista.filter((t) => notas.situacoes.get(t.id) === "sem_nota") : lista;
+  }, [transacoesIniciais, filtros, soSemNota, notas.situacoes]);
 
   // Paginação
   const totalPaginas = Math.ceil(despesasFiltradas.length / itensPorPagina);
@@ -1619,6 +1652,17 @@ export default function DespesasTab({
         tipo="despesas"
       />
 
+      <ConciliarNotas
+        empresaId={empresaAtiva?.id}
+        notas={notas}
+        transacoes={transacoesIniciais}
+        contas={contas}
+        categorias={categorias}
+        soSemNota={soSemNota}
+        onSoSemNota={setSoSemNota}
+        onReload={onReload}
+      />
+
       <div className="flex justify-between items-center">
         <div className="flex items-center gap-3">
           <h2 className="text-xl font-semibold text-slate-800">
@@ -1851,10 +1895,27 @@ export default function DespesasTab({
                 despesas.map((d) => (
                   <tr
                     key={d.id}
-                    className="border-b hover:bg-slate-50 cursor-pointer"
+                    className={`border-b cursor-pointer ${
+                      notas.situacoes.get(d.id) === "sem_nota"
+                        ? "bg-red-50 hover:bg-red-100"
+                        : "hover:bg-slate-50"
+                    }`}
                     onClick={() => handleVerDetalhes(d)}
                   >
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                      {/* aqui, e não numa coluna: as colunas podem ser escondidas */}
+                      {["sem_nota", "autorizada"].includes(notas.situacoes.get(d.id)) && (
+                        <Badge
+                          className={`mb-1 block w-max text-xs ${
+                            notas.situacoes.get(d.id) === "sem_nota"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                          title={notas.dados?.indice.autorizacaoPorTransacao.get(d.id)?.motivo}
+                        >
+                          {SITUACAO_NOTA[notas.situacoes.get(d.id)]}
+                        </Badge>
+                      )}
                       <Checkbox
                         checked={itensSelecionados.includes(d.id)}
                         onCheckedChange={(checked, event) => {
@@ -2022,6 +2083,30 @@ export default function DespesasTab({
                                 Desfazer conciliação
                               </DropdownMenuItem>
                             )}
+                            {notas.dados?.instalada && notas.situacoes.get(d.id) === "sem_nota" && (
+                              <DropdownMenuItem onClick={() => handleAutorizarSemNota(d)}>
+                                <CheckCircle2 className="w-4 h-4 mr-2" />
+                                Autorizar sem nota
+                              </DropdownMenuItem>
+                            )}
+                            {notas.situacoes.get(d.id) === "autorizada" && (
+                              <DropdownMenuItem onClick={() => handleRevogarSemNota(d)}>
+                                <Link2Off className="w-4 h-4 mr-2" />
+                                Retirar autorização
+                              </DropdownMenuItem>
+                            )}
+                            {notas.dados?.instalada &&
+                              notasDaDespesa(d, notas.dados.indice)
+                                .filter((n) => n.transacao_id === d.id)
+                                .map((n) => (
+                                  <DropdownMenuItem
+                                    key={n.id}
+                                    onClick={() => handleDesligarNota(n)}
+                                  >
+                                    <Link2Off className="w-4 h-4 mr-2" />
+                                    Desligar nota {n.numero || ""}
+                                  </DropdownMenuItem>
+                                ))}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={() => handleOpen(d)}>
                               <Edit className="w-4 h-4 mr-2" />

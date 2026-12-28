@@ -35,6 +35,7 @@ import {
 import { consultarPeloRepasse, repasseConfigurado } from "../_shared/dfe/repasse.ts";
 
 const BUCKET_CERTIFICADOS = "certificados-assinatura";
+const BUCKET_XML = "nfe-xml";
 
 function pemDoDer(der: Uint8Array): string {
   let bin = "";
@@ -172,6 +173,23 @@ Deno.serve(
     let lotes = 0;
     let esperar: string | null = null;
 
+    // XML inteiro (quando a Receita manda): vira anexo da despesa ligada (migração 0205).
+    // Falhar aqui não perde a nota: ela só fica sem o arquivo.
+    const guardarXml = async (chave: string, xml: string): Promise<string | null> => {
+      const caminho = `${empresaId}/${chave}.xml`;
+      const { error } = await admin.storage
+        .from(BUCKET_XML)
+        .upload(caminho, new TextEncoder().encode(xml), {
+          contentType: "application/xml",
+          upsert: true,
+        });
+      if (error) {
+        console.error("[dfe-consultar] guardar o XML:", error.message);
+        return null;
+      }
+      return `${BUCKET_XML}/${caminho}`;
+    };
+
     try {
       while (lotes < maxLotes) {
         lotes++;
@@ -187,7 +205,8 @@ Deno.serve(
         primeiroNSU ??= r.documentos[0]?.nsu ?? null;
 
         for (const doc of r.documentos) {
-          const lido = lerDocumento(doc.schema, await descompactar(doc.conteudo));
+          const xml = await descompactar(doc.conteudo);
+          const lido = lerDocumento(doc.schema, xml);
           if (!lido) continue;
           if (lido.tipo === "evento") {
             if (lido.cancelamento) {
@@ -204,7 +223,7 @@ Deno.serve(
           }
           const { data: existente } = await admin
             .from("nota_fiscal_eletronica")
-            .select("id, status")
+            .select("id, status, xml_url")
             .eq("empresa_id", empresaId)
             .eq("chave_nfe", lido.chave)
             .is("deleted_at", null)
@@ -217,6 +236,16 @@ Deno.serve(
                 .update({ status: "Cancelada" })
                 .eq("id", existente.id);
               canceladas++;
+            }
+            // o resumo veio antes e agora chegou o XML inteiro: guarda, sem mudar os dados
+            if (lido.completa && !existente.xml_url) {
+              const ref = await guardarXml(lido.chave, xml);
+              if (ref) {
+                await admin
+                  .from("nota_fiscal_eletronica")
+                  .update({ xml_url: ref })
+                  .eq("id", existente.id);
+              }
             }
             continue;
           }
@@ -236,6 +265,7 @@ Deno.serve(
             valor_total: lido.valor_total,
             status: lido.cancelada ? "Cancelada" : "Pendente Conferencia",
             origem_captura: "receita_dfe",
+            xml_url: lido.completa ? await guardarXml(lido.chave, xml) : null,
             nsu: doc.nsu,
             observacoes: lido.completa ? null : "Resumo vindo da Receita (sem os itens da nota).",
           });
