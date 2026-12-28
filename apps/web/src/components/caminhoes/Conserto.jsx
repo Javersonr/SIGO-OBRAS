@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { registrarConserto } from "@/lib/caminhoes/dados";
 import { conferirConserto, pedeCapacitado, resumoDe } from "@/lib/caminhoes/decisao";
-import { Campo, Gravar, Opcao, useAcao } from "./comum";
+import { BotaoGrande, Campo, Gravar, Opcao, useAcao } from "./comum";
 import { EscolherArquivo } from "./TirarFoto";
 
 // os tipos que o balde "inspecoes" aceita; com a lista, o iPhone converte a foto para JPEG
@@ -67,6 +67,16 @@ export default function Conserto({ p, outros, hoje, gravou }) {
       <EscolherArquivo tipos={FOTOS} arquivo={foto} escolher={setFoto}>
         Foto do conserto ou da nota
       </EscolherArquivo>
+      {foto && (
+        <BotaoGrande
+          variant="outline"
+          className="w-full"
+          disabled={ocupado}
+          onClick={() => setFoto(null)}
+        >
+          Tirar a foto
+        </BotaoGrande>
+      )}
       {pedeCapacitado(p) && (
         <label className="flex items-start gap-3 rounded-lg border p-3">
           <Checkbox

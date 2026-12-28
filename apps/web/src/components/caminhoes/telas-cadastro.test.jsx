@@ -343,8 +343,8 @@ describe("Cadastro", () => {
     ];
     expect(texto(abrir(cadastro({ caminhoes, faltas })))).toContain(
       "Falta completar Pode esperar 117 ferramentas estão sem foto. Resolver " +
-        "Pode esperar Falta escolher quem usa: Caminhão 1, Caminhão 2 e Caminhão 3. " +
-        "Motorista, operador e encarregado. As vistorias funcionam sem isto. Resolver Caminhões"
+        "Pode esperar Falta escolher o motorista, o operador e o encarregado: Caminhão 1, Caminhão 2 e Caminhão 3. " +
+        "Toque em Quem usa, no caminhão. As vistorias funcionam sem isto. Resolver Caminhões"
     );
   });
 

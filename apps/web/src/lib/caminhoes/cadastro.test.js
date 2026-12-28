@@ -287,14 +287,21 @@ describe("onde se resolve cada falta", () => {
       "ferramenta_sem_foto",
       "sem_substituto",
       "sem_celular c1",
-      "Falta escolher quem usa: Caminhão 1, Caminhão 2 e Caminhão 3.",
+      "Falta escolher o motorista, o operador e o encarregado: Caminhão 1, Caminhão 2 e Caminhão 3.",
     ]);
     const ultima = juntas.at(-1);
     expect(ultima.grave).toBe(false);
     expect(lugarDaFalta(ultima, { caminhoes: tres })).toEqual({
       ir: "caminhoes",
-      dica: `Motorista, operador e encarregado. ${FUNCIONA}`,
+      dica: `Toque em Quem usa, no caminhão. ${FUNCIONA}`,
     });
+  });
+
+  it("o aviso muda quando a pessoa resolve uma parte: diz só o que ainda falta", () => {
+    const faltas = ["c1", "c3"].map((id) => sem("sem_encarregado", id));
+    expect(faltasEmOrdem({ faltas, caminhoes: tres })[0].texto).toBe(
+      "Falta escolher o encarregado: Caminhão 1 e Caminhão 3."
+    );
   });
 
   it("de um caminhão só, diz o que falta nele e abre Quem usa", () => {

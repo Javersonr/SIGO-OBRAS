@@ -125,10 +125,15 @@ function quemUsa(faltas, caminhoes) {
   const ids = [...new Set(faltas.map((f) => f.caminhao_id))];
   if (!ids.length) return [];
   const nomes = caminhoes.filter((c) => ids.includes(c.id)).map((c) => c.ficha.apelido);
+  const papeis = emLista(
+    Object.keys(QUEM_USA)
+      .filter((tipo) => faltas.some((f) => f.tipo === tipo))
+      .map((tipo) => QUEM_USA[tipo])
+  );
   const texto =
     ids.length > 1
-      ? `Falta escolher quem usa: ${emLista(nomes)}.`
-      : `${nomes[0]}: falta escolher ${emLista(faltas.map((f) => QUEM_USA[f.tipo]))}.`;
+      ? `Falta escolher ${papeis}: ${emLista(nomes)}.`
+      : `${nomes[0]}: falta escolher ${papeis}.`;
   return [{ tipo: "quem_usa", grave: false, caminhao_id: ids.length > 1 ? null : ids[0], texto }];
 }
 
@@ -156,7 +161,7 @@ export function lugarDaFalta({ tipo, caminhao_id: id }, cadastro) {
     case "quem_usa":
       return id
         ? { ir: "pessoas", id, dica: SEM_ISTO }
-        : { ir: "caminhoes", dica: `Motorista, operador e encarregado. ${SEM_ISTO}` };
+        : { ir: "caminhoes", dica: `Toque em Quem usa, no caminhão. ${SEM_ISTO}` };
     case "encarregado_sem_telefone":
       return { dica: "Escreva o telefone dele na aba Funcionários." };
     case "sem_placa":

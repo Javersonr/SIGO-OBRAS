@@ -51,7 +51,7 @@ import { PedirFoto } from "./TirarFoto";
 /** Reduz e manda. Devolve "bucket/caminho", que é o que o banco guarda. */
 async function enviarFoto(arquivo) {
   const { bytes, mime } = await reduzirArquivo(arquivo, 800).catch(() => {
-    throw new Error("Não deu para abrir esta foto. Tire outra pela câmera.");
+    throw new Error("Não deu para abrir esta foto. Escolha ou tire outra.");
   });
   const file = new File([bytes], "ferramenta.jpg", { type: mime });
   const envio = sigo.integrations.Core.UploadFile({ file, bucket: "inspecoes" });
