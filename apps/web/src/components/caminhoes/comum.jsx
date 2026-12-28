@@ -15,6 +15,7 @@ import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { Button } from "@/components/ui/button";
 import SheetModal from "@/components/ui/sheet-modal";
+import { criarPilha } from "@/lib/caminhoes/voltar";
 import { cn } from "@/lib/utils";
 
 /** Lê e guarda. A resposta que chega depois de outra leitura mais nova é jogada fora. */
@@ -211,38 +212,54 @@ export const BotaoGrande = ({ className, ...resto }) => (
   <Button className={cn("h-12 text-base", className)} {...resto} />
 );
 
+let porNaPilha; // uma só para a página toda
+/** Enquanto a folha está aberta, o botão de voltar do celular faz o mesmo que a seta dela. */
+function useVoltarDoCelular(voltar) {
+  const seta = useRef(voltar);
+  useEffect(() => {
+    seta.current = voltar;
+  });
+  useEffect(() => {
+    porNaPilha ??= criarPilha(window);
+    return porNaPilha(() => seta.current());
+  }, []);
+}
+
 /**
  * A folha que cobre a tela. A seta fica no cabeçalho porque ele cobre o X da SheetModal, e no celular não há "fora" para
  * tocar. `rodape` fica preso embaixo.
  */
-export const Folha = ({ titulo, detalhe, voltar, rodape, children }) => (
-  <SheetModal
-    open
-    onOpenChange={(abrir) => !abrir && voltar()}
-    headerClassName="!px-4 !py-3"
-    contentClassName="mx-auto w-full max-w-2xl space-y-5 !px-4"
-    footer={rodape && <div className="mx-auto max-w-2xl space-y-3">{rodape}</div>}
-    title={
-      <span className="flex items-center gap-2 text-left">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Voltar"
-          className="h-12 w-12 shrink-0 [&_svg]:size-6"
-          onClick={voltar}
-        >
-          <ArrowLeft />
-        </Button>
-        <span>
-          {titulo}
-          <span className="block text-sm font-normal text-slate-600">{detalhe}</span>
+export function Folha({ titulo, detalhe, voltar, rodape, children }) {
+  useVoltarDoCelular(voltar);
+  return (
+    <SheetModal
+      open
+      onOpenChange={(abrir) => !abrir && voltar()}
+      headerClassName="!px-4 !py-3"
+      contentClassName="mx-auto w-full max-w-2xl space-y-5 !px-4"
+      footer={rodape && <div className="mx-auto max-w-2xl space-y-3">{rodape}</div>}
+      title={
+        <span className="flex items-center gap-2 text-left">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Voltar"
+            className="h-12 w-12 shrink-0 [&_svg]:size-6"
+            onClick={voltar}
+          >
+            <ArrowLeft />
+          </Button>
+          <span>
+            {titulo}
+            <span className="block text-sm font-normal text-slate-600">{detalhe}</span>
+          </span>
         </span>
-      </span>
-    }
-  >
-    {children}
-  </SheetModal>
-);
+      }
+    >
+      {children}
+    </SheetModal>
+  );
+}
 
 export const Campo = ({ nome, children }) => (
   <label className="block space-y-1.5">
