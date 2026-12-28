@@ -79,6 +79,19 @@ export function noPeriodo(valor, inicio, fim) {
   return !!dia && !(inicio && dia < inicio) && !(fim && dia > fim);
 }
 
+/**
+ * Os seis meses dos gráficos do Painel, do mais antigo ao atual: [{ label: "jul.", mes: "2026-07" }, ...]. Recuar
+ * o mês a partir do dia 31 pula os meses curtos (31/12 menos um mês cai em 01/12): aqui se parte do dia 1º.
+ */
+export const ultimosSeisMeses = (hoje = new Date()) =>
+  [5, 4, 3, 2, 1, 0].map((atras) => {
+    const dia1 = new Date(hoje.getFullYear(), hoje.getMonth() - atras, 1);
+    return {
+      label: dia1.toLocaleString("pt-BR", { month: "short" }),
+      mes: diaCalendario(dia1).slice(0, 7),
+    };
+  });
+
 /** Idade em anos completos; sem data de nascimento → 0. */
 export function idadeEmAnos(nascimento, hoje = new Date()) {
   const nasc = lerData(nascimento);

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { sigo } from "@/api/sigoClient";
+import { carregarPainelOportunidades } from "@/lib/painel-oportunidades";
 import { useEmpresa } from "../../../Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Target, TrendingUp, CheckCircle, XCircle } from "lucide-react";
@@ -29,56 +30,7 @@ export default function WidgetDashOportunidades({ onDadosCarregados }) {
 
   const load = async () => {
     try {
-      const [oportunidades, status] = await Promise.all([
-        sigo.entities.Oportunidade.filter({ empresa_id: empresaAtiva.id }),
-        sigo.entities.StatusOportunidade.filter({ empresa_id: empresaAtiva.id }),
-      ]);
-
-      // Indexa status por id antes dos filtros — antes era O(n*m) com find()
-      // dentro de cada filter(). Com 1k oportunidades × 20 status = 60k iterações
-      // por load. Agora: 1 pré-cálculo O(m) + filtros O(n).
-      const statusById = new Map(status.map((s) => [s.id, s]));
-      const abertas = oportunidades.filter((o) => statusById.get(o.status_id)?.tipo === "aberto");
-      const ganhas = oportunidades.filter((o) => statusById.get(o.status_id)?.tipo === "ganho");
-      const perdidas = oportunidades.filter((o) => statusById.get(o.status_id)?.tipo === "perdido");
-
-      const valorTotal = abertas.reduce((acc, o) => acc + (o.valor || 0), 0);
-      const valorGanho = ganhas.reduce((acc, o) => acc + (o.valor || 0), 0);
-
-      // Por status
-      const porStatus = status
-        .map((s) => ({
-          name: s.nome,
-          value: oportunidades.filter((o) => o.status_id === s.id).length,
-          cor: s.cor || "#64748b",
-        }))
-        .filter((s) => s.value > 0);
-
-      // Últimos 6 meses
-      const meses = [];
-      for (let i = 5; i >= 0; i--) {
-        const d = new Date();
-        d.setMonth(d.getMonth() - i);
-        const label = d.toLocaleString("pt-BR", { month: "short" });
-        const mes = d.getMonth();
-        const ano = d.getFullYear();
-        const count = oportunidades.filter((o) => {
-          const dt = new Date(o.created_date);
-          return dt.getMonth() === mes && dt.getFullYear() === ano;
-        }).length;
-        meses.push({ label, count });
-      }
-
-      const d = {
-        abertas: abertas.length,
-        ganhas: ganhas.length,
-        perdidas: perdidas.length,
-        valorTotal,
-        valorGanho,
-        porStatus,
-        meses,
-        total: oportunidades.length,
-      };
+      const d = await carregarPainelOportunidades(sigo, empresaAtiva.id);
       setData(d);
       onDadosCarregados?.(d);
     } catch (e) {

@@ -12,6 +12,7 @@ import {
   noPeriodo,
   somarDias,
   temHora,
+  ultimosSeisMeses,
 } from "./data-calendario";
 
 // O defeito só aparece em fuso a oeste de Greenwich, e o CI roda em UTC: o fuso é fixado aqui.
@@ -150,6 +151,25 @@ describe("diasAte", () => {
   it("sem data devolve null (não é zero dias)", () => {
     expect(diasAte(null, manha)).toBe(null);
     expect(diasAte("", manha)).toBe(null);
+  });
+});
+
+describe("ultimosSeisMeses", () => {
+  it("no dia 31 nenhum mês se repete nem some", () => {
+    expect(ultimosSeisMeses(new Date(2026, 11, 31, 10)).map((m) => m.mes)).toEqual([
+      "2026-07",
+      "2026-08",
+      "2026-09",
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+  });
+
+  it("atravessa o ano e traz o nome do mês para o gráfico", () => {
+    const meses = ultimosSeisMeses(new Date(2027, 0, 5, 10));
+    expect(meses[0]).toEqual({ label: "ago.", mes: "2026-08" });
+    expect(meses.at(-1)).toEqual({ label: "jan.", mes: "2027-01" });
   });
 });
 

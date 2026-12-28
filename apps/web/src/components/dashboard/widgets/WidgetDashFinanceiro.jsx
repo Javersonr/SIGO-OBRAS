@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { sigo } from "@/api/sigoClient";
+import { carregarPainelFinanceiro } from "@/lib/painel-financeiro";
 import { useEmpresa } from "../../../Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -10,8 +11,6 @@ import {
   ArrowDownCircle,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { estaVencido, isStatusPago } from "@/lib/financeiro-utils";
-import { diaCalendario, diasAte } from "@/lib/data-calendario";
 
 export default function WidgetDashFinanceiro({ onDadosCarregados }) {
   const { empresaAtiva } = useEmpresa();
@@ -25,83 +24,7 @@ export default function WidgetDashFinanceiro({ onDadosCarregados }) {
 
   const load = async () => {
     try {
-      const hoje = new Date();
-      const inicioMes = diaCalendario(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
-      const fimMes = diaCalendario(new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0));
-
-      const transacoes = await sigo.entities.TransacaoFinanceira.filter({
-        empresa_id: empresaAtiva.id,
-      });
-
-      const doMes = transacoes.filter((t) => {
-        const d = diaCalendario(t.data_lancamento || t.created_date);
-        return d >= inicioMes && d <= fimMes;
-      });
-
-      const receitasMes = doMes
-        .filter((t) => t.tipo === "Receita" || t.tipo === "receita")
-        .reduce((a, t) => a + (t.valor || 0), 0);
-      const despesasMes = doMes
-        .filter((t) => t.tipo === "Despesa" || t.tipo === "despesa")
-        .reduce((a, t) => a + (t.valor || 0), 0);
-      const saldoMes = receitasMes - despesasMes;
-
-      // Vencimentos nos próximos 7 dias
-      const vencendo = transacoes.filter((t) => {
-        if (isStatusPago(t.status)) return false;
-        const dias = diasAte(t.data_vencimento);
-        return dias !== null && dias >= 0 && dias <= 7;
-      });
-
-      const vencidos = transacoes.filter((t) => {
-        if (isStatusPago(t.status)) return false;
-        return estaVencido(t.data_vencimento);
-      });
-
-      const valorVencidos = vencidos.reduce((a, t) => a + (t.valor || 0), 0);
-      const valorVencendo = vencendo.reduce((a, t) => a + (t.valor || 0), 0);
-
-      // Últimos 6 meses
-      const meses = [];
-      for (let i = 5; i >= 0; i--) {
-        const d = new Date();
-        d.setMonth(d.getMonth() - i);
-        const label = d.toLocaleString("pt-BR", { month: "short" });
-        const mes = d.getMonth();
-        const ano = d.getFullYear();
-        const rec = transacoes
-          .filter((t) => {
-            const dt = new Date(t.created_date);
-            return (
-              dt.getMonth() === mes &&
-              dt.getFullYear() === ano &&
-              (t.tipo === "Receita" || t.tipo === "receita")
-            );
-          })
-          .reduce((a, t) => a + (t.valor || 0), 0);
-        const desp = transacoes
-          .filter((t) => {
-            const dt = new Date(t.created_date);
-            return (
-              dt.getMonth() === mes &&
-              dt.getFullYear() === ano &&
-              (t.tipo === "Despesa" || t.tipo === "despesa")
-            );
-          })
-          .reduce((a, t) => a + (t.valor || 0), 0);
-        meses.push({ label, receitas: rec, despesas: desp });
-      }
-
-      const d = {
-        receitasMes,
-        despesasMes,
-        saldoMes,
-        vencendo: vencendo.length,
-        vencidos: vencidos.length,
-        valorVencidos,
-        valorVencendo,
-        meses,
-      };
+      const d = await carregarPainelFinanceiro(sigo, empresaAtiva.id);
       setData(d);
       onDadosCarregados?.(d);
     } catch (e) {

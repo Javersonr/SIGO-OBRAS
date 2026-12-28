@@ -4,7 +4,7 @@ import { useEmpresa } from "../../../Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FolderKanban, CheckCircle, Clock, AlertCircle } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import { estaVencido } from "@/lib/financeiro-utils";
+import { carregarPainelProjetos } from "@/lib/painel-projetos";
 
 export default function WidgetDashProjetos({ onDadosCarregados }) {
   const { empresaAtiva } = useEmpresa();
@@ -18,36 +18,7 @@ export default function WidgetDashProjetos({ onDadosCarregados }) {
 
   const load = async () => {
     try {
-      const projetos = await sigo.entities.Projeto.filter({ empresa_id: empresaAtiva.id });
-
-      const ativos = projetos.filter((p) => p.status === "Em Andamento" || p.status === "Ativo");
-      const concluidos = projetos.filter(
-        (p) => p.status === "Concluído" || p.status === "Finalizado"
-      );
-      const pausados = projetos.filter((p) => p.status === "Pausado" || p.status === "Suspenso");
-      const atrasados = ativos.filter((p) => estaVencido(p.data_fim_prevista));
-
-      const valorTotal = projetos.reduce((acc, p) => acc + (p.valor_contrato || 0), 0);
-      const valorAtivos = ativos.reduce((acc, p) => acc + (p.valor_contrato || 0), 0);
-
-      // Por status para gráfico
-      const statusMap = {};
-      projetos.forEach((p) => {
-        const s = p.status || "Indefinido";
-        statusMap[s] = (statusMap[s] || 0) + 1;
-      });
-      const porStatus = Object.entries(statusMap).map(([name, value]) => ({ name, value }));
-
-      const d = {
-        total: projetos.length,
-        ativos: ativos.length,
-        concluidos: concluidos.length,
-        pausados: pausados.length,
-        atrasados: atrasados.length,
-        valorTotal,
-        valorAtivos,
-        porStatus,
-      };
+      const d = await carregarPainelProjetos(sigo, empresaAtiva.id);
       setData(d);
       onDadosCarregados?.(d);
     } catch (e) {
@@ -119,7 +90,7 @@ export default function WidgetDashProjetos({ onDadosCarregados }) {
               </div>
               <AlertCircle className="w-8 h-8 text-red-200" />
             </div>
-            <p className="text-xs text-slate-400 mt-1">prazo vencido</p>
+            <p className="text-xs text-slate-400 mt-1">contrato vencido</p>
           </CardContent>
         </Card>
       </div>
