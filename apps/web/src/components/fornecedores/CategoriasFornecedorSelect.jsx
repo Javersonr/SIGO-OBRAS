@@ -91,7 +91,8 @@ export default function CategoriasFornecedorSelect({ empresaId, value, onChange 
             </Badge>
           );
         })}
-        <Popover open={aberto} onOpenChange={setAberto}>
+        {/* modal: rola e fecha certo dentro da janela, como no EntityCombobox */}
+        <Popover open={aberto} onOpenChange={setAberto} modal>
           <PopoverTrigger asChild>
             <Button type="button" variant="outline" size="sm" className="h-7">
               <Plus className="w-3.5 h-3.5 mr-1" />
