@@ -2,7 +2,7 @@
 // conferências são as do cam_documento_lancar e do cam_equipamento_salvar (0199), ditas antes de gravar; quem manda
 // continua sendo o banco.
 import { dataPorExtenso, diaCalendario, diasAte, lerData } from "@/lib/data-calendario";
-import { numeroBr } from "@/lib/fechamento-caixa";
+import { numeroBr } from "@/lib/numero-br";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
 import { duracao, primeiroDia } from "./cadastro";

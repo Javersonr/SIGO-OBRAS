@@ -85,13 +85,8 @@ export default function DespesaModal({
   onDesfazerConciliacao,
   podeEditar,
   // anexo que já subiu no "Ler documento" ({ nome, url: ref, tipo }). Sem esta
-  // prop o botão "Ler documento" não aparece (nova despesa, edição, pré-lançamento
-  // e reconciliação passam).
+  // prop o botão "Ler documento" não aparece (nova despesa e edição passam).
   adicionarAnexoPronto,
-  // false quando o pai grava só os campos básicos (pré-lançamento e reconciliação: não gravam
-  // parcelas, itens da nota nem chave/número do documento). Aí a leitura não liga o
-  // parcelamento, não abre "Associar materiais" e não checa duplicidade da chave da NF-e.
-  salvaDadosDoDocumento = true,
 }) {
   // tipoDespesa pode vir do parent ou ser local — usamos local fallback.
   const [tipoDespesaLocal, setTipoDespesaLocal] = useState(tipoDespesaProp || "geral");
@@ -190,7 +185,7 @@ export default function DespesaModal({
     handleRemoverAnexo(index);
   };
 
-  // Lançamento novo, pré-lançamento e conciliação (sem selectedItem): o pai preenche o formulário
+  // Lançamento novo (sem selectedItem): o pai preenche o formulário
   // depois de abrir, então a referência é como ele estava no primeiro toque ou tecla do usuário.
   const marcarPrimeiroToque = () => {
     if (!selectedItem && !noPrimeiroToque) setNoPrimeiroToque(fotografar());
@@ -265,8 +260,7 @@ export default function DespesaModal({
       categorias,
     });
     const { patch, pessoaSugerida } = montado;
-    // Na edição o parcelamento da despesa não muda; pré-lançamento e reconciliação não gravam
-    // parcelas nem itens da nota (ver adequarLeituraAoContexto).
+    // Na edição o parcelamento da despesa não muda (ver adequarLeituraAoContexto).
     const {
       parcelas: parcelasLidas,
       itens,
@@ -275,7 +269,6 @@ export default function DespesaModal({
     } = adequarLeituraAoContexto(montado, {
       edicao: Boolean(selectedItem),
       jaGerouEstoque: Boolean(selectedItem?.gerou_entrada_estoque),
-      salvaDadosDoDocumento,
     });
     const { categoria_id: categoriaId, categoria_nome: categoriaNome, ...resto } = patch;
     setForm((prev) => ({
@@ -392,10 +385,9 @@ export default function DespesaModal({
   }, [empresaAtiva?.id]);
 
   // Re-verifica duplicidade quando o usuário edita a chave manualmente.
-  // Pré-lançamento e reconciliação não gravam a chave: o aviso "vai falhar no banco" seria falso.
   useEffect(() => {
     const chave = form?.chave_nfe;
-    if (!chave || !empresaAtiva?.id || !salvaDadosDoDocumento) {
+    if (!chave || !empresaAtiva?.id) {
       setTransacaoDuplicada(null);
       return;
     }
@@ -414,7 +406,7 @@ export default function DespesaModal({
     return () => {
       cancelled = true;
     };
-  }, [form?.chave_nfe, empresaAtiva?.id, selectedItem?.id, salvaDadosDoDocumento]);
+  }, [form?.chave_nfe, empresaAtiva?.id, selectedItem?.id]);
 
   const fornecedoresOrdenados = useMemo(() => {
     return [...fornecedoresLocais].sort((a, b) =>
@@ -1867,15 +1859,6 @@ export default function DespesaModal({
                 }
               }
               onReload();
-            }
-          }}
-          onExcluir={async (item) => {
-            try {
-              await sigo.entities.PreLancamento.delete(item.id);
-              setShowModalPagamento(false);
-              onReload();
-            } catch (err) {
-              alert("Erro ao excluir pré-lançamento: " + err.message);
             }
           }}
         />

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
+import { toast } from "sonner";
 import { safeParseJSON } from "@/lib/json-utils";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from "@/components/ui/sheet";
@@ -169,6 +170,19 @@ export default function EditarTarefas({
   const formatCurrency = (v) =>
     new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v || 0);
 
+  /** false = o banco recusou: a janela segue aberta, com o aviso. */
+  const gravarTarefa = async (registro) => {
+    try {
+      if (tarefa) await sigo.entities.TarefaProjeto.update(tarefa.id, registro);
+      else await sigo.entities.TarefaProjeto.create(registro);
+      return true;
+    } catch (error) {
+      console.error("Erro ao salvar a tarefa:", error);
+      toast.error("Não foi possível salvar a tarefa. Tente de novo.");
+      return false;
+    }
+  };
+
   const handleSalvar = async () => {
     if (!dados.titulo.trim()) return;
 
@@ -188,7 +202,7 @@ export default function EditarTarefas({
       descricao: dados.descricao,
       status: dados.status,
       prioridade: dados.prioridade,
-      responsavel_principal_id: dados.responsavel_principal_id,
+      responsavel_principal_id: dados.responsavel_principal_id || null,
       responsavel_principal_nome:
         responsavelPrincipal?.nome_completo || responsavelPrincipal?.usuario_email || "",
       responsavel_principal_email: responsavelPrincipal?.usuario_email || "",
@@ -204,13 +218,7 @@ export default function EditarTarefas({
       data_conclusao: dados.status === "Concluída" ? hojeLocalISO() : null,
     };
 
-    if (tarefa) {
-      await sigo.entities.TarefaProjeto.update(tarefa.id, dataComum);
-    } else {
-      await sigo.entities.TarefaProjeto.create(dataComum);
-    }
-
-    onClose();
+    if (await gravarTarefa(dataComum)) onClose();
   };
 
   const handleAdicionarSubtarefa = async () => {
@@ -277,7 +285,7 @@ export default function EditarTarefas({
       descricao: dados.descricao,
       status: "Concluída",
       prioridade: dados.prioridade,
-      responsavel_principal_id: dados.responsavel_principal_id,
+      responsavel_principal_id: dados.responsavel_principal_id || null,
       responsavel_principal_nome:
         responsavelPrincipal?.nome_completo || responsavelPrincipal?.usuario_email || "",
       responsavel_principal_email: responsavelPrincipal?.usuario_email || "",
@@ -293,9 +301,9 @@ export default function EditarTarefas({
       data_conclusao: hojeLocalISO(),
     };
 
-    if (tarefa) {
-      await sigo.entities.TarefaProjeto.update(tarefa.id, dataComum);
+    if (!(await gravarTarefa(dataComum))) return;
 
+    if (tarefa) {
       // Liberar tarefas que dependiam desta e agora podem ser desbloqueadas
       const todasTarefas = await sigo.entities.TarefaProjeto.filter({
         empresa_id: empresaAtiva.id,
@@ -320,8 +328,6 @@ export default function EditarTarefas({
       for (const t of tarefasParaLiberar) {
         await sigo.entities.TarefaProjeto.update(t.id, { status: "A Fazer" });
       }
-    } else {
-      await sigo.entities.TarefaProjeto.create(dataComum);
     }
 
     onClose();

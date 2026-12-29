@@ -208,29 +208,17 @@ export function montarPreenchimento(doc, { tipo, pessoas = [], categorias = [] }
  *    extrato. As duplicatas do documento não viram parcelas (e o usuário é avisado).
  *  - `jaGerouEstoque`: a despesa já teve entrada de estoque; os itens da nota não voltam para
  *    "Associar materiais" (um novo salvar lançaria a entrada em dobro).
- *  - `salvaDadosDoDocumento: false` (pré-lançamento e reconciliação): o pai grava só os campos
- *    básicos, então parcelas e itens da nota (estoque) não seriam gravados.
  *
  * @param {{ parcelas: object[], itens: object[], avisos: string[] }} leitura saída do montarPreenchimento
- * @param {{ edicao?: boolean, jaGerouEstoque?: boolean, salvaDadosDoDocumento?: boolean }} contexto
+ * @param {{ edicao?: boolean, jaGerouEstoque?: boolean }} contexto
  * @returns {{ parcelas: object[], itens: object[], avisos: string[], tocaParcelamento: boolean }}
  *   tocaParcelamento: a tela pode ligar/desligar o parcelamento a partir da leitura
  */
 export function adequarLeituraAoContexto(
   { parcelas = [], itens = [], avisos = [] } = {},
-  { edicao = false, jaGerouEstoque = false, salvaDadosDoDocumento = true } = {}
+  { edicao = false, jaGerouEstoque = false } = {}
 ) {
   const nota = [...avisos];
-
-  if (!salvaDadosDoDocumento) {
-    if (parcelas.length > 1) {
-      nota.push(
-        `O documento traz ${parcelas.length} vencimentos, mas esta tela não divide em parcelas: ` +
-          "confira o valor e o vencimento."
-      );
-    }
-    return { parcelas: [], itens: [], avisos: nota, tocaParcelamento: false };
-  }
 
   if (!edicao) return { parcelas, itens, avisos: nota, tocaParcelamento: true };
 

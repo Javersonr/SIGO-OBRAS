@@ -2,6 +2,7 @@ import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useRef } from "react";
 import { sigo } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
+import { escreverMencao, quemFoiMencionado } from "@/lib/chat-mencoes";
 import { Send, Paperclip, X, AtSign } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,23 +29,12 @@ export default function MessageInput({ onEnviar, usuariosEmpresa }) {
       };
     }
 
-    // Extrair menções da mensagem
-    const mencoes = [];
-    const mencaoRegex = /@(\w+)/g;
-    let match;
-    while ((match = mencaoRegex.exec(mensagem)) !== null) {
-      const email = match[1];
-      const usuario = usuariosEmpresa.find((u) =>
-        u.usuario_email?.toLowerCase().startsWith(email.toLowerCase())
-      );
-      if (usuario) {
-        mencoes.push(usuario.usuario_id || usuario.id);
-      }
-    }
+    const mencoes = quemFoiMencionado(mensagem, usuariosEmpresa).map((u) => u.usuario_id || u.id);
 
     await onEnviar(mensagem, arquivoData, mencoes);
     setMensagem("");
     setArquivo(null);
+    setShowMencoes(false);
   };
 
   const handleUploadFile = async (e) => {
@@ -89,8 +79,9 @@ export default function MessageInput({ onEnviar, usuariosEmpresa }) {
 
   const inserirMencao = (usuario) => {
     const antes = mensagem.substring(0, cursorPosition - 1);
-    const depois = mensagem.substring(cursorPosition);
-    const novaMensagem = `${antes}@${usuario.usuario_email.split("@")[0]} ${depois}`;
+    // o que já tinha sido digitado para achar a pessoa sai
+    const depois = mensagem.substring(cursorPosition).replace(/^\S*\s?/, "");
+    const novaMensagem = `${antes}${escreverMencao(usuario, usuariosEmpresa)} ${depois}`;
     setMensagem(novaMensagem);
     setShowMencoes(false);
     textareaRef.current?.focus();

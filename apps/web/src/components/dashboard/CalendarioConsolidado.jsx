@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { sigo } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { safeParseJSON } from "@/lib/json-utils";
 import { useEmpresa } from "../../Layout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -219,7 +220,7 @@ export default function CalendarioConsolidado() {
       await new Promise((r) => setTimeout(r, 150));
       const [status, usuarios] = await Promise.all([
         sigo.entities.StatusOportunidade.filter({ empresa_id: op.empresa_id }),
-        sigo.entities.UsuarioEmpresa.filter({ empresa_id: op.empresa_id, ativo: true }),
+        pessoasDaEmpresa(op.empresa_id),
       ]);
       setStatusListDetalhe(status.sort((a, b) => a.ordem - b.ordem));
       setUsuariosDetalhe(usuarios);

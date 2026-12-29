@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { FileText, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { separarMencoes } from "@/lib/chat-mencoes";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import ImgStorage from "@/components/ImgStorage";
@@ -27,20 +28,16 @@ export default function MessageList({ mensagens, loading, currentUserId, usuario
     );
   }
 
-  const renderMensagem = (texto) => {
-    // Processar menções @usuario
-    const parts = texto.split(/(@\w+)/g);
-    return parts.map((part, idx) => {
-      if (part.startsWith("@")) {
-        return (
-          <span key={idx} className="bg-blue-100 text-blue-700 px-1 rounded font-medium">
-            {part}
-          </span>
-        );
-      }
-      return part;
-    });
-  };
+  const renderMensagem = (texto) =>
+    separarMencoes(texto).map((pedaco, idx) =>
+      pedaco.mencao ? (
+        <span key={idx} className="bg-blue-100 text-blue-700 px-1 rounded font-medium">
+          {pedaco.texto}
+        </span>
+      ) : (
+        pedaco.texto
+      )
+    );
 
   return (
     <div className="space-y-4">

@@ -48,18 +48,6 @@ export const ESTRUTURA_PERMISSOES = {
       Receitas: { funcoes: ["visualizar", "criar", "editar", "deletar"] },
       Despesas: { funcoes: ["visualizar", "criar", "editar", "deletar"] },
       Recorrentes: { funcoes: ["visualizar", "criar", "editar", "deletar"] },
-      "Pré-Lançamentos": {
-        funcoes: [
-          "visualizar",
-          "criar",
-          "editar",
-          "deletar",
-          "ver_todos",
-          "ver_proprios",
-          "aprovar",
-          "pagar",
-        ],
-      },
       Relatórios: { funcoes: ["visualizar", "exportar"] },
       Transferências: { funcoes: ["visualizar", "criar", "editar"] },
       "Contas e Extratos": { funcoes: ["visualizar", "editar"] },

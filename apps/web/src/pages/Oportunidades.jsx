@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { sigo } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { toast } from "sonner";
 import { useEmpresa } from "../Layout";
 import { safeParseJSON } from "@/lib/json-utils";
@@ -67,6 +68,7 @@ import {
 } from "@/components/oportunidades/oportunidade-form";
 import { pastaParaGravar } from "@/lib/pastas-arquivo";
 import { arquivaAoMudarPara, descricaoArquivadaAoGanhar } from "@/lib/oportunidade-ganho";
+import { emailsDosResponsaveis } from "@/lib/responsaveis-oportunidade";
 import { hojeLocalISO } from "@/lib/data-calendario";
 
 // Campos de texto da licitação (orgao já existia; os demais vêm da 0111).
@@ -371,7 +373,7 @@ export default function Oportunidades() {
         sigo.entities.OrigemOportunidade.filter({ empresa_id: empresaAtiva.id }),
         sigo.entities.Cliente.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.TemplateOportunidade.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.UsuarioEmpresa.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        pessoasDaEmpresa(empresaAtiva.id),
       ]);
       // "Atende?" que gravou durante esta leitura: não volta a análise sem o resultado
       const gravadas = analisesGravadasRef.current;
@@ -463,11 +465,6 @@ export default function Oportunidades() {
       resolveProjetoOrigem(op),
     ]);
 
-    const ids = safeParseJSON(op.responsaveis_ids, []);
-    const emails = (Array.isArray(ids) ? ids : [])
-      .map((id) => usuariosEmpresa.find((u) => u.id === id)?.usuario_email)
-      .filter(Boolean);
-
     const novoProjeto = await sigo.entities.Projeto.create({
       empresa_id: op.empresa_id,
       nome: op.nome || op.titulo,
@@ -480,7 +477,9 @@ export default function Oportunidades() {
       observacoes: op.observacoes,
       origem_id: origemProjeto?.id || null,
       origem_nome: origemProjeto?.nome || op.origem_nome || null,
-      responsaveis_emails: JSON.stringify(emails),
+      responsaveis_emails: JSON.stringify(
+        emailsDosResponsaveis(op.responsaveis_ids, usuariosEmpresa)
+      ),
       licitacao_modalidade: op.licitacao_modalidade,
       licitacao_data: op.licitacao_data,
       licitacao_horario: op.licitacao_horario,

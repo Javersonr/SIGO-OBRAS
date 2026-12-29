@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { sigo, supabase } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { normalizarTexto } from "@/lib/busca";
 import { logoParaPdf, desenharLogo } from "@/lib/pdf-empresa";
@@ -184,7 +185,7 @@ export default function ContratacaoTab({ empresaAtiva, user, onRegistrado }) {
       const [lista, fns, usrs, emp] = await Promise.all([
         sigo.entities.Contratacao.filter({ empresa_id: empresaAtiva.id }),
         sigo.entities.Funcao.filter({ empresa_id: empresaAtiva.id }),
-        sigo.entities.UsuarioEmpresa.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        pessoasDaEmpresa(empresaAtiva.id),
         sigo.entities.Empresa.get(empresaAtiva.id),
       ]);
       setContratacoes(lista.filter((c) => c.etapa !== "cancelado"));

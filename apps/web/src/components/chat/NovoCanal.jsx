@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
+import { quemParticipa } from "@/lib/chat-participantes";
 import { Hash, User, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,27 +57,28 @@ export default function NovoCanal({
   };
 
   const handleCriar = async () => {
-    if (!nome.trim()) return;
+    const { participantes, participantes_emails, nomes } = quemParticipa(
+      user,
+      usuariosEmpresa,
+      participantesSelecionados
+    );
+    // a mensagem direta não pede nome: leva o das pessoas
+    const nomeDoCanal =
+      tipo === "Direto" ? new Intl.ListFormat("pt-BR").format(nomes) : nome.trim();
+    if (!nomeDoCanal) return;
 
     setSaving(true);
     try {
-      const participantes =
-        tipo === "Direto" ? participantesSelecionados : [user.id, ...participantesSelecionados];
-
-      const participantesEmails = usuariosEmpresa
-        .filter((u) => participantes.includes(u.usuario_id || u.id))
-        .map((u) => u.usuario_email);
-
       const data = {
         empresa_id: empresaAtiva.id,
         tipo,
-        nome,
+        nome: nomeDoCanal,
         projeto_id: tipo === "Projeto" ? projetoId : null,
         oportunidade_id: tipo === "Oportunidade" ? oportunidadeId : null,
         solicitacao_id: tipo === "Solicitacao" ? solicitacaoId : null,
         pedido_id: tipo === "Tarefa" ? pedidoId : null,
         participantes: JSON.stringify(participantes),
-        participantes_emails: JSON.stringify(participantesEmails),
+        participantes_emails: JSON.stringify(participantes_emails),
         ativo: true,
       };
 
@@ -97,6 +99,9 @@ export default function NovoCanal({
     }
   };
 
+  // quem cria entra sempre: a lista é dos outros
+  const colegas = usuariosEmpresa.filter((u) => u.usuario_email !== user?.email);
+
   const toggleParticipante = (usuarioId) => {
     setParticipantesSelecionados((prev) =>
       prev.includes(usuarioId) ? prev.filter((id) => id !== usuarioId) : [...prev, usuarioId]
@@ -105,7 +110,7 @@ export default function NovoCanal({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full sm:max-w-lg">
+      <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
         <SheetHeader>
           <SheetTitle>Novo Canal de Chat</SheetTitle>
         </SheetHeader>
@@ -170,7 +175,7 @@ export default function NovoCanal({
                 <SelectContent>
                   {projetos.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.titulo}
+                      {p.nome}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -189,7 +194,7 @@ export default function NovoCanal({
                 <SelectContent>
                   {oportunidades.map((o) => (
                     <SelectItem key={o.id} value={o.id}>
-                      {o.titulo}
+                      {o.nome}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -240,16 +245,20 @@ export default function NovoCanal({
             <div>
               <Label>Participantes</Label>
               <div className="mt-2 space-y-2 max-h-64 overflow-y-auto border rounded-lg p-3">
-                {usuariosEmpresa.map((u) => {
-                  const usuarioId = u.usuario_id || u.id;
-                  const isSelecionado = participantesSelecionados.includes(usuarioId);
+                {colegas.length === 0 && (
+                  <p className="text-sm text-slate-500">
+                    Ainda não há colegas cadastrados nesta empresa.
+                  </p>
+                )}
+                {colegas.map((u) => {
+                  const isSelecionado = participantesSelecionados.includes(u.id);
 
                   return (
                     <div key={u.id} className="flex items-center gap-3">
                       <Checkbox
                         id={`user-${u.id}`}
                         checked={isSelecionado}
-                        onCheckedChange={() => toggleParticipante(usuarioId)}
+                        onCheckedChange={() => toggleParticipante(u.id)}
                       />
                       <label
                         htmlFor={`user-${u.id}`}

@@ -1,7 +1,8 @@
 import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect, useMemo } from "react";
 import { sigo } from "@/api/sigoClient";
-import { safeParseJSON } from "@/lib/json-utils";
+import { participaDoCanal } from "@/lib/chat-participantes";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { MessageSquare, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,17 +37,11 @@ export default function ChatPanel({ open, onOpenChange, empresaAtiva, user }) {
           },
           "-ultima_mensagem_data"
         ),
-        sigo.entities.UsuarioEmpresa.filter({
-          empresa_id: empresaAtiva.id,
-          ativo: true,
-        }),
+        pessoasDaEmpresa(empresaAtiva.id),
       ]);
 
       // Filtrar apenas canais que o usuário participa
-      const meusCanais = canaisData.filter((canal) => {
-        const participantes = safeParseJSON(canal.participantes, []);
-        return participantes.includes(user.id) || canal.tipo === "Geral";
-      });
+      const meusCanais = canaisData.filter((canal) => participaDoCanal(canal, user, usuarios));
 
       setCanais(meusCanais);
       setUsuariosEmpresa(usuarios);
@@ -78,7 +73,7 @@ export default function ChatPanel({ open, onOpenChange, empresaAtiva, user }) {
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-2xl p-0">
         <div className="h-full flex flex-col">
-          <SheetHeader className="p-4 border-b">
+          <SheetHeader className="p-4 pr-12 border-b">
             <div className="flex items-center justify-between">
               <SheetTitle className="flex items-center gap-2">
                 <MessageSquare className="w-5 h-5" />
@@ -90,7 +85,11 @@ export default function ChatPanel({ open, onOpenChange, empresaAtiva, user }) {
             </div>
           </SheetHeader>
 
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col">
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className="flex-1 min-h-0 flex flex-col"
+          >
             <TabsList className="mx-4 mt-2">
               <TabsTrigger value="canais" className="flex-1">
                 Canais
@@ -100,7 +99,7 @@ export default function ChatPanel({ open, onOpenChange, empresaAtiva, user }) {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="canais" className="flex-1 mt-0 p-4">
+            <TabsContent value="canais" className="flex-1 min-h-0 mt-0 p-4 overflow-y-auto">
               <div className="mb-4">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -161,7 +160,10 @@ export default function ChatPanel({ open, onOpenChange, empresaAtiva, user }) {
               </div>
             </TabsContent>
 
-            <TabsContent value="conversa" className="flex-1 mt-0 flex flex-col">
+            <TabsContent
+              value="conversa"
+              className="flex-1 min-h-0 mt-0 flex flex-col data-[state=inactive]:hidden"
+            >
               {canalSelecionado ? (
                 <>
                   <div className="p-3 border-b flex items-center justify-between">
