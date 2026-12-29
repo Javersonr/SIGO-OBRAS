@@ -28,6 +28,38 @@ export function ignorarJanelaFlutuante(handler) {
 }
 
 /**
+ * Para a lista desenhada fora da janela: sem isto, a trava de rolagem da janela engole a roda do rato e o dedo. A
+ * lista precisa também de `pointer-events-auto`, porque a janela desliga o clique em tudo o que está fora dela.
+ */
+export const rolaForaDaJanela = {
+  onWheel: (evento) => evento.stopPropagation(),
+  onTouchMove: (evento) => evento.stopPropagation(),
+};
+
+/**
+ * Estilo da lista de sugestões de um campo: embaixo dele ou, se embaixo faltar espaço e em cima houver mais, em cima.
+ * O que o teclado do celular cobre não conta como espaço.
+ *
+ * @param {DOMRect} campo onde ele está na tela (getBoundingClientRect)
+ */
+export function lugarDaLista(campo, alturaMaxima, janela = window) {
+  const FOLGA = 4;
+  const { offsetTop = 0, height = janela.innerHeight } = janela.visualViewport ?? {};
+  const emCima = campo.top - offsetTop - 2 * FOLGA;
+  const embaixo = offsetTop + height - campo.bottom - 2 * FOLGA;
+  const abreEmCima = embaixo < alturaMaxima && emCima > embaixo;
+  return {
+    position: "fixed",
+    left: campo.left,
+    width: campo.width,
+    maxHeight: Math.min(alturaMaxima, abreEmCima ? emCima : embaixo),
+    ...(abreEmCima
+      ? { bottom: janela.innerHeight - campo.top + FOLGA }
+      : { top: campo.bottom + FOLGA }),
+  };
+}
+
+/**
  * Esc com janela flutuante aberta fecha SÓ a janela: ela marca o evento
  * (`fechouJanelaFlutuante`, antes do Radix, em captura na window) e aqui a
  * gaveta/diálogo de baixo ignora esse Esc — senão fecharia junto e a edição

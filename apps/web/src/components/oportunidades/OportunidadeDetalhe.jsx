@@ -5,7 +5,7 @@ import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
 import { safeUrl } from "@/lib/safe-url";
 import { analisarAtende } from "@/lib/edital-ia";
-import { subtotaisEtapas, totalLinhaLegado } from "@/lib/orcamento-desconto";
+import { camposDoMaterial, subtotaisEtapas, totalLinhaLegado } from "@/lib/orcamento-desconto";
 import { rotuloItem } from "@/lib/orcamento-registros";
 import { baixarAnexo } from "@/lib/baixar-anexo";
 import { refDoUpload } from "@/lib/anexo-ref";
@@ -28,6 +28,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { lugarDaLista, rolaForaDaJanela } from "@/components/ui/janela-flutuante";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1389,16 +1390,10 @@ export default function OportunidadeDetalhe({
                                                   itemDescRef.current?.getBoundingClientRect();
                                                 return createPortal(
                                                   <div
-                                                    className="z-[9999] bg-white border rounded-lg shadow-lg max-h-[250px] overflow-y-auto"
+                                                    className="z-[9999] pointer-events-auto bg-white border rounded-lg shadow-lg overflow-y-auto"
+                                                    {...rolaForaDaJanela}
                                                     style={
-                                                      r
-                                                        ? {
-                                                            position: "fixed",
-                                                            top: r.bottom + 4,
-                                                            left: r.left,
-                                                            width: r.width,
-                                                          }
-                                                        : { display: "none" }
+                                                      r ? lugarDaLista(r, 250) : { display: "none" }
                                                     }
                                                   >
                                                     {filtered.slice(0, 20).map((m) => (
@@ -1408,28 +1403,19 @@ export default function OportunidadeDetalhe({
                                                         className="w-full text-left px-3 py-2 text-xs border-b hover:bg-slate-100"
                                                         onMouseDown={async (e) => {
                                                           e.preventDefault();
-                                                          const valorUnitario =
-                                                            m.preco_referencia ||
-                                                            m.preco ||
-                                                            m.preco_medio ||
-                                                            0;
-                                                          const updatedItem = {
-                                                            ...item,
-                                                            descricao: m.nome_item,
-                                                            codigo: m.codigo || "",
-                                                            unidade: m.unidade || "UN",
-                                                            valor_unitario: valorUnitario,
-                                                          };
+                                                          const campos = camposDoMaterial(item, m);
                                                           setOrcamentoItens((prev) =>
                                                             prev.map((i) =>
-                                                              i.id === item.id ? updatedItem : i
+                                                              i.id === item.id
+                                                                ? { ...i, ...campos }
+                                                                : i
                                                             )
                                                           );
                                                           setShowSuggestions(false);
                                                           setEditingItemId(null);
                                                           await sigo.entities.OrcamentoItem.update(
                                                             item.id,
-                                                            updatedItem
+                                                            campos
                                                           );
                                                         }}
                                                       >

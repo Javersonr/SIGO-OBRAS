@@ -3,6 +3,7 @@ import {
   precoComDesconto,
   totalLinha,
   totalLinhaLegado,
+  camposDoMaterial,
   validarDesconto,
   aplicarDesconto,
   subtotaisEtapas,
@@ -122,6 +123,30 @@ describe("totalLinhaLegado", () => {
     expect(totalLinhaLegado({ quantidade: 3, valor_unitario: 10.555, bdi: 10, imposto: 0 })).toBe(
       34.83
     ); // 34,8315
+  });
+});
+
+describe("camposDoMaterial", () => {
+  it("leva os dados do material e refaz o total com a quantidade, o BDI e o imposto da linha", () => {
+    const linha = { id: "l1", quantidade: 10, valor_unitario: 7, valor_total: 70, bdi: 25 };
+    const material = { nome: "Cabo 10 mm²", codigo: "C10", unidade: "m", preco: 3 };
+    expect(camposDoMaterial(linha, material)).toEqual({
+      descricao: "Cabo 10 mm²",
+      codigo: "C10",
+      unidade: "m",
+      valor_unitario: 3,
+      valor_total: 37.5,
+    });
+  });
+
+  it("material sem código, unidade nem preço zera o total em vez de deixar o antigo", () => {
+    expect(camposDoMaterial({ quantidade: 10, valor_total: 70 }, { nome: "Fita" })).toEqual({
+      descricao: "Fita",
+      codigo: "",
+      unidade: "UN",
+      valor_unitario: 0,
+      valor_total: 0,
+    });
   });
 });
 

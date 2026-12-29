@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { rolaForaDaJanela } from "@/components/ui/janela-flutuante";
 import { Plus, X, CheckCircle2 } from "lucide-react";
 
 const parseIds = (v) => safeParseJSON(v, []);
@@ -109,13 +110,7 @@ export default function ResponsaveisSelect({
             <Plus className="w-4 h-4 text-slate-400" />
           </Button>
         </DropdownMenuTrigger>
-        {/* dentro de uma janela, a trava de rolagem da janela engoliria a roda do rato e o dedo */}
-        <DropdownMenuContent
-          align="start"
-          className="w-56"
-          onWheel={(e) => e.stopPropagation()}
-          onTouchMove={(e) => e.stopPropagation()}
-        >
+        <DropdownMenuContent align="start" className="w-56" {...rolaForaDaJanela}>
           {usuarios.map((u) => {
             const isSelected = emails.includes(u.usuario_email);
             return (

@@ -95,6 +95,17 @@ export function totalLinhaLegado({ quantidade, valor_unitario, bdi, imposto } = 
   return Math.round((q * u * (1 + b / 100) * (1 + i / 100) + Number.EPSILON) * 100) / 100;
 }
 
+/** O que muda na linha quando se escolhe um material para ela: os dados dele e o total refeito. */
+export function camposDoMaterial(linha, material) {
+  const campos = {
+    descricao: material.nome,
+    codigo: material.codigo || "",
+    unidade: material.unidade || "UN",
+    valor_unitario: material.preco_referencia || material.preco || material.preco_medio || 0,
+  };
+  return { ...campos, valor_total: totalLinhaLegado({ ...linha, ...campos }) };
+}
+
 /**
  * Valida o campo "Desconto (%)": aceita "12,35", "12.35", 12.35, espaços e um "%" no fim.
  * Faixa de 0 a 99,99, no máximo 2 casas (zeros à direita não contam: "12,350" vale).

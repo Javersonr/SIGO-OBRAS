@@ -3,7 +3,7 @@ import React from "react";
 import { createPortal } from "react-dom";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
-import { subtotaisEtapas, totalLinhaLegado } from "@/lib/orcamento-desconto";
+import { camposDoMaterial, subtotaisEtapas, totalLinhaLegado } from "@/lib/orcamento-desconto";
 import { rotuloItem, semEtapas } from "@/lib/orcamento-registros";
 import { montarRegistroTemplate } from "@/lib/orcamento-template";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { lugarDaLista, rolaForaDaJanela } from "@/components/ui/janela-flutuante";
 import {
   Plus,
   Trash2,
@@ -807,16 +808,11 @@ export default function OrcamentoTab({
                             const r = itemDescRef.current?.getBoundingClientRect();
                             return createPortal(
                               <div
-                                className="z-[9999] bg-white border rounded-lg shadow-xl max-h-[300px] overflow-y-auto"
+                                className="z-[9999] pointer-events-auto bg-white border rounded-lg shadow-xl overflow-y-auto"
+                                {...rolaForaDaJanela}
                                 style={
                                   r
-                                    ? {
-                                        position: "fixed",
-                                        top: r.bottom + 4,
-                                        left: r.left,
-                                        width: r.width,
-                                        minWidth: 280,
-                                      }
+                                    ? { ...lugarDaLista(r, 300), minWidth: 280 }
                                     : { display: "none" }
                                 }
                               >
@@ -835,29 +831,23 @@ export default function OrcamentoTab({
                                           className="w-full text-left px-3 py-2 text-xs border-b hover:bg-slate-100"
                                           onMouseDown={async (e) => {
                                             e.preventDefault();
-                                            const valorUnitario =
-                                              m.preco_referencia || m.preco || m.preco_medio || 0;
-                                            const updated = {
-                                              ...item,
-                                              descricao: m.nome_item,
-                                              codigo: m.codigo || "",
-                                              unidade: m.unidade || "UN",
-                                              valor_unitario: valorUnitario,
-                                            };
+                                            // senão o texto digitado, que grava com atraso, desfaz a escolha
+                                            clearTimeout(
+                                              updateTimeoutRef.current[`${item.id}-descricao`]
+                                            );
+                                            const campos = camposDoMaterial(item, m);
                                             setOrcamentoItens((prev) =>
-                                              prev.map((i) => (i.id === item.id ? updated : i))
+                                              prev.map((i) =>
+                                                i.id === item.id ? { ...i, ...campos } : i
+                                              )
                                             );
                                             setItemSearchTerm("");
                                             setShowSuggestions(false);
                                             setEditingItemId(null);
-                                            const valor_total = totalLinhaLegado(updated);
-                                            await sigo.entities.OrcamentoItem.update(item.id, {
-                                              descricao: m.nome_item,
-                                              codigo: m.codigo || "",
-                                              unidade: m.unidade || "UN",
-                                              valor_unitario: valorUnitario,
-                                              valor_total,
-                                            });
+                                            await sigo.entities.OrcamentoItem.update(
+                                              item.id,
+                                              campos
+                                            );
                                           }}
                                         >
                                           <div className="font-medium text-slate-800">
