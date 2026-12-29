@@ -5,6 +5,7 @@ import { createPageUrl } from "./utils";
 import { safeParseJSON } from "@/lib/json-utils";
 import { PAGINAS_FORNECEDOR, PAGINAS_PUBLICAS } from "@/lib/paginas-publicas";
 import { empresasDoSeletor } from "@/lib/empresas-do-seletor";
+import { motivoDoServidor } from "@/lib/gerenciar-usuario";
 import {
   Building2,
   LayoutDashboard,
@@ -344,6 +345,7 @@ export default function Layout({ children, currentPageName }) {
     };
   }, [empresaAtiva?.id, user?.email, showNotifications, contarNaoLidas]);
 
+  /** true = trocou. Quem chama só segue para a tela da outra empresa se trocou. */
   const handleSelectEmpresa = async (empresa, redirectUrl = null) => {
     try {
       // CRÍTICO: Buscar vínculo ANTES de mudar a empresa ativa
@@ -367,7 +369,7 @@ export default function Layout({ children, currentPageName }) {
         empresa_id: empresa.id,
       });
       if (!troca.sessao_aplicada) {
-        alert(troca.error || "Não foi possível trocar de empresa. Tente de novo.");
+        alert(motivoDoServidor(troca) || "Não foi possível trocar de empresa. Tente de novo.");
         return;
       }
 
@@ -410,6 +412,7 @@ export default function Layout({ children, currentPageName }) {
       }
 
       navigate(redirectUrl || createPageUrl("Dashboard"));
+      return true;
     } catch (error) {
       console.error("[Layout] Erro ao trocar empresa:", error);
       alert("Erro ao trocar de empresa");

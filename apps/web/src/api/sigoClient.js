@@ -169,7 +169,10 @@ const TROCAM_DE_SESSAO = ["loginCustom", "alterarSenha", "trocarEmpresa"];
  *   Nas funções de TROCAM_DE_SESSAO, `data.sessao_aplicada` diz se este navegador ficou com a sessão nova.
  */
 async function invokeFn(nome, payload = {}) {
-  if (!TROCAM_DE_SESSAO.includes(nome)) return chamarFuncao(nome, payload);
+  if (!TROCAM_DE_SESSAO.includes(nome)) {
+    await travaDeTroca.semTrocaEmAndamento(); // senão a função receberia a sessão que está sendo encerrada
+    return chamarFuncao(nome, payload);
+  }
   return travaDeTroca.trocando(async () => {
     const resposta = await chamarFuncao(nome, payload);
     const sessao_aplicada = await aplicarSessao(resposta.data);

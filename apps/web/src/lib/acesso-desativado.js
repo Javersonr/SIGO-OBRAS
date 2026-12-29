@@ -68,10 +68,14 @@ export function criarTravaDeTroca(travas) {
   return {
     trocando: (fazer) => (travas ? travas.request(NOME, { mode: "shared" }, fazer) : fazer()),
     async semTrocaEmAndamento() {
+      const desistir = new AbortController();
+      const relogio = setTimeout(() => desistir.abort(), ESPERA_MAX_TROCA_MS);
       try {
-        await travas?.request(NOME, { signal: AbortSignal.timeout(ESPERA_MAX_TROCA_MS) }, () => {});
+        await travas?.request(NOME, { signal: desistir.signal }, () => {});
       } catch {
         /* demorou demais: segue com a sessão que houver */
+      } finally {
+        clearTimeout(relogio);
       }
     },
   };

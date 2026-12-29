@@ -36,7 +36,8 @@ export default function CalendarioFinanceiro() {
     const empresaDona = empresas?.find((e) => e.id === t.empresa_id) || empresaAtiva;
     // Se for empresa diferente da ativa, trocar para ela
     if (empresaDona && empresaDona.id !== empresaAtiva?.id) {
-      await setEmpresaAtiva(empresaDona, window.location.pathname + window.location.search);
+      const aqui = window.location.pathname + window.location.search;
+      if (!(await setEmpresaAtiva(empresaDona, aqui))) return;
     }
     // Buscar anexos da transação
     try {

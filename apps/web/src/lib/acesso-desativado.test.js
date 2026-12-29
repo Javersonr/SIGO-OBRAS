@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   AVISO_ACESSO_DESATIVADO,
   AVISO_SESSAO_TERMINOU,
@@ -226,6 +226,8 @@ describe("criarFetchComGuarda (o pedido que o banco recusa)", () => {
 });
 
 describe("criarTravaDeTroca", () => {
+  afterEach(() => vi.useRealTimers());
+
   /** A parte do navigator.locks que o site usa: quem espera (exclusivo) só entra sem ninguém dentro. */
   function travas() {
     const dentro = new Set();
@@ -257,9 +259,15 @@ describe("criarTravaDeTroca", () => {
     const sem = criarTravaDeTroca(undefined);
     await sem.semTrocaEmAndamento();
     expect(await sem.trocando(async () => 1)).toBe(1);
-    await criarTravaDeTroca({
-      request: () => Promise.reject(new Error("tempo")),
-    }).semTrocaEmAndamento();
+
+    vi.useFakeTimers();
+    const presa = criarTravaDeTroca({
+      request: (_nome, { signal }) =>
+        new Promise((_ok, falhar) => signal.addEventListener("abort", () => falhar(signal.reason))),
+    });
+    const espera = presa.semTrocaEmAndamento();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await espera;
   });
 });
 
