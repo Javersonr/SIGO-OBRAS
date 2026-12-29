@@ -1701,7 +1701,12 @@ export default function Estoque() {
                 Projeto(s) *{" "}
                 <span className="text-xs font-normal text-slate-500">(um ou mais)</span>
               </Label>
-              <Popover open={openProjetoReservaCombo} onOpenChange={setOpenProjetoReservaCombo}>
+              {/* modal: rola e fecha certo dentro da janela, como no EntityCombobox */}
+              <Popover
+                open={openProjetoReservaCombo}
+                onOpenChange={setOpenProjetoReservaCombo}
+                modal
+              >
                 <PopoverTrigger asChild>
                   <Button variant="outline" role="combobox" className="w-full justify-between">
                     {(reservaForm.projetos_ids || []).length === 0

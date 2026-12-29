@@ -5,6 +5,7 @@ import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { useEmpresa } from "../Layout";
 import { safeParseJSON } from "@/lib/json-utils";
 import { salvarDraftSC } from "@/lib/sc-draft";
+import { camposDoMaterial } from "@/lib/orcamento-desconto";
 import { ordenarItensProjeto, rotuloItem, semEtapas } from "@/lib/orcamento-registros";
 import { createPageUrl } from "../utils";
 import {
@@ -1792,20 +1793,7 @@ export default function Projetos() {
           if (editingItemId) {
             const item = orcamentoItens.find((i) => i.id === editingItemId);
             if (item) {
-              const updatedItem = {
-                ...item,
-                descricao: novoMat.nome,
-                codigo: novoMat.codigo || "",
-                unidade: novoMat.unidade || "UN",
-                valor_unitario: novoMat.preco || 0,
-              };
-              setOrcamentoItens((prev) => prev.map((i) => (i.id === item.id ? updatedItem : i)));
-              await sigo.entities.OrcamentoItem.update(item.id, {
-                descricao: novoMat.nome,
-                codigo: novoMat.codigo || "",
-                unidade: novoMat.unidade || "UN",
-                valor_unitario: novoMat.preco || 0,
-              });
+              await sigo.entities.OrcamentoItem.update(item.id, camposDoMaterial(item, novoMat));
             }
           }
           await loadOrcamentoData(selectedProj.id);

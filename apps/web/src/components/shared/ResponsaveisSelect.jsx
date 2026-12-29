@@ -7,6 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { rolaForaDaJanela } from "@/components/ui/janela-flutuante";
 import { Plus, X, CheckCircle2 } from "lucide-react";
 
 const parseIds = (v) => safeParseJSON(v, []);
@@ -109,7 +110,7 @@ export default function ResponsaveisSelect({
             <Plus className="w-4 h-4 text-slate-400" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-56">
+        <DropdownMenuContent align="start" className="w-56" {...rolaForaDaJanela}>
           {usuarios.map((u) => {
             const isSelected = emails.includes(u.usuario_email);
             return (

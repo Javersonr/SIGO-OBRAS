@@ -78,7 +78,9 @@ export default function EntityCombobox({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    // modal: dentro de uma janela, sem isto a lista não rola com a roda do rato nem com o dedo, e o clique na
+    // área escura fecha a janela junto
+    <Popover open={open} onOpenChange={setOpen} modal>
       <PopoverTrigger asChild>
         <Button
           type="button"
