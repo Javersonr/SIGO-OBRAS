@@ -210,16 +210,31 @@ async function tratarLogin(req: Request): Promise<Response> {
   // Rehash transparente: se era SHA-256 legado, regrava como bcrypt. NÃO mexe
   // em senha_provisoria: a marca de troca obrigatória (ex.: senha padrão
   // herdada do Base44) tem que sobreviver ao rehash até o usuário trocar.
-  // `hashAtual` acompanha o que ficou no banco: o token de troca leva a
-  // impressão dele, e o alterar-senha compara com o banco.
-  let hashAtual: string = usuario.senha_hash;
+  // `usuario.senha_hash` acompanha o que ficou no banco: o token de troca leva
+  // a impressão dele, e o alterar-senha compara com o banco.
   if (needsRehash) {
-    const novoHash = await hashPassword(senha);
-    const { error: rehashErr } = await supabase
+    const senha_hash = await hashPassword(senha);
+    const { data: gravados, error: rehashErr } = await supabase
       .from("usuario_custom")
-      .update({ senha_hash: novoHash })
-      .eq("id", usuario.id);
-    if (!rehashErr) hashAtual = novoHash;
+      .update({ senha_hash })
+      .eq("id", usuario.id)
+      .eq("senha_hash", usuario.senha_hash)
+      .select("id");
+    if (gravados?.length) {
+      usuario.senha_hash = senha_hash;
+    } else if (!rehashErr) {
+      // Trocada neste instante: por outro login (a mesma senha, já regravada) ou
+      // por alguém que definiu outra. Vale a que está lá.
+      const { data: agora } = await supabase
+        .from("usuario_custom")
+        .select("senha_hash, senha_provisoria")
+        .eq("id", usuario.id)
+        .maybeSingle();
+      if (!agora || !(await verifyPassword(senha, agora.senha_hash)).ok) {
+        return fail("Credenciais inválidas", 401);
+      }
+      Object.assign(usuario, agora);
+    }
   }
 
   // Senha provisória (qualquer perfil) NÃO entra: sem conta-espelho, sem
@@ -229,7 +244,7 @@ async function tratarLogin(req: Request): Promise<Response> {
   if (exigeTrocaDeSenha(usuario)) {
     let token_troca: string;
     try {
-      const carga = cargaDoTokenTroca(usuario.id, await impressaoDoHash(hashAtual));
+      const carga = cargaDoTokenTroca(usuario.id, await impressaoDoHash(usuario.senha_hash));
       token_troca = await signPortalToken(
         carga as unknown as PortalTokenPayload,
         VALIDADE_TOKEN_TROCA_SEG

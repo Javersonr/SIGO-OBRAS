@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef, createContext, useContext } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { sigo, aplicarSessao, encerrarSessao } from "@/api/sigoClient";
+import { sigo, encerrarSessao } from "@/api/sigoClient";
 import { createPageUrl } from "./utils";
 import { safeParseJSON } from "@/lib/json-utils";
 import { PAGINAS_FORNECEDOR, PAGINAS_PUBLICAS } from "@/lib/paginas-publicas";
 import { empresasDoSeletor } from "@/lib/empresas-do-seletor";
+import { motivoDoServidor } from "@/lib/gerenciar-usuario";
 import {
   Building2,
   LayoutDashboard,
@@ -344,6 +345,7 @@ export default function Layout({ children, currentPageName }) {
     };
   }, [empresaAtiva?.id, user?.email, showNotifications, contarNaoLidas]);
 
+  /** true = trocou. Quem chama só segue para a tela da outra empresa se trocou. */
   const handleSelectEmpresa = async (empresa, redirectUrl = null) => {
     try {
       // CRÍTICO: Buscar vínculo ANTES de mudar a empresa ativa
@@ -361,28 +363,22 @@ export default function Layout({ children, currentPageName }) {
 
       const vinculoEmpresa = vinculos[0];
 
+      // O servidor troca a empresa do acesso (o usuário vem do token) e o invoke aplica a sessão nova. Se não deu, fica
+      // onde está: a tela mostraria a empresa nova com o acesso da antiga.
+      const { data: troca } = await sigo.functions.invoke("trocarEmpresa", {
+        empresa_id: empresa.id,
+      });
+      if (!troca.sessao_aplicada) {
+        alert(motivoDoServidor(troca) || "Não foi possível trocar de empresa. Tente de novo.");
+        return;
+      }
+
       // Atualizar sessionStorage com empresa e vínculo
       const authData = safeParseJSON(sessionStorage.getItem("custom_auth"), {});
       authData.empresa_id = empresa.id;
       authData.perfil = vinculoEmpresa.perfil;
       sessionStorage.setItem("custom_auth", JSON.stringify(authData));
       sessionStorage.setItem("empresa_ativa", empresa.id);
-
-      // Etapa 2 segurança: troca a empresa no Supabase Auth e aplica a nova
-      // sessão (JWT com o novo empresa_id, que a RLS lê na Etapa 3). Best-effort.
-      // O usuário vem do JWT da sessão atual (functions.invoke anexa o token).
-      try {
-        const resp = await sigo.functions.invoke("trocarEmpresa", {
-          empresa_id: empresa.id,
-        });
-        if (resp?.data?.session) {
-          await aplicarSessao(resp.data.session);
-        } else if (resp?.data?.needs_relogin) {
-          console.warn("[Layout] sem espelho no Auth ainda — sessão será criada no próximo login");
-        }
-      } catch (trocaSessErr) {
-        console.warn("[Layout] trocar-empresa (sessão) falhou, segue:", trocaSessErr?.message);
-      }
 
       // Atualizar estado
       setEmpresaAtiva(empresa);
@@ -416,6 +412,7 @@ export default function Layout({ children, currentPageName }) {
       }
 
       navigate(redirectUrl || createPageUrl("Dashboard"));
+      return true;
     } catch (error) {
       console.error("[Layout] Erro ao trocar empresa:", error);
       alert("Erro ao trocar de empresa");

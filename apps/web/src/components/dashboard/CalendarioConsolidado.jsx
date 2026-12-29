@@ -196,7 +196,8 @@ export default function CalendarioConsolidado() {
     const empresaDona = empresasMap[op.empresa_id] || empresaAtiva;
     // Se for empresa diferente da ativa, trocar para ela (sem navegar)
     if (empresaDona && empresaDona.id !== empresaAtiva?.id) {
-      await setEmpresaAtiva(empresaDona, window.location.pathname + window.location.search);
+      const aqui = window.location.pathname + window.location.search;
+      if (!(await setEmpresaAtiva(empresaDona, aqui))) return;
     }
     // Carregar dados da oportunidade em dois lotes para reduzir burst
     try {
@@ -315,8 +316,8 @@ export default function CalendarioConsolidado() {
         navigate(urlNovaOportunidade(dateStr));
         return;
       }
-      setEmpresaAtiva(empresa).then(() => {
-        setTimeout(() => navigate(urlNovaOportunidade(dateStr)), 500);
+      setEmpresaAtiva(empresa).then((trocou) => {
+        if (trocou) setTimeout(() => navigate(urlNovaOportunidade(dateStr)), 500);
       });
     } else {
       const rect = e.currentTarget.getBoundingClientRect();
@@ -329,7 +330,7 @@ export default function CalendarioConsolidado() {
     const empresa = empresasMap[empresaId];
     if (!empresa) return;
     if (empresa.id !== empresaAtiva?.id) {
-      await setEmpresaAtiva(empresa);
+      if (!(await setEmpresaAtiva(empresa))) return;
       await esperar(500);
     }
     navigate(urlNovaOportunidade(dateStr));

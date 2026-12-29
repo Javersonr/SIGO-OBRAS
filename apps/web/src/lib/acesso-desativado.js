@@ -5,7 +5,7 @@
  * Dois sinais chegam do servidor:
  *   1. a guarda do banco (0182/0183) recusa a Data API com HTTP 403 e corpo
  *      { code: "PT403", message: "SIGO_ACESSO_DESATIVADO", details: <motivo> }
- *      (ehRecusaDeAcesso / deveTratarRecusa);
+ *      (ehRecusaDeAcesso / criarFetchComGuarda);
  *   2. o gatilho apaga as sessões no Auth, o refresh do token falha e o
  *      supabase-js emite SIGNED_OUT (deveIrParaLogin). Logout em outra aba do
  *      mesmo navegador chega igual (o supabase-js avisa as outras abas) e
@@ -21,6 +21,9 @@
 
 export const AVISO_ACESSO_DESATIVADO = "Seu acesso foi desativado ou alterado. Entre novamente.";
 export const AVISO_SESSAO_TERMINOU = "Sua sessão terminou. Entre novamente.";
+const AVISO_SENHA_ALTERADA = "Senha alterada. Entre com a senha nova.";
+const AVISO_NAO_FEITO =
+  "Isto não foi feito: a empresa ou o usuário mudou neste navegador. Atualize a página e tente de novo.";
 
 /** Chave própria do aviso no sessionStorage. */
 export const CHAVE_AVISO_LOGIN = "sigo_aviso_login";
@@ -28,6 +31,7 @@ export const CHAVE_AVISO_LOGIN = "sigo_aviso_login";
 const AVISOS = {
   acesso_desativado: AVISO_ACESSO_DESATIVADO,
   sessao_terminou: AVISO_SESSAO_TERMINOU,
+  senha_alterada: AVISO_SENHA_ALTERADA,
 };
 
 /**
@@ -41,14 +45,106 @@ export function ehRecusaDeAcesso(status, corpo) {
   return corpo.code === "PT403" && corpo.message === "SIGO_ACESSO_DESATIVADO";
 }
 
+/** De quem é o token, em que sessão e em que empresa; {} se não der para ler (chave anônima, token torto). */
+export function dadosDoToken(token) {
+  try {
+    const carga = String(token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { sub, session_id, app_metadata } = JSON.parse(atob(carga));
+    return { pessoa: sub, sessao: session_id, empresa: app_metadata?.empresa_id };
+  } catch {
+    return {};
+  }
+}
+
 /**
- * A recusa deve levar ao login? Não em página pública nem nos portais
- * (fornecedor, funcionário, cliente: não usam sessão do Supabase Auth) e só uma
- * vez (várias requisições em voo recebem a recusa ao mesmo tempo).
+ * A troca de sessão (login, senha nova, troca de empresa) segura uma trava do navegador, que vale para todas as abas,
+ * desde o pedido ao servidor até a sessão nova estar aplicada. Quem teve um pedido recusado espera por ela. Navegador
+ * sem `navigator.locks`: ninguém espera.
+ *
+ * @param {LockManager|undefined} travas
  */
-export function deveTratarRecusa({ status, corpo, paginaPublica, jaTratando }) {
-  if (jaTratando || paginaPublica) return false;
-  return ehRecusaDeAcesso(status, corpo);
+export function criarTravaDeTroca(travas) {
+  const NOME = "sigo-troca-de-sessao";
+  return {
+    trocando: (fazer) => (travas ? travas.request(NOME, { mode: "shared" }, fazer) : fazer()),
+    async semTrocaEmAndamento() {
+      const desistir = new AbortController();
+      const relogio = setTimeout(() => desistir.abort(), ESPERA_MAX_TROCA_MS);
+      try {
+        await travas?.request(NOME, { signal: desistir.signal }, () => {});
+      } catch {
+        /* demorou demais: segue com a sessão que houver */
+      } finally {
+        clearTimeout(relogio);
+      }
+    },
+  };
+}
+const ESPERA_MAX_TROCA_MS = 15_000;
+
+/** Quantas vezes o mesmo pedido é refeito antes de desistir e ir ao login. */
+const MAX_REPETICOES = 2;
+
+/**
+ * O `fetch` do cliente Supabase com o tratamento da recusa da guarda. As outras respostas (inclusive o 403 comum de
+ * RLS) passam como vieram.
+ *
+ * Trocar a senha ou de empresa encerra a sessão antiga e aplica uma nova no navegador: um pedido que já estava a
+ * caminho chega ao banco com o token antigo. Por isso a recusa espera a troca terminar e olha a sessão que ficou:
+ *   - a mesma do pedido: o acesso acabou mesmo, vai ao login;
+ *   - outra, da mesma pessoa: refaz o pedido com ela (a guarda recusa ANTES de executar, então nada sai em dobro).
+ *     Gravação só se a empresa também é a mesma: a tela que pediu ainda era da outra;
+ *   - outra pessoa: não refaz;
+ *   - nenhuma: houve logout, e quem cuida é o SIGNED_OUT (deveIrParaLogin).
+ * Quem pediu recebe a recusa com um texto que se lê, no lugar do código.
+ *
+ * @param {{ buscar: typeof fetch, tokenAtual: () => Promise<string|undefined>,
+ *   semTrocaEmAndamento: () => Promise<void>, aoPerderAcesso: (codigoAviso: string) => void }} deps
+ */
+export function criarFetchComGuarda({ buscar, tokenAtual, semTrocaEmAndamento, aoPerderAcesso }) {
+  /** O corpo da recusa da guarda, ou null. A contagem (HEAD) vem sem corpo: pergunta de novo com um GET. */
+  async function lerRecusa(resposta, entrada, opcoes) {
+    if (resposta.status !== 403) return null;
+    const lida =
+      opcoes?.method === "HEAD"
+        ? await buscar(entrada, { ...opcoes, method: "GET" })
+        : resposta.clone();
+    const corpo = await lida.json().catch(() => null);
+    return ehRecusaDeAcesso(lida.status, corpo) ? corpo : null;
+  }
+
+  return async function buscarComGuarda(entrada, opcoes) {
+    let pedido = opcoes;
+    for (let vez = 0; ; vez++) {
+      const resposta = await buscar(entrada, pedido);
+      const recusa = await lerRecusa(resposta, entrada, pedido);
+      if (!recusa) return resposta;
+      const recusar = (texto) =>
+        new Response(JSON.stringify({ ...recusa, message: texto }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        });
+
+      await semTrocaEmAndamento();
+      const cabecalhos = new Headers(pedido?.headers);
+      const recusado = dadosDoToken(cabecalhos.get("Authorization"));
+      const token = await tokenAtual();
+      const atual = dadosDoToken(token);
+      if (!token || atual.sessao === recusado.sessao || vez === MAX_REPETICOES) {
+        const codigo =
+          recusa.details === "SESSAO_ENCERRADA" ? "sessao_terminou" : "acesso_desativado";
+        if (token) aoPerderAcesso(codigo);
+        return recusar(AVISOS[codigo]);
+      }
+      const soLeitura = ["GET", "HEAD"].includes(pedido?.method ?? "GET");
+      const mesmaEmpresa = atual.empresa === recusado.empresa;
+      if (atual.pessoa !== recusado.pessoa || !(soLeitura || mesmaEmpresa)) {
+        return recusar(AVISO_NAO_FEITO);
+      }
+      cabecalhos.set("Authorization", `Bearer ${token}`);
+      pedido = { ...pedido, headers: cabecalhos };
+    }
+  };
 }
 
 /**

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { sigo, aplicarSessao } from "@/api/sigoClient";
+import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "../utils";
@@ -206,10 +206,6 @@ export default function EntrarSistema() {
       return;
     }
 
-    // Etapa 1/2 segurança: aplica a sessão real do Supabase Auth (se veio).
-    // Best-effort — com RLS off ainda, login funciona mesmo sem sessão.
-    await aplicarSessao(data.session);
-
     sessionStorage.setItem("custom_auth", JSON.stringify(data.usuario));
     sessionStorage.setItem("empresa_ativa", data.usuario.empresa_id);
     if (lembrarEmail) {
@@ -323,7 +319,6 @@ export default function EntrarSistema() {
           return;
         }
         if (resp?.data?.success && resp.data.usuario) {
-          await aplicarSessao(resp.data.session);
           authData = {
             ...resp.data.usuario,
             tipo_usuario: "interno",

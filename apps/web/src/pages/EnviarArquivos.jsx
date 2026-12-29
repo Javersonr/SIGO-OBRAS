@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { aplicarSessao, sigo, supabase } from "@/api/sigoClient";
+import { sigo, supabase } from "@/api/sigoClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -249,12 +249,10 @@ export default function EnviarArquivos() {
       const { data } = await sigo.functions.invoke("trocarEmpresa", {
         empresa_id: dados.empresa.id,
       });
-      if (data?.success === false) {
+      if (!data.sessao_aplicada) {
         toast.error(data.error || "Não foi possível trocar de empresa.");
         return;
       }
-      if (data?.session) await aplicarSessao(data.session);
-      else if (data?.needs_refresh) await supabase.auth.refreshSession();
       if (data?.usuario) {
         const atual = safeParseJSON(lerCustomAuth(), {});
         sessionStorage.setItem(

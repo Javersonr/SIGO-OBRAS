@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { sigo, aplicarSessao } from "@/api/sigoClient";
+import { entrarComASenhaNova, sigo } from "@/api/sigoClient";
 import { createPageUrl } from "../utils";
 import { safeParseJSON } from "@/lib/json-utils";
 import { TEXTO_REGRA_SENHA, conferirNovaSenha } from "@/lib/politica-senha";
@@ -65,8 +65,8 @@ export default function TrocarSenha() {
         setError(response.data?.error || "Erro ao alterar senha");
         return;
       }
-      // A troca derruba todas as sessões, inclusive esta; a função devolve uma nova
-      await aplicarSessao(response.data.session);
+      // a troca encerra todas as sessões, inclusive esta: sem a nova, só entrando de novo
+      if (!response.data.sessao_aplicada) return entrarComASenhaNova();
       const atualizado = { ...usuario, must_change_password: false };
       sessionStorage.setItem("custom_auth", JSON.stringify(atualizado));
       navigate(createPageUrl(destino(atualizado.perfil)), { replace: true });
