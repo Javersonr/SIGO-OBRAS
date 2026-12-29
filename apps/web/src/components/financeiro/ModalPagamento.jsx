@@ -16,14 +16,7 @@ import { camposDaBaixa } from "@/lib/baixa-financeira";
 import { DadosBancariosFornecedor } from "./DadosBancariosPagamento";
 import { hojeLocalISO } from "./utils";
 
-export default function ModalPagamento({
-  open,
-  onOpenChange,
-  despesa,
-  empresaAtiva,
-  onConfirm,
-  onExcluir,
-}) {
+export default function ModalPagamento({ open, onOpenChange, despesa, empresaAtiva, onConfirm }) {
   const [dataPagamento, setDataPagamento] = useState("");
   const [formaPagamento, setFormaPagamento] = useState("");
   const [comprovanteUrl, setComprovanteUrl] = useState("");

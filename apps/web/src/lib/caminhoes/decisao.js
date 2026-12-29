@@ -1,7 +1,7 @@
 // O que o gestor pode fazer com cada problema, o que falta preencher e o que vai acontecer. As regras são as do
 // cam_decidir e do cam_registrar_conserto (0196 e 0199), ditas antes de gravar; quem manda continua sendo o banco.
 import { somarDias } from "@/lib/data-calendario";
-import { numeroBr } from "@/lib/fechamento-caixa";
+import { numeroBr } from "@/lib/numero-br";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
 import {

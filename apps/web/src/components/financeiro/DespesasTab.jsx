@@ -733,15 +733,8 @@ export default function DespesasTab({
   };
 
   const despesasFiltradas = useMemo(() => {
-    // Ocultar despesas conciliadas via pré-lançamento que ainda não foram aprovadas
-    const semConciliadasPendentes = transacoesIniciais.filter((t) => {
-      if (t.pre_lancamento_id && t.conciliado && !t.pre_lancamento_aprovado) {
-        return false; // ocultar até aprovação
-      }
-      return true;
-    });
     // Filtro extraído p/ lib/filtros-transacao (testado, inclui período).
-    const lista = filtrarTransacoes(semConciliadasPendentes, filtros, { tipo: "despesa" });
+    const lista = filtrarTransacoes(transacoesIniciais, filtros, { tipo: "despesa" });
     return soSemNota ? lista.filter((t) => notas.situacoes.get(t.id) === "sem_nota") : lista;
   }, [transacoesIniciais, filtros, soSemNota, notas.situacoes]);
 

@@ -3,7 +3,6 @@ import { sigo } from "@/api/sigoClient";
 import { useEmpresa } from "../Layout";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { safeParseJSON } from "@/lib/json-utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Select,
@@ -15,7 +14,6 @@ import {
 import ResumoTab from "../components/financeiro/ResumoTab";
 import ReceitasTab from "../components/financeiro/ReceitasTab";
 import DespesasTab from "../components/financeiro/DespesasTab";
-import PreLancamentosTab from "../components/financeiro/PreLancamentosTab";
 import RelatoriosTab from "../components/financeiro/RelatoriosTab";
 import TransferenciasTab from "../components/financeiro/TransferenciasTab";
 import ContasExtratosTab from "../components/financeiro/ContasExtratosTab";
@@ -23,8 +21,7 @@ import RecorrentesTab from "../components/financeiro/RecorrentesTab";
 import DocumentosWhatsAppTab from "../components/financeiro/DocumentosWhatsAppTab";
 
 export default function Financeiro() {
-  const { empresaAtiva, setEmpresaAtiva, empresas, perfil, user, temPermissao, vinculo } =
-    useEmpresa();
+  const { empresaAtiva, setEmpresaAtiva, empresas, perfil, temPermissao } = useEmpresa();
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState("resumo");
   const [transacaoIdInicial, setTransacaoIdInicial] = useState(null);
@@ -39,38 +36,12 @@ export default function Financeiro() {
   const [fornecedores, setFornecedores] = useState([]);
   const [clientes, setClientes] = useState([]);
 
-  // permissoes é JSONB no Postgres → vem como objeto pelo supabase-js,
-  // safeParseJSON aceita tanto string quanto objeto sem lançar.
-  const permissoes = React.useMemo(
-    () => safeParseJSON(vinculo?.permissoes, {}),
-    [vinculo?.permissoes]
-  );
-
   // Resumo apenas para Admin ou para quem tem permissão específica
   const temAbaResumo = perfil === "Admin" || temPermissao("Financeiro", "Resumo");
   const temAbaReceitas = perfil === "Admin" || temPermissao("Financeiro", "Receitas");
   const temAbaDespesas = perfil === "Admin" || temPermissao("Financeiro", "Despesas");
   const temAbaRecorrentes =
     perfil === "Admin" || temPermissao("Financeiro", "Transações Recorrentes");
-  const temAbaPreLancamentos = perfil === "Admin" || temPermissao("Financeiro", "Pré-Lançamentos");
-  // ver_todos: admin sempre pode, ou se tem a função 'Ver Todos' nas permissões granulares
-  const preLancamentosVerTodos =
-    perfil === "Admin" ||
-    vinculo?.is_owner === true ||
-    !!permissoes?.Financeiro?.["Pré-Lançamentos"]?.["ver_todos"];
-  // ver_proprios: pode ver seus próprios pré-lançamentos
-  const preLancamentosVerProprios =
-    preLancamentosVerTodos || !!permissoes?.Financeiro?.["Pré-Lançamentos"]?.["ver_proprios"];
-  // aprovar: pode aprovar pré-lançamentos
-  const preLancamentosPodeAprovar =
-    perfil === "Admin" ||
-    vinculo?.is_owner === true ||
-    !!permissoes?.Financeiro?.["Pré-Lançamentos"]?.["aprovar"];
-  // pagar: pode executar pagamento de pré-lançamentos
-  const preLancamentosPodePagar =
-    perfil === "Admin" ||
-    vinculo?.is_owner === true ||
-    !!permissoes?.Financeiro?.["Pré-Lançamentos"]?.["pagar"];
   const temAbaRelatorios = perfil === "Admin" || temPermissao("Financeiro", "Relatórios");
   const temAbaTransferencias = perfil === "Admin" || temPermissao("Financeiro", "Transferências");
   const temAbaContas = perfil === "Admin" || temPermissao("Financeiro", "Contas");
@@ -123,7 +94,6 @@ export default function Financeiro() {
         { tab: "contas-extratos", tem: temAbaContas },
         { tab: "relatorios", tem: temAbaRelatorios },
         { tab: "recorrentes", tem: temAbaRecorrentes },
-        { tab: "pre-lancamentos", tem: temAbaPreLancamentos },
         { tab: "transferencias", tem: temAbaTransferencias },
       ];
 
@@ -139,7 +109,6 @@ export default function Financeiro() {
     temAbaContas,
     temAbaRelatorios,
     temAbaRecorrentes,
-    temAbaPreLancamentos,
     temAbaTransferencias,
   ]);
 
@@ -188,11 +157,19 @@ export default function Financeiro() {
     // documentos que o agente de Despesas deixou aguardando (spec do agente, §9.1): quem vê Despesas
     temAbaDespesas && { value: "documentos-whatsapp", label: "Documentos do WhatsApp" },
     temAbaRecorrentes && { value: "recorrentes", label: "Recorrentes" },
-    temAbaPreLancamentos && { value: "pre-lancamentos", label: "Pré-Lançamentos" },
     temAbaRelatorios && { value: "relatorios", label: "Relatórios" },
     temAbaTransferencias && { value: "transferencias", label: "Transferências" },
     temAbaContas && { value: "contas-extratos", label: "Contas e Extratos" },
   ].filter(Boolean);
+
+  // sem nenhuma aba permitida, a página abria no Resumo (a aba inicial)
+  if (abasDisponiveis.length === 0) {
+    return (
+      <p className="py-16 text-center text-slate-500">
+        Você não tem acesso a nenhuma aba do Financeiro. Fale com o administrador da empresa.
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -295,22 +272,6 @@ export default function Financeiro() {
             clientes={clientes}
             projetos={projetos}
             onReload={loadData}
-          />
-        </TabsContent>
-
-        <TabsContent value="pre-lancamentos" className="mt-6">
-          <PreLancamentosTab
-            empresaAtiva={empresaAtiva}
-            transacoes={transacoes}
-            contas={contas}
-            categorias={categorias}
-            onReload={loadData}
-            usuarioEmail={user?.email}
-            usuarioNome={user?.full_name}
-            verTodos={preLancamentosVerTodos}
-            verProprios={preLancamentosVerProprios}
-            podeAprovar={preLancamentosPodeAprovar}
-            podePagar={preLancamentosPodePagar}
           />
         </TabsContent>
 

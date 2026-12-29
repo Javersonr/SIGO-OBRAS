@@ -411,17 +411,6 @@ describe("adequarLeituraAoContexto", () => {
     expect(r.avisos).toEqual(["Valor lido com dúvida", expect.stringContaining("3 vencimentos")]);
   });
 
-  it("pré-lançamento e reconciliação (não gravam parcelas nem itens): só o valor e o vencimento", () => {
-    const r = adequarLeituraAoContexto(leitura(), { salvaDadosDoDocumento: false });
-    expect(r.tocaParcelamento).toBe(false);
-    expect(r.parcelas).toEqual([]);
-    expect(r.itens).toEqual([]);
-    expect(r.avisos).toEqual([
-      "Valor lido com dúvida",
-      "O documento traz 3 vencimentos, mas esta tela não divide em parcelas: confira o valor e o vencimento.",
-    ]);
-  });
-
   it("não altera a leitura recebida", () => {
     const entrada = leitura();
     adequarLeituraAoContexto(entrada, { edicao: true, jaGerouEstoque: true });
