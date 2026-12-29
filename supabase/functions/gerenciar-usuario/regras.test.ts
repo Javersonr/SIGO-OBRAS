@@ -273,11 +273,32 @@ test("cadastro: quem saiu trocou o próprio nome em Meu Perfil: o da conta desme
   const trocado = [vinculo({ ativo: false, updated_at: "2026-05-01T00:00:00Z" })];
   const plano = planejar("Ana Lima", conta({ nome_completo: "Bruno Reis" }), trocado);
   assert.equal(plano.deAntes, null);
-  assert.match(String(plano.pergunta), /era de Bruno Reis,.*passa para Ana Lima/);
+  assert.match(String(plano.pergunta), /ainda está no nome de Bruno Reis\. .*passa para Ana Lima/);
   // e vale para os dois lados: com o nome da conta também não é ela
   const comODaConta = planejar("Bruno Reis", conta({ nome_completo: "Bruno Reis" }), trocado);
   assert.equal(comODaConta.deAntes, null);
   assert.match(String(comODaConta.pergunta), /era de Ana Lima,.*passa para Bruno Reis/);
+});
+
+test("cadastro: o login ficou no nome de quem usava o e-mail antes: o recado fala dele, não de quem saiu agora", () => {
+  // o cadastro era de Bruno Reis; o login continuou como Ana Lima, porque ninguém abriu e salvou o cadastro
+  const dele = vinculo({ ativo: false, nome_completo: "Bruno Reis" });
+  const plano = (agora?: number) =>
+    planejarCadastro({
+      chamador: adminDaA,
+      empresaId: "A",
+      email: "ana@exemplo.com",
+      nome: "Bruno Reis",
+      conta: conta({ auth_user_id: "u" }),
+      vinculos: [dele],
+      agora,
+    });
+  const noLogin = /^O login deste e-mail ainda está no nome de Ana Lima\b.*para Bruno Reis/;
+  assert.match(String(plano().pergunta), noLogin);
+  assert.throws(
+    () => plano(Date.parse(String(dele.updated_at)) + 60_000),
+    recusa("AGUARDE", noLogin)
+  );
 });
 
 test("cadastro: o e-mail só muda de pessoa depois que o acesso antigo venceu", () => {

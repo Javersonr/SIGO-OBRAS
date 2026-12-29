@@ -8,15 +8,16 @@
 --    o e-mail pode ser cadastrado de novo.
 -- 2. O próprio usuário lê e altera os cadastros do e-mail dele (0115), também os removidos. Quando o e-mail passa para
 --    outra pessoa, o cadastro de quem saiu (CPF, endereço, telefone) ficava ao alcance dela pela API. Agora, só os ativos.
--- 3. O próprio usuário não troca mais o `id` do cadastro dele, que o projeto e a oportunidade guardam como responsável, e
---    só altera o cadastro com a sessão aberta: o token vale até 1 hora depois de ela cair, e com ele ainda dava para trocar
---    o telefone que recebe o código da senha nova.
+-- 3. O próprio usuário não troca mais o `id` do cadastro dele, que o projeto e a oportunidade guardam como responsável. E
+--    só se altera um cadastro com a sessão aberta, também o super admin: o token vale até 1 hora depois de ela cair, e com
+--    ele ainda dava para trocar o telefone que recebe o código da senha nova.
 -- 4. O checklist dos caminhões gravava "quem fez" com o nome do cadastro mais antigo do e-mail, mesmo removido. Agora, o
 --    do ativo.
--- Não altera dados. Conferido em produção em 28/12: não há repetição que impeça criar os índices, e o site só lê os
--- cadastros ativos de quem está logado.
+-- Não altera dados. Conferido em produção em 28/12: não há repetição que impeça criar os índices.
 -- ORDEM: ANTES de publicar a gerenciar-usuario e o site: é por eles que um e-mail passa de uma pessoa para outra, e sem o
--- item 2 a nova leria o CPF e o endereço da antiga. Com o site antigo no ar, nada muda na tela. Rodar de novo não muda nada.
+-- item 2 a nova leria o CPF e o endereço da antiga. Com o site antigo no ar, só muda Meu Perfil: abre o cadastro ativo
+-- (abria o primeiro do e-mail, às vezes o removido), e salvar com a sessão já encerrada leva ao login. Rodar de novo não
+-- muda nada.
 -- Desfazer: drop index public.usuario_custom_email_em_uso; drop index public.usuario_empresa_email_em_uso; as duas regras e
 -- a usuario_empresa_protege_vinculo como estão na 0115 e a _cam_quem como está na 0196.
 -- ============================================================================
@@ -53,7 +54,7 @@ security definer -- chamador_eh_servidor() não é executável por authenticated
 set search_path = public
 as $$
 begin
-  if public.chamador_eh_servidor() or public.current_user_is_super_admin() then
+  if public.chamador_eh_servidor() then
     return new;
   end if;
 
@@ -67,13 +68,14 @@ begin
       hint = 'Seu acesso foi desativado ou alterado. Entre novamente.';
   end if;
 
-  if (new.id, new.usuario_email, new.empresa_id, new.grupo_id, new.perfil, new.permissoes,
-      new.is_owner, new.ativo, new.deleted_at, new.projeto_id, new.projeto_nome,
-      new.senha_hash, new.usuario_id)
-     is distinct from
-     (old.id, old.usuario_email, old.empresa_id, old.grupo_id, old.perfil, old.permissoes,
-      old.is_owner, old.ativo, old.deleted_at, old.projeto_id, old.projeto_nome,
-      old.senha_hash, old.usuario_id) then
+  if not public.current_user_is_super_admin()
+     and (new.id, new.usuario_email, new.empresa_id, new.grupo_id, new.perfil, new.permissoes,
+          new.is_owner, new.ativo, new.deleted_at, new.projeto_id, new.projeto_nome,
+          new.senha_hash, new.usuario_id)
+         is distinct from
+         (old.id, old.usuario_email, old.empresa_id, old.grupo_id, old.perfil, old.permissoes,
+          old.is_owner, old.ativo, old.deleted_at, old.projeto_id, old.projeto_nome,
+          old.senha_hash, old.usuario_id) then
     raise exception 'Acesso negado: perfil, permissões e vínculo só pelo administrador'
       using errcode = '42501';
   end if;

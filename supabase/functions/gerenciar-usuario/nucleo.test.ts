@@ -707,6 +707,13 @@ test("remover: avisa quando o administrador não vai conseguir devolver o acesso
   assert.doesNotMatch(await remover({ ativo: false }), /engano/);
 });
 
+test("remover: o suporte fica sabendo que tirou o dono da conta", async () => {
+  const c = comAna({ is_owner: true });
+  const pedido = { acao: "remover", vinculo_id: c.vinculos[1].id };
+  const r = await c.chamar(pedido, { superAdmin: true });
+  assert.match(r.mensagem, /Era o dono da conta: com outro e-mail, não volta como dono\.$/);
+});
+
 test("limite por hora é da empresa, e quem não a administra não gasta o dela", async () => {
   const c = cenario({
     vinculos: [

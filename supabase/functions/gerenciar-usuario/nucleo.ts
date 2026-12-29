@@ -377,7 +377,8 @@ async function remover(ctx: Contexto, pedido: Campos) {
   return {
     mensagem:
       `${nome} não tem mais acesso a esta empresa.` +
-      (soComSuporte ? " Se foi engano, peça ao suporte do SIGO para devolver o acesso." : ""),
+      (soComSuporte ? " Se foi engano, peça ao suporte do SIGO para devolver o acesso." : "") +
+      (vinculo.is_owner ? " Era o dono da conta: com outro e-mail, não volta como dono." : ""),
   };
 }
 

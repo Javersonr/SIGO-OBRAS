@@ -385,6 +385,9 @@ export function planejarCadastro(p: {
     const seForEla = comoEstava
       ? ` Se for a mesma pessoa, escreva o nome como estava antes (${comoEstava}) e acerte depois, na lista.`
       : "";
+    // o cadastro já era dela: só o login ficou no nome de quem usava o e-mail antes
+    const soOLogin = mesmaPessoaDeVolta(ultimo.nome_completo, nome);
+    const noNomeDe = `O login deste e-mail ainda está no nome de ${deQuem}`;
     const livre = Math.ceil((Date.parse(ultimo.updated_at ?? "") + ESPERA_DO_TOKEN_MS) / 60_000);
     if (conta.auth_user_id && livre * 60_000 > (p.agora ?? Date.now())) {
       const hora = new Date(livre * 60_000).toLocaleTimeString("pt-BR", {
@@ -392,14 +395,20 @@ export function planejarCadastro(p: {
         hour: "2-digit",
         minute: "2-digit",
       });
+      const aberto = soOLogin
+        ? `${noNomeDe}, e o acesso foi retirado há menos de uma hora: um aparelho em que ele entrou ainda pode estar aberto.`
+        : `O acesso de ${deQuem} foi retirado há menos de uma hora, e um aparelho em que essa pessoa entrou ainda pode estar aberto.`;
       throw new Recusa(
         "AGUARDE",
-        `O acesso de ${deQuem} foi retirado há menos de uma hora, e um aparelho em que essa pessoa entrou ainda pode estar aberto. Por segurança, este e-mail só passa para ${nome} depois das ${hora}. Se tiver pressa, use outro e-mail.${seForEla}`,
+        `${aberto} Por segurança, este e-mail só passa para ${nome} depois das ${hora}. Se tiver pressa, use outro e-mail.${seForEla}`,
         409
       );
     }
+    const deAlguem = soOLogin
+      ? `${noNomeDe}.`
+      : `Este e-mail era de ${deQuem}, que não tem mais acesso.`;
     avisos.push(
-      `Este e-mail era de ${deQuem}, que não tem mais acesso. Se continuar, o login passa para ${nome}: a senha antiga deixa de valer, vale a que você definiu agora, e ${nome} fica com o que está neste e-mail: as conversas, os avisos e as obras e contas em que ele é o responsável. Para não misturar, use um e-mail só de ${nome}.${seForEla}`
+      `${deAlguem} Se continuar, o login passa para ${nome}: a senha antiga deixa de valer, vale a que você definiu agora, e ${nome} fica com o que está neste e-mail: as conversas, os avisos e as obras e contas em que ele é o responsável. Para não misturar, use um e-mail só de ${nome}.${seForEla}`
     );
   }
   return { conta: conta ? "redefinir" : "criar", deAntes, pergunta: avisos.join(" ") || null };

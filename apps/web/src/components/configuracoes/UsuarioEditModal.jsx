@@ -287,10 +287,19 @@ export default function UsuarioEditModal({
     }
   };
 
-  // Fechar no meio do salvamento deixaria a resposta atrasada fechar a próxima janela, de outro usuário.
+  // Fechar antes da resposta deixaria a atrasada fechar a próxima janela, de outro usuário, ou apagar a senha dele.
+  const ocupado = salvando || alterandoSenhaAdmin;
   const fechar = () => {
-    if (!salvando) onOpenChange(false);
+    if (!ocupado) onOpenChange(false);
   };
+  let sobreOEmail = "O e-mail é o login: cada pessoa precisa do próprio.";
+  if (usuario) {
+    // ninguém remove o próprio acesso
+    sobreOEmail =
+      usuario.usuario_email === adminLogado?.email
+        ? "O e-mail é o login. Para trocar o seu, peça ao suporte do SIGO."
+        : "O e-mail é o login. Para trocar, remova este usuário, cadastre com o e-mail certo e escolha a pessoa de novo como responsável nos projetos e nas oportunidades.";
+  }
 
   return (
     <Sheet open={open} onOpenChange={(aberta) => !aberta && fechar()}>
@@ -340,11 +349,7 @@ export default function UsuarioEditModal({
                   placeholder="email@exemplo.com"
                   className="mt-1.5"
                 />
-                <p className="text-xs text-slate-500 mt-1">
-                  {usuario
-                    ? "O e-mail é o login. Para trocar, remova este usuário, cadastre com o e-mail certo e escolha a pessoa de novo como responsável nos projetos e nas oportunidades."
-                    : "O e-mail é o login: cada pessoa precisa do próprio."}
-                </p>
+                <p className="text-xs text-slate-500 mt-1">{sobreOEmail}</p>
               </div>
 
               {/* Sem link de email: admin escolhe a senha e entrega ao usuário. */}
@@ -640,12 +645,12 @@ export default function UsuarioEditModal({
         </div>
 
         <div className="sticky bottom-0 bg-white border-t p-6 flex-shrink-0 flex justify-end gap-3">
-          <Button variant="outline" onClick={fechar} disabled={salvando}>
+          <Button variant="outline" onClick={fechar} disabled={ocupado}>
             Cancelar
           </Button>
           <Button
             onClick={handleSave}
-            disabled={salvando}
+            disabled={ocupado}
             className="bg-amber-500 hover:bg-amber-600"
           >
             <Save className="w-4 h-4 mr-2" />

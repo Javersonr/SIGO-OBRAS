@@ -617,7 +617,8 @@ export default function SaasAdmin() {
     }
 
     try {
-      await sigo.functions.invoke("criarSuperAdmin", superAdminForm);
+      const { data } = await sigo.functions.invoke("criarSuperAdmin", superAdminForm);
+      if (data?.success === false) throw new Error(data.error);
       toast.success("Super admin criado");
       setShowSuperAdminModal(false);
       loadData();
