@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { useEmpresa } from "@/Layout";
 import { safeParseJSON } from "@/lib/json-utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,7 +53,7 @@ export default function AprovacaoConfigTab({ empresaAtiva }) {
     try {
       const [niveisData, usuariosData] = await Promise.all([
         sigo.entities.NivelAprovacao.filter({ empresa_id: empresaAtiva.id }),
-        sigo.entities.UsuarioEmpresa.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        pessoasDaEmpresa(empresaAtiva.id),
       ]);
       setNiveis(niveisData.sort((a, b) => a.ordem - b.ordem));
       const perfisUnicos = [...new Set(usuariosData.map((u) => u.perfil))];

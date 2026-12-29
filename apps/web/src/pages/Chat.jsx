@@ -1,8 +1,9 @@
 import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect } from "react";
 import { sigo } from "@/api/sigoClient";
+import { participaDoCanal } from "@/lib/chat-participantes";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { useEmpresa } from "../Layout";
-import { safeParseJSON } from "@/lib/json-utils";
 import { MessageSquare, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,18 +37,11 @@ export default function Chat() {
           },
           "-ultima_mensagem_data"
         ),
-        sigo.entities.UsuarioEmpresa.filter({
-          empresa_id: empresaAtiva.id,
-          ativo: true,
-        }),
+        pessoasDaEmpresa(empresaAtiva.id),
       ]);
 
       // Filtrar apenas canais que o usuário participa
-      const meusCanais = canaisData.filter((canal) => {
-        const participantes = safeParseJSON(canal.participantes, []);
-        if (!Array.isArray(participantes)) return canal.tipo === "Geral";
-        return participantes.includes(user.id) || canal.tipo === "Geral";
-      });
+      const meusCanais = canaisData.filter((canal) => participaDoCanal(canal, user, usuarios));
 
       setCanais(meusCanais);
       setUsuariosEmpresa(usuarios);

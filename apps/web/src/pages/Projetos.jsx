@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { sigo } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { useEmpresa } from "../Layout";
 import { safeParseJSON } from "@/lib/json-utils";
 import { salvarDraftSC } from "@/lib/sc-draft";
@@ -163,7 +164,7 @@ export default function Projetos() {
           sigo.entities.OrigemProjeto.filter({ empresa_id: empresaAtiva.id }),
           sigo.entities.Cliente.filter({ empresa_id: empresaAtiva.id, ativo: true }),
           sigo.entities.TemplateProjeto.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-          sigo.entities.UsuarioEmpresa.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+          pessoasDaEmpresa(empresaAtiva.id),
         ]
       );
 

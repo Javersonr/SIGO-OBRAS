@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { sigo } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { toast } from "sonner";
 import { useEmpresa } from "../Layout";
 import { safeParseJSON } from "@/lib/json-utils";
@@ -371,7 +372,7 @@ export default function Oportunidades() {
         sigo.entities.OrigemOportunidade.filter({ empresa_id: empresaAtiva.id }),
         sigo.entities.Cliente.filter({ empresa_id: empresaAtiva.id, ativo: true }),
         sigo.entities.TemplateOportunidade.filter({ empresa_id: empresaAtiva.id, ativo: true }),
-        sigo.entities.UsuarioEmpresa.filter({ empresa_id: empresaAtiva.id, ativo: true }),
+        pessoasDaEmpresa(empresaAtiva.id),
       ]);
       // "Atende?" que gravou durante esta leitura: não volta a análise sem o resultado
       const gravadas = analisesGravadasRef.current;

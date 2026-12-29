@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Plus, Wallet, CreditCard, Link2, FolderTree, TrendingUp, Trash2 } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
+import { pessoasDaEmpresa } from "@/lib/pessoas-da-empresa";
 import { toast } from "sonner";
 import ConciliacaoBancaria from "./ConciliacaoBancaria";
 import RegrasConciliacao from "./RegrasConciliacao";
@@ -40,11 +41,7 @@ export default function ContasExtratosTab({ empresaAtiva, contas, onReload }) {
   const handleOpen = async (conta = null) => {
     // Carregar usuários da empresa para vínculo Fundo Fixo
     try {
-      const usrs = await sigo.entities.UsuarioEmpresa.filter({
-        empresa_id: empresaAtiva.id,
-        ativo: true,
-      });
-      setUsuarios(usrs);
+      setUsuarios(await pessoasDaEmpresa(empresaAtiva.id));
     } catch (e) {
       setUsuarios([]);
     }
@@ -277,9 +274,7 @@ export default function ContasExtratosTab({ empresaAtiva, contas, onReload }) {
                     type="email"
                   />
                 )}
-                <p className="text-xs text-slate-500 mt-1">
-                  Vincula os pré-lançamentos deste usuário a esta conta automaticamente.
-                </p>
+                <p className="text-xs text-slate-500 mt-1">Quem cuida deste fundo fixo.</p>
               </div>
             )}
             <div>
