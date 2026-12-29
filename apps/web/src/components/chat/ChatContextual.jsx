@@ -98,12 +98,13 @@ export default function ChatContextual({ tipo, contextoId, contextoNome, empresa
     if (!canalId) return;
 
     try {
+      // as 50 mais novas; a tela mostra da mais antiga para a mais nova
       const msgs = await sigo.entities.MensagemChat.filter(
         { canal_id: canalId },
-        "created_date",
+        "-created_date",
         50
       );
-      setMensagens(msgs);
+      setMensagens(msgs.reverse());
     } catch (error) {
       console.error("Erro ao carregar mensagens:", error);
     }

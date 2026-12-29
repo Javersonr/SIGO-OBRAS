@@ -110,7 +110,7 @@ export default function NovoCanal({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full sm:max-w-lg">
+      <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
         <SheetHeader>
           <SheetTitle>Novo Canal de Chat</SheetTitle>
         </SheetHeader>
@@ -175,7 +175,7 @@ export default function NovoCanal({
                 <SelectContent>
                   {projetos.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.titulo}
+                      {p.nome}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -194,7 +194,7 @@ export default function NovoCanal({
                 <SelectContent>
                   {oportunidades.map((o) => (
                     <SelectItem key={o.id} value={o.id}>
-                      {o.titulo}
+                      {o.nome}
                     </SelectItem>
                   ))}
                 </SelectContent>

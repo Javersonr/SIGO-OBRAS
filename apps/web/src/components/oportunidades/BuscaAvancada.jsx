@@ -1,6 +1,7 @@
 import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { safeParseJSON } from "@/lib/json-utils";
+import { emailsDosResponsaveis } from "@/lib/responsaveis-oportunidade";
 import { Search, X, Filter } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -49,19 +50,13 @@ export default function BuscaAvancada({ oportunidades, onResultsChange, statusLi
         const matchModalidade = normalizarTexto(op.licitacao_modalidade).includes(
           normalizarTexto(lowerTerm)
         );
-        let matchResponsavel = false;
-        if (op.responsaveis_ids) {
-          // JSONB: pode vir array (supabase-js) ou string (legacy)
-          const ids = safeParseJSON(op.responsaveis_ids, []);
-          if (Array.isArray(ids) && ids.length > 0) {
-            matchResponsavel = usuarios.some(
-              (u) =>
-                ids.includes(u.id) &&
-                (normalizarTexto(u.usuario_email).includes(normalizarTexto(lowerTerm)) ||
-                  normalizarTexto(u.nome_completo).includes(normalizarTexto(lowerTerm)))
-            );
-          }
-        }
+        const responsaveis = emailsDosResponsaveis(op.responsaveis_ids, usuarios);
+        const matchResponsavel = usuarios.some(
+          (u) =>
+            responsaveis.includes(u.usuario_email) &&
+            (normalizarTexto(u.usuario_email).includes(normalizarTexto(lowerTerm)) ||
+              normalizarTexto(u.nome_completo).includes(normalizarTexto(lowerTerm)))
+        );
         return (
           matchTitulo ||
           matchCliente ||

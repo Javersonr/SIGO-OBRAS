@@ -162,8 +162,8 @@ export default function Financeiro() {
     temAbaContas && { value: "contas-extratos", label: "Contas e Extratos" },
   ].filter(Boolean);
 
-  // sem nenhuma aba permitida, a página abria no Resumo (a aba inicial)
-  if (abasDisponiveis.length === 0) {
+  // Quem só tinha a aba Pré-Lançamentos, que saiu: sem este aviso, a página abriria no Resumo.
+  if (abasDisponiveis.length === 0 && temPermissao("Financeiro", "Pré-Lançamentos")) {
     return (
       <p className="py-16 text-center text-slate-500">
         Você não tem acesso a nenhuma aba do Financeiro. Fale com o administrador da empresa.

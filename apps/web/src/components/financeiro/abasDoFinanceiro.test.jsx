@@ -48,10 +48,18 @@ describe("abas do Financeiro", () => {
     expect(html).toContain("conteúdo de Resumo");
   });
 
-  // era o caso de quem só tinha a permissão de Pré-Lançamentos, a aba que saiu
-  it("quem não tem nenhuma aba liberada vê o aviso, não o Resumo", () => {
-    const html = abrir({ perfil: "Gestor" });
+  it("quem só tinha a aba Pré-Lançamentos, que saiu, vê o aviso, não o Resumo", () => {
+    const html = abrir({
+      perfil: "Gestor",
+      temPermissao: (modulo, aba) => modulo === "Financeiro" && aba === "Pré-Lançamentos",
+    });
     expect(html).toContain("Você não tem acesso a nenhuma aba do Financeiro");
     expect(html).not.toContain("conteúdo de");
+  });
+
+  it("quem não tem caixinha nenhuma continua abrindo no Resumo", () => {
+    const html = abrir({ perfil: "Gestor" });
+    expect(html).toContain("conteúdo de Resumo");
+    expect(html).not.toContain("Você não tem acesso");
   });
 });

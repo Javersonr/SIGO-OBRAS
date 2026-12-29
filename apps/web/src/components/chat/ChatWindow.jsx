@@ -29,12 +29,13 @@ export default function ChatWindow({ canal, user, empresaAtiva, usuariosEmpresa,
 
   const loadMensagens = async () => {
     try {
+      // as 100 mais novas; a tela mostra da mais antiga para a mais nova
       const msgs = await sigo.entities.MensagemChat.filter(
         { canal_id: canal.id },
-        "created_date",
+        "-created_date",
         100
       );
-      setMensagens(msgs);
+      setMensagens(msgs.reverse());
       setLoading(false);
 
       // Marcar mensagens como lidas
@@ -100,7 +101,7 @@ export default function ChatWindow({ canal, user, empresaAtiva, usuariosEmpresa,
             tipo: "Sistema",
             titulo: `${user.full_name} mencionou você`,
             mensagem: `No canal "${canal.nome}": ${mensagem.substring(0, 100)}`,
-            link: "#/Chat",
+            link: "/Chat",
             prioridade: "Normal",
             icone: "MessageSquare",
           });
