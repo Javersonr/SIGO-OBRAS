@@ -2,6 +2,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { abrirCamera, largarCamera, ligarLuz, temLuz } from "../dados/camera.js";
 import { reduzirArquivo, reduzirFoto } from "../dados/foto.js";
+import { largarLugar, lugarAgora, procurarLugar } from "../dados/lugar.js";
+import { carimbo } from "../nucleo/carimbo.js";
 import { usePagina } from "./base.jsx";
 import { Exemplo } from "./exemplo.jsx";
 import Icone from "./Icone.jsx";
@@ -13,8 +15,10 @@ const esperar = (ms) => new Promise((certo) => setTimeout(certo, ms));
  * modo: abrindo, viva, ou aparelho (a página não pôde abrir a câmera: cada botão chama a do celular).
  * marca: o ícone que aparece por cima da imagem parada enquanto a foto é guardada.
  * lado: o maior lado da foto, em pontos; sem ele, o de sempre.
+ * semCarimbo: a foto em que a IA lê um número sai sem a data e o lugar, que têm números também.
+ * nitida: a foto de coisa escrita (a etiqueta do laudo) é menos apertada.
  */
-export function useCamera({ id, lado }, ligada = true) {
+export function useCamera({ id, lado, semCarimbo, nitida }, ligada = true) {
   const { loja } = usePagina();
   const video = useRef(null);
   const desde = useRef(0);
@@ -61,6 +65,14 @@ export function useCamera({ id, lado }, ligada = true) {
     };
   }, [temVideo]);
 
+  // Depois da câmera: uma permissão de cada vez.
+  const procura = ligada && !semCarimbo && modo !== "abrindo";
+  useEffect(() => {
+    if (!procura) return undefined;
+    procurarLugar();
+    return largarLugar;
+  }, [procura]);
+
   /** Para a imagem, guarda no celular e entrega a foto; sem espaço, entrega { motivo }. */
   async function tirar(icone, entregar, doAparelho = null) {
     if (marca || performance.now() - desde.current < 350) return;
@@ -79,10 +91,11 @@ export function useCamera({ id, lado }, ligada = true) {
         v.pause();
         navigator.vibrate?.(40);
       }
+      const texto = semCarimbo ? null : carimbo(new Date(), lugarAgora());
       const [foto] = await Promise.all([
         doAparelho
-          ? reduzirArquivo(doAparelho, lado)
-          : reduzirFoto(v, v.videoWidth, v.videoHeight, lado),
+          ? reduzirArquivo(doAparelho, lado, texto, nitida)
+          : reduzirFoto(v, v.videoWidth, v.videoHeight, lado, texto, nitida),
         esperar(450),
       ]);
       await entregar((await loja.guardarArquivo(foto)) ?? { motivo: SEM_ESPACO });

@@ -1290,6 +1290,7 @@ test("sem os guias e sem ninguém com função, o celular recebe o de hoje mais 
     "gestor",
     "guia",
     "hoje",
+    "laudos", // 0207
     "modelo",
     "substituto",
     "trabalha_hoje",

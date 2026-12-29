@@ -3,6 +3,7 @@
 import { rascunhoDa } from "../nucleo/inicio.js";
 import { registroDoChecklist } from "../nucleo/checklist.js";
 import { soltarDefeito } from "../nucleo/guia.js";
+import { comLaudo, ESTOQUE, laudosFeitos } from "../nucleo/laudos.js";
 import { equipeInteira, reconhecer } from "../nucleo/pessoa.js";
 import { caminhaoVisto, respostaDoCaminhao } from "../nucleo/situacao.js";
 import { diaBrasilia } from "../nucleo/tempo.js";
@@ -29,7 +30,7 @@ const GUARDADO = {
   entrada: null, // { link, segredo }: o pedido que ficou sem resposta se repete com o mesmo segredo
   base: null,
   quem: null, // { dia, pessoa: { id, nome, cpf } }: cada um diz quem é, uma vez por dia
-  escolha: null, // { dia, id }: o caminhão da placa
+  escolha: null, // { dia, id }: o caminhão da placa, ou o estoque
   aberto: null,
   referencias: {}, // as fotos cadastradas das ferramentas que já estão aqui: { [ferramenta]: versão }
   rascunhos: [],
@@ -52,27 +53,29 @@ export const linkDe = (e) =>
 /** Quem está com o celular hoje. `id` nulo: não está na lista, vai pelo nome e pelo CPF que digitou. */
 export const pessoaDe = (e, agora) => (e.quem?.dia === diaBrasilia(agora) ? e.quem.pessoa : null);
 
+const lugarDe = ({ base }, id) =>
+  (id === ESTOQUE.id ? base && ESTOQUE : base?.caminhoes?.find((c) => c.id === id)) ?? null;
+
 /** O modelo dos guias, quando estão ligados, vai junto com o do checklist: um defeito pode ser de qualquer um dos dois. */
 const modeloDe = ({ modelo, guia }) => ({ ...modelo, guia });
 
-export function vistoDe(e, caminhaoId, agora) {
-  const c = e.base?.caminhoes?.find((x) => x.id === caminhaoId);
+/** O caminhão como está agora, ou o estoque. `laudos`: quem conferiu por último os laudos daqui. */
+export function vistoDe(e, lugarId, agora) {
+  const c = lugarDe(e, lugarId);
   if (!c) return null;
-  return caminhaoVisto(
-    c,
-    e.fila.filter((f) => !f.recusado).map((f) => f.registro),
-    { modelo: modeloDe(e.base), diaDaBase: c.dia, hoje: diaBrasilia(agora) }
-  );
+  const registros = e.fila.filter((f) => !f.recusado).map((f) => f.registro);
+  const laudos = laudosFeitos(e.base.laudos?.feitos, registros)[lugarId] ?? null;
+  if (c === ESTOQUE) return { ...ESTOQUE, laudos };
+  const quando = { modelo: modeloDe(e.base), diaDaBase: c.dia, hoje: diaBrasilia(agora) };
+  return { ...caminhaoVisto(c, registros, quando), laudos };
 }
 
 export const todosVistos = (e, agora) =>
   (e.base?.caminhoes ?? []).map((c) => vistoDe(e, c.id, agora));
 
-/** O caminhão da placa que a pessoa digitou hoje (ou do código colado nele). */
+/** O caminhão da placa que a pessoa digitou hoje (ou do código colado nele), ou o estoque. */
 export const caminhaoAgora = (e, agora) =>
-  e.escolha?.dia === diaBrasilia(agora)
-    ? (e.base?.caminhoes?.find((c) => c.id === e.escolha.id) ?? null)
-    : null;
+  e.escolha?.dia === diaBrasilia(agora) ? lugarDe(e, e.escolha.id) : null;
 
 /** O que as regras precisam saber para mostrar ou responder a tela deste rascunho. null: não há mais o que fazer nele. */
 export function contextoDe(e, r, { agora, novoId, online }) {
@@ -81,9 +84,11 @@ export function contextoDe(e, r, { agora, novoId, online }) {
   const { ferramentas } = e.base;
   const vistoria = r.tipo === "vistoria";
   if (vistoria && !ferramentasDa(r.de, { ferramentas, caminhao }).length) return null;
+  if (r.tipo === "laudos" && !comLaudo({ ferramentas, caminhao }).length) return null;
   if (r.tipo === "guia" && !e.base.guia) return null; // o escritório desligou os guias
   return {
-    ...(vistoria ? { ferramentas, caminhoes: todosVistos(e, agora) } : {}),
+    ...(vistoria ? { caminhoes: todosVistos(e, agora) } : {}),
+    ferramentas,
     modelo: modeloDe(e.base),
     caminhao,
     pessoa: r.feito_por,
@@ -419,6 +424,7 @@ export function criarLoja({
   const rotaDepoisDe = (r, feito) => {
     const { caminhao_id } = r;
     if (r.tipo === "vistoria") return { nome: "inicio", recado: "Ferramentas conferidas." };
+    if (r.tipo === "laudos") return { nome: "inicio", recado: "Laudos conferidos." };
     if (r.tipo === "guia")
       return { nome: "resposta", parte: "guia", ruins: feito.ruins, caminhao_id };
     return feito.parou

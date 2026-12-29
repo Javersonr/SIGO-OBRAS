@@ -128,9 +128,12 @@ test("permissões em conjunto: nenhuma função interna ou de servidor para a te
     "cam_equipe_salvar",
     "cam_cadastro",
     "cam_relatorio_mes",
+    "cam_laudos",
+    "cam_laudo_ver",
+    "cam_laudo_anotar",
   ])
     assert.ok(daTela.includes(nome), nome);
-  assert.equal(daTela.length, 33); // as 25 da 0196 e as 8 daqui
+  assert.equal(daTela.length, 36); // as 25 da 0196, as 8 da 0199 e as 3 dos laudos (0207)
 
   const abertas = await todos(
     db,

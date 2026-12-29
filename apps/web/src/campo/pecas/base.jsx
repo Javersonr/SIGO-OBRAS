@@ -72,13 +72,14 @@ export function Botao({
 }
 
 /** O caminho menos usado: pequeno, mas ainda fácil de acertar com o dedo. */
-export function BotaoPequeno({ rotulo, icone, aoTocar }) {
+export function BotaoPequeno({ rotulo, icone, desligado = false, aoTocar }) {
   const tocar = useToque(aoTocar);
   return (
     <button
       type="button"
+      disabled={desligado}
       onClick={tocar}
-      className="mx-auto flex min-h-[48px] items-center justify-center gap-2 rounded-xl px-4 text-[18px] font-semibold underline underline-offset-4"
+      className="mx-auto flex min-h-[48px] items-center justify-center gap-2 rounded-xl px-4 text-[18px] font-semibold underline underline-offset-4 disabled:opacity-40"
     >
       {icone && <Icone nome={icone} className="h-6 w-6" />}
       {rotulo}
@@ -185,6 +186,14 @@ export const Dica = ({ children, alerta = false }) =>
     <p
       className={`mt-1 text-balance text-center text-[20px] font-medium leading-snug ${alerta ? "text-ruim" : "text-slate-600"}`}
     >
+      {children}
+    </p>
+  ) : null;
+
+/** De que coisa a pergunta fala, quando o título é a pergunta. */
+export const Destaque = ({ children }) =>
+  children ? (
+    <p className="mt-2 text-balance rounded-xl bg-slate-200 px-3 py-2 text-center text-[24px] font-bold leading-tight">
       {children}
     </p>
   ) : null;

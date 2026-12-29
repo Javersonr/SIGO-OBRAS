@@ -187,7 +187,9 @@ export function toques(tela, { cel, aleatorio }) {
   }
   if (tela.tipo === "olhar") por({ tipo: "bom", foto: { motivo: "Sem espaço no celular" } }, 0.2);
   if (tela.tipo === "foto") por({ tipo: "foto", arquivo: cel.novoArquivo() }, 5);
-  tela.semFoto?.forEach((m) => por({ tipo: "sem_foto", motivo: m.valor }, 0.2));
+  const motivos =
+    typeof tela.semFoto === "string" ? [{ valor: tela.semFoto }] : (tela.semFoto ?? []);
+  motivos.forEach((m) => por(m.acao ?? { tipo: "sem_foto", motivo: m.valor }, 0.2));
   if (tela.outra_foto) por({ tipo: "outra_foto" }, 0.3);
   if (tela.tipo === "defeitos") {
     tela.opcoes.forEach((valor) => por({ tipo: "escolher", valor }));

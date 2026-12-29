@@ -1,4 +1,5 @@
-// Banco de teste do checklist do caminhão (0196) e dos guias mensais (0199), no PGlite. Só dados inventados.
+// Banco de teste do checklist do caminhão (0196), dos guias mensais (0199) e da vistoria dos laudos (0207), no PGlite.
+// Só dados inventados.
 // As tabelas e as funções de segurança saem das migrações REAIS; só o que é do Supabase (auth, storage, cron, net) é
 // de mentira. Rodar: node --test supabase/tests/campo/   (PGlite: npm i --no-save @electric-sql/pglite)
 import { PGlite } from "@electric-sql/pglite";
@@ -11,6 +12,7 @@ const MIG = fileURLToPath(new URL("../../migrations/", import.meta.url));
 export const ler = (f) => fs.readFileSync(path.join(MIG, f), "utf8").replace(/\r\n/g, "\n");
 export const ARQUIVO = "0196_campo_checklist_caminhao.sql";
 export const GUIAS = "0199_campo_guias.sql";
+export const LAUDOS = "0207_campo_vistoria_laudos.sql";
 
 // "create table public.x ( ... );" do arquivo, sem as chaves para tabelas que o teste não cria
 function tabela(arquivo, nome) {
@@ -134,6 +136,7 @@ export async function novoBanco() {
     ],
     [ARQUIVO, semNotify(ler(ARQUIVO))],
     [GUIAS, semNotify(ler(GUIAS))],
+    [LAUDOS, semNotify(ler(LAUDOS))],
   ];
   for (const [rotulo, sql] of partes) {
     try {
@@ -148,6 +151,7 @@ export async function novoBanco() {
 export const reaplicar = async (db) => {
   await db.exec(semNotify(ler(ARQUIVO)));
   await db.exec(semNotify(ler(GUIAS)));
+  await db.exec(semNotify(ler(LAUDOS)));
 };
 
 // ---------------------------------------------------------------------------------------------------------------

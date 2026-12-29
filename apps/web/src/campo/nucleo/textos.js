@@ -36,17 +36,30 @@ export const faltam = (n) => (n === 1 ? "Falta 1" : `Faltam ${n}`);
 /** O que só dá para olhar mexendo no munck, e ele está com defeito. */
 export const DEPOIS_DO_CONSERTO = "Depois do conserto";
 
+export const ESCURO = "Está escuro";
+export const CAMERA_NAO_ABRE = "A câmera não abre";
+
 export const SEM_FOTO = [
-  { valor: "Está escuro", desenho: "escuro" },
+  { valor: ESCURO, desenho: "escuro" },
   { valor: "Não dá para chegar perto", desenho: "longe" },
   { valor: "Não tem", desenho: "nao_tem" },
 ];
 
-export const SEM_FOTO_DA_FERRAMENTA = SEM_FOTO.slice(0, 2); // "não tem" aqui é a resposta FALTA
+/** Da que a pessoa já disse que está ruim. */
+export const SEM_FOTO_DA_RUIM = [
+  ...SEM_FOTO.slice(0, 2),
+  { valor: CAMERA_NAO_ABRE, desenho: "sem_camera" },
+];
+
+/** Não estar lá não é motivo para ficar sem foto: já é a resposta, FALTA. */
+export const SEM_FOTO_DA_FERRAMENTA = [
+  { valor: "Não está aqui", desenho: "ferramenta:falta", acao: { tipo: "nao_esta" } },
+  ...SEM_FOTO_DA_RUIM,
+];
 
 export const SEM_COMPROVANTE = [
   { valor: "Não tenho o comprovante", desenho: "sem_comprovante" },
-  { valor: "Está escuro", desenho: "escuro" },
+  { valor: ESCURO, desenho: "escuro" },
 ];
 
 /** Por que não entrou, dito para quem está com o celular na mão: [o que houve, o que fazer]. */

@@ -1,6 +1,7 @@
 // A entrada de todo dia: o nome, o CPF e a placa do caminhão. Uma pergunta por tela.
 import React, { useEffect, useState } from "react";
-import { caminhoesDaPessoa } from "../nucleo/inicio.js";
+import { caminhoesDaPessoa, temEstoque } from "../nucleo/inicio.js";
+import { ESTOQUE } from "../nucleo/laudos.js";
 import {
   caminhoesDaPlaca,
   cpfCerto,
@@ -217,7 +218,7 @@ function Recusado({ motivo, aoRepetir, aoDigitar, empresa, aoFicar }) {
 const SO_NUMEROS = TECLAS.filter((t) => t !== "certo");
 
 export function Placa({ aoVoltar }) {
-  const { loja, estado } = usePagina();
+  const { loja, estado, agora } = usePagina();
   const [digitada, setDigitada] = useState("");
   const [lista, setLista] = useState(false);
   useDigitando();
@@ -235,22 +236,36 @@ export function Placa({ aoVoltar }) {
   const soNumeros = teclas.length === 10;
   const bater = (tecla) =>
     setDigitada((d) => (tecla === "apagar" ? d.slice(0, -1) : (d + tecla).slice(0, 7)));
+  // Em cima do teclado, que não rola: em tela baixa, embaixo do campo, ficava escondido atrás dele.
+  const estoque = !digitada && temEstoque(estado.base, pessoaDe(estado, agora)?.id);
   return (
     <Moldura
       aoVoltar={aoVoltar}
       rodape={
-        <Teclado
-          teclas={soNumeros ? SO_NUMEROS : [...teclas, "apagar"]}
-          colunas={soNumeros ? 3 : 6}
-          bater={bater}
-        />
+        <>
+          {estoque && (
+            <Linha
+              icone="caixa"
+              titulo={ESTOQUE.apelido}
+              aoTocar={() => loja.escolherCaminhao(ESTOQUE.id)}
+            />
+          )}
+          <Teclado
+            teclas={soNumeros ? SO_NUMEROS : [...teclas, "apagar"]}
+            colunas={soNumeros ? 3 : 6}
+            bater={bater}
+          />
+        </>
       }
     >
       <Titulo>{titulo}</Titulo>
-      <Dica alerta={errou}>{dica}</Dica>
-      <Digitado erro={errou} tamanho="text-[42px] tracking-widest">
-        {digitada}
-      </Digitado>
+      {/* Em celular baixo, com o ESTOQUE em cima do teclado, o campo vazio não cabe: ele aparece na primeira letra. */}
+      <div className={`shrink-0 ${estoque ? "[@media(max-height:656px)]:hidden" : ""}`}>
+        <Dica alerta={errou}>{dica}</Dica>
+        <Digitado erro={errou} tamanho="text-[42px] tracking-widest">
+          {digitada}
+        </Digitado>
+      </div>
       <div className="mt-2 space-y-2 pb-2">
         {achados.map((c) => (
           <Linha

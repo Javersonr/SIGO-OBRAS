@@ -972,10 +972,12 @@ describe("vistoria das ferramentas", () => {
     expect(c.cel.visto().pendencias.map((p) => p.ferramenta_id)).toEqual([CONES, ESCADA]);
   });
 
-  it("quebrou, venceu ou outra coisa: a foto já foi tirada, e a pessoa ouve que não é para usar", () => {
+  it("quebrou ou outra coisa: abre a observação, e a pessoa ouve que não é para usar", () => {
     const c = vistoria();
     c.olhar("ruim");
     c.toque({ tipo: "escolher", valor: "quebrou" });
+    expect(c.tela()).toMatchObject({ tipo: "falar", titulo: "O que quebrou?" });
+    c.toque({ tipo: "escrever", texto: " a base rachou " });
     expect(c.tela()).toMatchObject({
       titulo: "NÃO USE",
       tom: "vermelho",
@@ -984,13 +986,75 @@ describe("vistoria das ferramentas", () => {
     c.toque("continuar");
     c.olhar("ruim");
     c.toque({ tipo: "escolher", valor: "outra" });
+    expect(c.tela()).toMatchObject({ tipo: "falar", titulo: "Fale o que tem" });
     c.toque({ tipo: "audio", arquivo: c.cel.novoArquivo() });
     c.toque("continuar");
-    c.olhar("bom");
+    c.olhar("ruim");
+    c.toque({ tipo: "escolher", valor: "quebrou" });
+    c.toque({ tipo: "audio", arquivo: c.cel.novoArquivo() });
+    c.toque("continuar");
     const d = acabar(c);
-    expect(d.itens[0]).toMatchObject({ resposta: "quebrada", texto: "Quebrou" });
+    expect(d.itens[0]).toMatchObject({ resposta: "quebrada", texto: "Quebrou: a base rachou" });
     expect(d.itens[1]).not.toHaveProperty("texto");
-    expect(d.arquivos.map((a) => a.ponto)).toEqual([CONES, ESCADA, `audio:${ESCADA}`, CINTO]);
+    expect(d.itens[2]).toMatchObject({ resposta: "quebrada", texto: "Quebrou" });
+    expect(d.arquivos.map((a) => a.ponto)).toEqual([
+      CONES,
+      ESCADA,
+      `audio:${ESCADA}`,
+      CINTO,
+      `audio:${CINTO}`,
+    ]);
+  });
+
+  it("começou na página de antes: o que já contou em OUTRA COISA não é pedido de novo", () => {
+    // O rascunho da página de antes não tinha a marca de que a pessoa já contou.
+    const semMarca = (x) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== "contou"));
+    const deAntes = (r) => ({
+      ...r,
+      ruim: { ...semMarca(r.ruim), anteriores: r.ruim.anteriores.map(semMarca) },
+    });
+    const c = vistoria();
+    c.olhar("ruim");
+    c.toque({ tipo: "escolher", valor: "outra" });
+    c.toque({ tipo: "escrever", texto: "o degrau esta solto" });
+    let r = deAntes(c.r());
+    expect(telaDoTrabalho(r, c.cel.ctx())).toMatchObject({ titulo: "NÃO USE" });
+    r = tocar(c.cel, r, { tipo: "continuar" }).r;
+    expect(r.respostas[CONES]).toEqual({ resposta: "quebrada", texto: "o degrau esta solto" });
+
+    const falou = vistoria();
+    falou.olhar("ruim");
+    falou.toque({ tipo: "escolher", valor: "outra" });
+    falou.toque({ tipo: "audio", arquivo: falou.cel.novoArquivo() });
+    expect(telaDoTrabalho(deAntes(falou.r()), falou.cel.ctx())).toMatchObject({
+      titulo: "NÃO USE",
+    });
+
+    // QUEBROU de antes não perguntava nada: só ganha a pergunta nova, sem perder o que tinha.
+    const quebrou = vistoria();
+    quebrou.olhar("ruim");
+    quebrou.toque({ tipo: "escolher", valor: "quebrou" });
+    expect(telaDoTrabalho(deAntes(quebrou.r()), quebrou.cel.ctx())).toMatchObject({
+      tipo: "falar",
+      titulo: "O que quebrou?",
+    });
+  });
+
+  it("quebrou, e não quis contar: vai só a foto; venceu não pergunta mais nada", () => {
+    const c = vistoria();
+    c.olhar("ruim");
+    c.toque({ tipo: "escolher", valor: "quebrou" });
+    c.toque({ tipo: "escrever", texto: "" });
+    c.toque("voltar"); // volta para a observação
+    expect(c.tela().tipo).toBe("falar");
+    c.toque({ tipo: "escrever", texto: "" });
+    c.toque("continuar");
+    c.olhar("ruim");
+    c.toque({ tipo: "escolher", valor: "venceu" });
+    expect(c.tela().titulo).toBe("NÃO USE");
+    c.toque("continuar");
+    c.olhar("bom");
+    expect(acabar(c).itens.map((i) => i.texto)).toEqual(["Quebrou", "Venceu", undefined]);
   });
 
   it("a seta volta um passo por vez, e a resposta pode mudar até tocar em TERMINAR", () => {
@@ -1030,6 +1094,7 @@ describe("vistoria das ferramentas", () => {
     c.toque("visto");
     c.toque("ruim");
     c.toque({ tipo: "escolher", valor: "quebrou" });
+    c.toque({ tipo: "escrever", texto: "o cabo soltou" });
     expect(c.tela()).toMatchObject({ tipo: "foto", lado: 1024 });
     c.foto();
     c.toque("voltar"); // volta para a câmera, e não para uma tela igual
@@ -1052,7 +1117,50 @@ describe("vistoria das ferramentas", () => {
     expect(pontos).not.toEqual(itens.slice(0, 10).map((f) => f.id));
   });
 
-  it("duas seguidas sem foto pelo mesmo motivo: para de pedir, até a pessoa tirar uma", () => {
+  it("não está aqui: já é a resposta, sem passar pelo RUIM", () => {
+    const c = vistoria();
+    const [naoEsta] = c.tela().semFoto;
+    expect(naoEsta.valor).toBe("Não está aqui");
+    c.toque(naoEsta.acao);
+    expect(c.tela()).toMatchObject({ tipo: "quantas", titulo: "Quantas faltam?" });
+    c.toque("voltar");
+    expect(c.tela()).toMatchObject({ tipo: "olhar", titulo: "Cones" });
+    c.toque(naoEsta.acao);
+    c.toque({ tipo: "escolher", valor: 3 });
+    c.toque("visto");
+    c.toque(naoEsta.acao); // a escada é uma só
+    expect(c.tela().tipo).toBe("recado");
+    c.toque("visto");
+    c.olhar("bom");
+    c.toque("voltar");
+    c.toque("outra_foto"); // trocando a foto, descobriu que não é ela
+    c.toque(naoEsta.acao);
+    c.toque({ tipo: "escolher", valor: 1 });
+    c.toque("visto");
+    const { itens, arquivos } = acabar(c);
+    expect(itens.map((i) => [i.resposta, i.faltam])).toEqual([
+      ["falta", 3],
+      ["falta", 1],
+      ["falta", 1],
+    ]);
+    expect(arquivos.map((a) => a.ponto)).toEqual([CINTO]);
+  });
+
+  it("não deu para chegar perto: continua pedindo a foto das outras; a câmera não abre: para na hora", () => {
+    const c = vistoria();
+    const longe = { tipo: "sem_foto", motivo: "Não dá para chegar perto" };
+    c.toque(longe);
+    c.toque("bom");
+    c.toque(longe);
+    c.toque("bom");
+    expect(c.tela()).toMatchObject({ tipo: "olhar", titulo: "Cinto paraquedista" });
+    const quebrada = vistoria();
+    quebrada.toque({ tipo: "sem_foto", motivo: "A câmera não abre" });
+    quebrada.toque("bom");
+    expect(quebrada.tela()).toMatchObject({ tipo: "pergunta", titulo: "Escada de extensão" });
+  });
+
+  it("escuro duas vezes seguidas: para de pedir, até a pessoa tirar uma", () => {
     const c = vistoria();
     const semLuz = { tipo: "sem_foto", motivo: "Está escuro" };
     c.toque(semLuz);
@@ -1095,6 +1203,7 @@ describe("vistoria das ferramentas", () => {
     expect(c.tela()).toMatchObject({ titulo: "Cinto paraquedista", faixa: null }); // o ruim é o do Beto
     c.olhar("ruim");
     c.toque({ tipo: "escolher", valor: "quebrou" });
+    c.toque({ tipo: "audio", arquivo: c.cel.novoArquivo() });
     c.toque("continuar");
     acabar(c);
     const visto = c.cel.visto().pendencias;

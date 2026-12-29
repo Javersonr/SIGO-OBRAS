@@ -50,10 +50,10 @@ export async function ligarLuz(acesa) {
   }
 }
 
-/** Acabou esta foto. Se a próxima tela não pedir a câmera logo, ela desliga. */
-export function largarCamera() {
+/** Acabou esta foto. Se nenhuma tela pedir a câmera em `espera` ms, ela desliga. */
+export function largarCamera(espera = 3000) {
   clearTimeout(relogio);
-  relogio = setTimeout(fecharCamera, 3000);
+  relogio = setTimeout(fecharCamera, espera);
 }
 
 if (typeof document !== "undefined")

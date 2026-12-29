@@ -61,6 +61,9 @@ const FORMAS = {
     />
   ),
   quadrado: <rect x="6" y="6" width="12" height="12" rx="2" />,
+  caixa: (
+    <path fillRule="evenodd" d="M2 4h20v5H2V4Zm1.5 6.5h17V20h-17v-9.5ZM9 12.5v2.5h6v-2.5H9Z" />
+  ),
 };
 
 export default function Icone({ nome, className = "h-8 w-8" }) {

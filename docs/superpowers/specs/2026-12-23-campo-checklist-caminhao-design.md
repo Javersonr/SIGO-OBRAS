@@ -201,17 +201,67 @@ num canto (um toque abre grande, para não haver dúvida de qual é) e os botõe
 
 - **RUIM:** "O que aconteceu?" em quatro desenhos.
   - FALTA: "Quantas faltam?", num quadro de números, se há mais de uma. Não pede foto.
-  - QUEBROU, VENCEU ou OUTRA COISA (fala o que é): a foto do toque vale, e só é pedida se não saiu nele. A tela vermelha
-    diz "NÃO USE. Separe e entregue ao encarregado."
+  - QUEBROU abre "O que quebrou?" e OUTRA COISA abre "Fale o que tem": a pessoa fala, toca em "Prefiro escrever" ou em
+    MANDAR SÓ A FOTO. VENCEU não pergunta nada. A foto do toque vale, e só é pedida se não saiu nele. A tela vermelha
+    diz "NÃO USE. Separe e entregue ao encarregado." Vistoria começada na versão de antes e continuada nesta: o que a
+    pessoa já falou ou escreveu em OUTRA COISA vale, e não é pedido de novo.
 - Ferramenta ruim não para o caminhão: vai para a lista do escritório. No dia seguinte aparece com a faixa "Já avisado";
   se a resposta for BOM, o caso fecha sozinho, com a foto.
-- "Não consigo tirar foto" duas vezes seguidas pelo mesmo motivo: a página para de pedir, até a pessoa tirar uma.
+- "Não consigo tirar foto" abre os motivos. "Não está aqui" já é a resposta: vai como FALTA. "Está escuro" duas vezes
+  seguidas, ou "A câmera não abre" uma vez: a página para de pedir, até a pessoa tirar uma. "Não dá para chegar perto"
+  não desliga o pedido: na primeira vistoria de verdade, esse motivo deixou metade das ferramentas sem foto.
 - **O gestor escolhe de quais quer a foto:** todas (como vem), dez sorteadas por dia ou só as ruins. O sorteio sai do
   número da vistoria: fechar e abrir não muda as sorteadas.
 - No fim, "TUDO CERTO" ou "ACABOU", com o que falta e o que não é para usar, e TERMINAR.
 
 O cadastro traz os nomes curtos, já marcados como do caminhão, do eletricista ou dos dois, a partir das listas que o
 SIGO guarda e do Anexo 08 da concessionária; o escritório só corrige e põe as fotos.
+
+### 4.8 Vistoria das ferramentas com laudo (0207)
+
+É outra vistoria, curta e separada da de todo dia: só as ferramentas marcadas com **laudo** no cadastro. Serve para
+conferir o que vai ao laboratório e o que está para vencer. Não abre nem fecha pendência e não conta como a vistoria do
+dia. O cartão é FERRAMENTAS COM LAUDO.
+
+- **Onde:** em cada caminhão (as do caminhão e as dos eletricistas) e no **ESTOQUE**, que não é caminhão nenhum. Na tela
+  da placa, antes de digitar, aparece a linha ESTOQUE para quem confere ferramenta; se ninguém está marcado em caminhão
+  nenhum, aparece para todos. Ela fica **em cima do teclado**, que não rola: embaixo do campo, em celular baixo, ficava
+  escondida. No estoque o cartão dos laudos é a única tarefa. A ferramenta marcada só com laudo (nem do caminhão, nem
+  do eletricista) aparece só no estoque.
+- **Cada ferramenta:** "Quantas tem aqui?", em quadrados de 1 a 8, com MAIS e NÃO TEM. Depois, uma unidade por vez: a
+  foto com BOM ou RUIM; se RUIM, "O que aconteceu?" (QUEBROU, VENCEU, OUTRA COISA) e a observação; em seguida "Agora a
+  etiqueta do laudo", com a foto de perto ou NÃO TEM ETIQUETA; e "Dá para ler?", com a foto na tela. NÃO tira outra,
+  uma vez por unidade; no segundo NÃO a etiqueta está mesmo apagada, e a foto vai assim (o escritório vê). A foto da
+  etiqueta é menos apertada que as outras, para dar para ler o número e a data. Enquanto a foto é guardada, NÃO TEM
+  ETIQUETA e "Não consigo tirar foto" esperam: o toque chegaria antes da foto, e ela se perderia.
+- **Tacógrafo:** no caminhão que tem tacógrafo ele entra no fim da lista, sem perguntar quantos: a foto dele e a do
+  certificado.
+- **Registro:** vai um por ferramenta, tipo `laudo`, assim que ela fica pronta: `vistoria_id` (o mesmo em todas da
+  vez), o lugar (`caminhao_id` ou `"estoque"`), a chave (o número da ferramenta ou `tacografo`), quantas, as unidades
+  (boa ou ruim, com o texto) e os arquivos. Os pontos das fotos são a chave (a ferramenta), `laudo:<chave>` (a etiqueta)
+  e `audio:<chave>` (o que a pessoa falou). O último leva `terminou`. Se a lista encolheu no meio (o escritório tirou a
+  marca de uma ferramenta) e nenhum registro levou `terminou`, o TERMINAR manda um registro só de aviso, com a chave
+  `fecho`: o banco conta como terminou, e não como ferramenta.
+- **Parar e continuar:** a pessoa pode sair no meio e voltar outro dia; o rascunho vale 7 dias. Vencido o prazo, o que
+  já foi visto da ferramenta largada no meio vai junto. Depois de terminada, o cartão diz "Feito dia 20/02 por Beto" por
+  30 dias, e um toque pergunta se é para conferir de novo.
+- **No banco:** `cam_laudo_item` (uma ferramenta de um lugar, como a pessoa viu), `cam_laudo_unidade` (cada uma) e
+  `cam_laudo_etiqueta` (o número e o vencimento que o escritório lê na foto; vale a última). O escritório lê com
+  `cam_laudos`, `cam_laudo_ver` e `cam_laudo_anotar`. O número da vistoria nasce no celular: por isso **toda leitura
+  filtra pela empresa**, e o mesmo número mandado por outra empresa não mistura nem esconde nada.
+- **Voltar atrás:** se for preciso, primeiro se tira a marca de laudo das ferramentas (o cartão some, e a página fecha
+  sozinha os rascunhos). A página de antes não conhece rascunho de laudos de caminhão e quebraria com ele: o site só
+  volta com a guarda que ignora o que não conhece.
+
+### 4.9 Data, hora e lugar na foto
+
+Toda foto tirada na página leva, numa faixa preta **embaixo da imagem** (não cobre nada do que foi fotografado), a
+data, a hora e a coordenada do celular, com a margem de erro: `28/12/2026 18:52 · -15.79390, -47.88280 (±12 m)`. O
+celular pede para permitir a localização na primeira vez. Sem permissão ou sem sinal, a faixa diz "sem localização" e
+nada trava: a câmera nunca espera o lugar. O que vai escrito tem de ser de agora: a coordenada vale por **1 minuto**,
+contado da hora em que o aparelho a achou (ele pode entregar uma guardada, de até 15 segundos). A procura para um minuto
+depois que a pessoa sai das telas de foto, e aí a última é esquecida: o caminhão pode ter andado. As fotos do KM e do
+comprovante ficam **sem** a faixa, porque a IA lê número nelas.
 
 ## 5. Regras que valem nas duas pontas
 

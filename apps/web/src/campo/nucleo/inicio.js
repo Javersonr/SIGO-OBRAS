@@ -1,9 +1,10 @@
 // A tela de início: o caminhão da pessoa, o que está parado, o que falta fazer hoje e o guia do mês.
 import { esperamNoGuia, faltamNoGuia } from "./guia.js";
-import { ehEletricista, fazOGuia, nomeDaArea, tarefasDaPessoa } from "./modelo.js";
+import { comLaudo, ESTOQUE, laudosQueFaltam } from "./laudos.js";
+import { confereEstoque, ehEletricista, fazOGuia, nomeDaArea, tarefasDaPessoa } from "./modelo.js";
 import { AREAS, oQueParou } from "./situacao.js";
 import { DEPOIS_DO_CONSERTO, defeitoCurto, faltam, primeiroNome } from "./textos.js";
-import { diaBrasilia, horaCurta, ultimoDiaDoMes } from "./tempo.js";
+import { diaBrasilia, diaCurto, horaCurta, ultimoDiaDoMes } from "./tempo.js";
 import { ferramentasDa } from "./vistoria.js";
 
 /** Os caminhões em que a pessoa trabalha; se não está em nenhum, todos. */
@@ -45,6 +46,7 @@ const TAREFA = {
     feito: ({ caminhoes, pessoa }) => minhaDeHoje(caminhoes, pessoa.id),
   },
   guia: { ehDela: (r) => r.tipo === "guia" },
+  laudos: { ehDela: (r) => r.tipo === "laudos" },
 };
 
 /** O rascunho desta pessoa, nesta tarefa. As ferramentas dela vão junto quando ela troca de caminhão. */
@@ -56,8 +58,18 @@ export const rascunhoDa = (rascunhos, tarefa, caminhaoId, pessoa) =>
       (tarefa === "minhas" || r.caminhao_id === caminhaoId)
   ) ?? null;
 
-/** Sem ferramenta marcada no escritório, a tarefa não aparece. */
+/** O ESTOQUE aparece junto com os caminhões para esta pessoa? */
+export const temEstoque = ({ ferramentas, caminhoes }, pessoaId) =>
+  comLaudo({ ferramentas, caminhao: ESTOQUE }).length > 0 && confereEstoque(caminhoes, pessoaId);
+
+/** Quem confere as ferramentas confere também os laudos: do caminhão ou do estoque. */
+const temLaudos = (pessoa, { visto, ferramentas }) =>
+  comLaudo({ ferramentas, caminhao: visto }).length > 0 &&
+  (visto.id === ESTOQUE.id || tarefasDaPessoa(visto, pessoa.id).includes("ferramentas"));
+
+/** Sem ferramenta marcada no escritório, a tarefa não aparece. No estoque não há as de todo dia. */
 function tarefasDa(pessoa, { visto, caminhoes, ferramentas }) {
+  if (visto.id === ESTOQUE.id) return [];
   const tem = (de) => ferramentasDa(de, { ferramentas, caminhao: visto }).length > 0;
   const tarefas = tarefasDaPessoa(visto, pessoa.id).filter(
     (t) => t !== "ferramentas" || tem("caminhao")
@@ -93,9 +105,31 @@ function tarefaDoGuia({ visto, guia, pessoa, rascunhos, agora }) {
   return { ...cartao, estado: "fazer", falta: `Até o dia ${ultimo}`, espera };
 }
 
+const MES_MS = 30 * 24 * 3600 * 1000;
+
+/** Não é de todo dia: feita uma vez, vale por um mês. No caminhão ela espera; no estoque é a única. */
+function tarefaDosLaudos({ visto, ferramentas, pessoa, rascunhos, agora }) {
+  const cartao = {
+    tarefa: "laudos",
+    rotulo: "FERRAMENTAS COM LAUDO",
+    desenho: "inicio:laudos",
+    espera: visto.id !== ESTOQUE.id,
+  };
+  const r = rascunhoDa(rascunhos, "laudos", visto.id, pessoa);
+  if (r) {
+    const n = laudosQueFaltam(r, { ferramentas, caminhao: visto });
+    return { ...cartao, estado: "continuar", ...(n ? { falta: faltam(n) } : {}) };
+  }
+  const feito = visto.laudos;
+  if (!feito || new Date(agora) - new Date(feito.em) > MES_MS)
+    return { ...cartao, estado: "fazer" };
+  const detalhe = `Feito dia ${diaCurto(feito.em)}${porQuem(feito, pessoa)}`;
+  return { ...cartao, estado: "feito", detalhe };
+}
+
 /**
  * `visto`: o caminhão de agora; `caminhoes`: todos, também vistos; `ferramentas` e `guia`: os da base. Com os guias
- * ligados, o do mês vem depois das tarefas do dia. `falta`: quanto falta, ou até quando.
+ * ligados, o do mês vem depois das tarefas do dia e dos laudos. `falta`: quanto falta, ou até quando.
  */
 export function tarefasDeHoje({ visto, caminhoes, ferramentas, guia, pessoa, rascunhos, agora }) {
   const doDia = tarefasDa(pessoa, { visto, caminhoes, ferramentas }).map((tarefa) => {
@@ -114,9 +148,13 @@ export function tarefasDeHoje({ visto, caminhoes, ferramentas, guia, pessoa, ras
         estado === "feito" ? `Feito às ${horaCurta(feito.em)}${porQuem(feito, pessoa)}` : null,
     };
   });
-  return guia && fazOGuia(visto, pessoa.id)
-    ? [...doDia, tarefaDoGuia({ visto, guia, pessoa, rascunhos, agora })]
-    : doDia;
+  const laudos = temLaudos(pessoa, { visto, ferramentas });
+  const doMes = guia && visto.id !== ESTOQUE.id && fazOGuia(visto, pessoa.id);
+  return [
+    ...doDia,
+    ...(laudos ? [tarefaDosLaudos({ visto, ferramentas, pessoa, rascunhos, agora })] : []),
+    ...(doMes ? [tarefaDoGuia({ visto, guia, pessoa, rascunhos, agora })] : []),
+  ];
 }
 
 /** A que fica escura: a primeira que falta. */

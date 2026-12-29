@@ -1,6 +1,7 @@
 // Envia o que está guardado: primeiro os registros, na ordem em que foram feitos, depois as fotos, uma a uma.
 // Roda na página e no sw.js; um por vez, nunca os dois juntos.
 import { lerFalha, LOTE, proximoArquivo, proximoLote } from "../nucleo/fila.js";
+import { laudosFeitos } from "../nucleo/laudos.js";
 import { diaBrasilia } from "../nucleo/tempo.js";
 
 const TRAVA = "sigo-campo-envio";
@@ -87,6 +88,13 @@ export async function enviarTudo({
       base: (atual) => ({
         ...(caminhoes ? juntarCaminhoes(atual, caminhoes, agora()) : atual),
         avisados: { ...atual.avisados, ...avisos },
+        // o servidor só devolve os caminhões; o estoque não é um
+        laudos: {
+          feitos: laudosFeitos(
+            atual.laudos?.feitos,
+            prontos.map((f) => f.registro)
+          ),
+        },
       }),
     });
     if (caiu) await aoCair(segredo, caiu);

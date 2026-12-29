@@ -27,7 +27,19 @@ const Martelo = ({ x, y, cor, cabo = BRANCO, tracejado }) => (
   </g>
 );
 
-/** Os desenhos das ferramentas: a escada do caminhão, os dois botões do início e o que aconteceu com a ferramenta ruim. */
+/** Etiqueta pendurada: em amarelo, onde está escrito até quando vale. */
+const Etiqueta = () => (
+  <>
+    <path d="M58 34Q28 8 14 40T44 74" fill="none" />
+    <path d="M52 34H214Q224 34 224 44V146Q224 156 214 156H52L22 122V68Z" fill={BRANCO} />
+    <circle cx="52" cy="95" r="9" fill={MEDIO} />
+    <path d="M84 62H196M84 86H172" stroke={ESCURO} strokeWidth="9" />
+    <path d="M78 106H204V138H78Z" fill={OLHE} />
+    <path d="M94 122H114M130 122H150M166 122H188" strokeWidth="8" />
+  </>
+);
+
+/** Os desenhos das ferramentas: a escada do caminhão, os botões do início, os laudos e o que aconteceu com a ruim. */
 export const ferramentas = {
   escada_caminhao: () => (
     <>
@@ -48,6 +60,25 @@ export const ferramentas = {
     </>
   ),
   "inicio:minhas": () => <Cinto />,
+  "inicio:laudos": () => (
+    <>
+      <Martelo x={48} y={54} cor={ESCURO} />
+      <g transform="translate(74 34) scale(.72)" strokeWidth="6.2">
+        <Etiqueta />
+      </g>
+    </>
+  ),
+  "laudo:etiqueta": () => <Etiqueta />,
+  "laudo:certificado": () => (
+    <>
+      <path d="M48 6H192V174H48Z" fill={BRANCO} />
+      <path d="M66 26H174M66 48H150M66 70H174" stroke={ESCURO} strokeWidth="8" />
+      <path d="M62 88H178V120H62Z" fill={OLHE} />
+      <path d="M78 104H98M112 104H132M146 104H164" strokeWidth="8" />
+      <circle cx="152" cy="146" r="16" fill={MEDIO} />
+      <path d="M66 146H116" stroke={ESCURO} strokeWidth="8" />
+    </>
+  ),
   "ferramenta:falta": () => (
     <>
       <path d="M8 12H232V168H8Z" fill={CLARO} />

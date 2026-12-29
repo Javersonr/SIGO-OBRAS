@@ -108,6 +108,16 @@ export const perguntas = {
       <path d="M60 62H78V96H60Z" fill={MEDIO} />
     </>
   ),
+  sem_camera: () => (
+    <>
+      <path
+        d="M24 50H74L90 26H150L166 50H216Q228 50 228 62V152Q228 164 216 164H24Q12 164 12 152V62Q12 50 24 50Z"
+        fill={MEDIO}
+      />
+      <circle cx="120" cy="106" r="38" fill={BRANCO} />
+      <Faixa d="M50 24L190 164M190 24L50 164" l={13} cor={OLHE} />
+    </>
+  ),
   nao_tem: () => (
     <Suporte cor={OLHE}>
       <circle cx="120" cy="98" r="40" fill="none" strokeDasharray="9 12" />

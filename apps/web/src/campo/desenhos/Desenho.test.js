@@ -38,6 +38,9 @@ const DAS_TELAS = [
   "inicio:munck",
   "inicio:ferramentas",
   "inicio:minhas",
+  "inicio:laudos",
+  "laudo:etiqueta",
+  "laudo:certificado",
   "inicio:guia",
   "inicio:defeito",
   "instalar:android",
@@ -57,6 +60,7 @@ const DAS_TELAS = [
   "encheu",
   "escuro",
   "longe",
+  "sem_camera",
   "nao_tem",
   "ligou",
 ];

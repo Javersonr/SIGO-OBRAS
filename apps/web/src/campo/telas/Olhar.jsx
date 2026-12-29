@@ -13,16 +13,16 @@ import {
 import { BotaoDeFoto, useCamera, Visor } from "../pecas/camera.jsx";
 import { Exemplo, FotoGrande, useReferencia } from "../pecas/exemplo.jsx";
 import Icone from "../pecas/Icone.jsx";
-import { PorQueNaoDa, useSemFoto } from "./Foto.jsx";
+import { PorQueNaoDa, TituloClaro, useSemFoto, voltarDaFoto } from "./Foto.jsx";
 
 export default function Olhar({ tela, tocar }) {
-  const { semFoto, fechar, link } = useSemFoto(tela.id);
+  const { semFoto, fechar, link } = useSemFoto(tela, tocar);
   const camera = useCamera(tela, !semFoto);
   const referencia = useReferencia(tela.referencia);
 
   const responder = (b, doAparelho) =>
     camera.tirar(b.icone, (foto) => tocar({ ...b.acao, foto }), doAparelho);
-  const voltar = referencia.fechar ?? (tela.voltar ? () => tocar({ tipo: "voltar" }) : null);
+  const voltar = referencia.fechar ?? voltarDaFoto(tela, camera, tocar);
   const grande = <FotoGrande referencia={referencia} nome={tela.titulo} />;
 
   if (semFoto) return <PorQueNaoDa tela={tela} tocar={tocar} aoVoltar={fechar} />;
@@ -48,7 +48,7 @@ export default function Olhar({ tela, tocar }) {
                 </BotaoDeFoto>
               ))}
             </Dupla>
-            {link}
+            {link(camera.marca)}
           </>
         }
       >
@@ -66,15 +66,9 @@ export default function Olhar({ tela, tocar }) {
   return (
     <main className="h-tela mx-auto flex max-w-[560px] flex-col bg-black text-white">
       <Topo aoVoltar={voltar} progresso={tela.progresso} claro />
-      <div className="shrink-0 px-3 py-2 text-center">
+      <TituloClaro tela={tela}>
         <Faixa>{tela.faixa}</Faixa>
-        <h1 className="text-balance text-[27px] font-extrabold leading-tight">{tela.titulo}</h1>
-        {tela.dica && (
-          <p className="text-balance text-[19px] font-medium leading-snug text-slate-200">
-            {tela.dica}
-          </p>
-        )}
-      </div>
+      </TituloClaro>
       <Visor camera={camera} tela={tela} referencia={referencia} />
       <footer className="rodape shrink-0 px-3 pt-3">
         <div className={camera.modo === "viva" && !camera.marca ? "" : "opacity-40"}>
@@ -90,7 +84,7 @@ export default function Olhar({ tela, tocar }) {
             ))}
           </Dupla>
         </div>
-        {link}
+        {link(camera.marca)}
       </footer>
       {grande}
     </main>

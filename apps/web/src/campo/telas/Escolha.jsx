@@ -5,6 +5,7 @@ import Desenho from "../desenhos/Desenho.jsx";
 import {
   Botao,
   BotaoPequeno,
+  Destaque,
   Dica,
   Moldura,
   Titulo,
@@ -12,6 +13,7 @@ import {
   usePagina,
   useToque,
 } from "../pecas/base.jsx";
+import { Exemplo, FotoGrande, useReferencia } from "../pecas/exemplo.jsx";
 import Icone from "../pecas/Icone.jsx";
 
 const ALTURA_DO_DESENHO = "max-h-[max(48px,calc(40dvh_-_175px))]"; // três linhas de cartões cabem sem rolar
@@ -74,10 +76,33 @@ function Quadrado({ opcao, aoTocar }) {
   );
 }
 
-/** Quantas faltam: um número por quadrado, sem teclado. */
+/** Quantas faltam ou quantas tem: um número por quadrado, sem teclado. */
 export function Quantas({ tela, tocar }) {
+  const referencia = useReferencia(tela.referencia);
   return (
-    <Moldura aoVoltar={() => tocar({ tipo: "voltar" })} progresso={tela.progresso}>
+    <Moldura
+      aoVoltar={referencia.fechar ?? (() => tocar({ tipo: "voltar" }))}
+      progresso={tela.progresso}
+      rodape={
+        tela.nao_tem && (
+          <Botao
+            deitado
+            cor="claro"
+            icone="x"
+            rotulo="NÃO TEM"
+            aoTocar={() => tocar({ tipo: "nao_tem" })}
+          />
+        )
+      }
+    >
+      {tela.referencia && (
+        <Exemplo
+          tela={tela}
+          referencia={referencia}
+          className="mx-auto min-h-[96px] w-full flex-1"
+        />
+      )}
+      <Destaque>{tela.destaque}</Destaque>
       <Titulo>{tela.titulo}</Titulo>
       <Dica>{tela.dica}</Dica>
       <div className="mt-4 grid grid-cols-3 gap-3 pb-4">
@@ -85,6 +110,7 @@ export function Quantas({ tela, tocar }) {
           <Quadrado key={o.rotulo} opcao={o} aoTocar={() => tocar(o.acao)} />
         ))}
       </div>
+      <FotoGrande referencia={referencia} nome={tela.destaque} />
     </Moldura>
   );
 }
@@ -162,7 +188,7 @@ export function Defeitos({ tela, tocar }) {
 }
 
 /** Quem não escreve nunca fica preso aqui: o botão de baixo manda só a foto. */
-function Escrever({ mudo, soFoto, aoVoltar, aoTerminar }) {
+function Escrever({ titulo, mudo, soFoto, aoVoltar, aoTerminar }) {
   const [texto, setTexto] = useState("");
   const escreveu = texto.trim() !== "";
   return (
@@ -178,7 +204,7 @@ function Escrever({ mudo, soFoto, aoVoltar, aoTerminar }) {
         />
       }
     >
-      <Titulo>Escreva o que tem</Titulo>
+      <Titulo>{titulo}</Titulo>
       {mudo && <Dica>O microfone não abriu</Dica>}
       <textarea
         autoFocus={!mudo}
@@ -258,6 +284,7 @@ export function Falar({ tela, tocar }) {
   if (modo === "escrever")
     return (
       <Escrever
+        titulo={tela.escrever}
         mudo={mudo}
         soFoto={tela.so_foto}
         aoVoltar={() => (mudo ? tocar({ tipo: "voltar" }) : setModo("pronto"))}

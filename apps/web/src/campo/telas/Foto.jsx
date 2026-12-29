@@ -1,12 +1,12 @@
 // Uma foto só, sem pergunta: a do defeito, a do painel, a do comprovante e a que a pessoa quis tirar de novo.
 import React, { useState } from "react";
-import { BotaoPequeno, Moldura, Titulo, Topo } from "../pecas/base.jsx";
+import { BotaoPequeno, Dica, Moldura, Titulo, Topo } from "../pecas/base.jsx";
 import { BotaoDeFoto, useCamera, Visor } from "../pecas/camera.jsx";
 import { Exemplo, FotoGrande, useReferencia } from "../pecas/exemplo.jsx";
 import Icone from "../pecas/Icone.jsx";
 import { Escolha } from "./Escolha.jsx";
 
-/** Por que não dá para tirar a foto: responde e segue sem ela. */
+/** Por que não dá para tirar a foto: responde e segue sem ela. A opção com `acao` responde outra coisa. */
 export const PorQueNaoDa = ({ tela, tocar, aoVoltar }) => (
   <Escolha
     tela={{
@@ -15,25 +15,54 @@ export const PorQueNaoDa = ({ tela, tocar, aoVoltar }) => (
       opcoes: tela.semFoto.map((m) => ({ ...m, rotulo: m.valor })),
       voltar: true,
     }}
-    tocar={(acao) =>
-      acao.tipo === "voltar" ? aoVoltar() : tocar({ tipo: "sem_foto", motivo: acao.valor })
-    }
+    tocar={(acao) => {
+      if (acao.tipo === "voltar") return aoVoltar();
+      return tocar(acao.tipo === "escolher" ? { tipo: "sem_foto", motivo: acao.valor } : acao);
+    }}
   />
 );
 
-/** O caminho menos usado, embaixo da câmera. Some quando a pergunta muda. */
-export function useSemFoto(id) {
+/**
+ * O caminho menos usado, embaixo da câmera. Some quando a pergunta muda. Com um motivo só, escrito no próprio botão, o
+ * toque já responde. `link(guardando)`: enquanto a foto é guardada ele espera, senão a resposta chegaria antes da foto
+ * e a foto se perderia.
+ */
+export function useSemFoto({ id, semFoto: motivos }, tocar) {
   const [aberto, setAberto] = useState(null);
-  const semFoto = aberto === id;
+  const direto = typeof motivos === "string";
   return {
-    semFoto,
+    semFoto: aberto === id,
     fechar: () => setAberto(null),
-    link: <BotaoPequeno key={id} rotulo="Não consigo tirar foto" aoTocar={() => setAberto(id)} />,
+    link: (guardando) => (
+      <BotaoPequeno
+        key={id}
+        desligado={Boolean(guardando)}
+        rotulo={direto ? motivos.toUpperCase() : "Não consigo tirar foto"}
+        aoTocar={() => (direto ? tocar({ tipo: "sem_foto", motivo: motivos }) : setAberto(id))}
+      />
+    ),
   };
 }
 
+/** Enquanto a foto é guardada a seta espera: a resposta cairia na pergunta anterior. */
+export const voltarDaFoto = (tela, camera, tocar) =>
+  tela.voltar ? () => (camera.marca ? null : tocar({ tipo: "voltar" })) : null;
+
+/** Em cima da câmera, no preto. */
+export const TituloClaro = ({ tela, children }) => (
+  <div className="shrink-0 px-3 py-2 text-center">
+    {children}
+    <h1 className="text-balance text-[27px] font-extrabold leading-tight">{tela.titulo}</h1>
+    {tela.dica && (
+      <p className="text-balance text-[19px] font-medium leading-snug text-slate-200">
+        {tela.dica}
+      </p>
+    )}
+  </div>
+);
+
 export default function Foto({ tela, tocar }) {
-  const { semFoto, fechar, link } = useSemFoto(tela.id);
+  const { semFoto, fechar, link } = useSemFoto(tela, tocar);
   const camera = useCamera(tela, !semFoto);
   const referencia = useReferencia(tela.referencia);
 
@@ -46,7 +75,7 @@ export default function Foto({ tela, tocar }) {
         ),
       doAparelho
     );
-  const voltar = referencia.fechar ?? (tela.voltar ? () => tocar({ tipo: "voltar" }) : null);
+  const voltar = referencia.fechar ?? voltarDaFoto(tela, camera, tocar);
   const grande = <FotoGrande referencia={referencia} nome={tela.titulo} />;
 
   if (semFoto) return <PorQueNaoDa tela={tela} tocar={tocar} aoVoltar={fechar} />;
@@ -64,7 +93,7 @@ export default function Foto({ tela, tocar }) {
               <Icone nome="camera" className="h-12 w-12" />
               {camera.marca ? "GUARDANDO..." : "TIRAR FOTO"}
             </BotaoDeFoto>
-            {link}
+            {link(camera.marca)}
           </>
         }
       >
@@ -74,15 +103,14 @@ export default function Foto({ tela, tocar }) {
           className="mx-auto min-h-[120px] w-full flex-1"
         />
         <Titulo>{tela.titulo}</Titulo>
+        <Dica>{tela.dica}</Dica>
         {grande}
       </Moldura>
     );
   return (
     <main className="h-tela mx-auto flex max-w-[560px] flex-col bg-black text-white">
       <Topo aoVoltar={voltar} progresso={tela.progresso} claro />
-      <h1 className="text-balance px-4 py-2 text-center text-[27px] font-extrabold leading-tight">
-        {tela.titulo}
-      </h1>
+      <TituloClaro tela={tela} />
       <Visor camera={camera} tela={tela} referencia={referencia} />
       <footer className="rodape shrink-0 px-3 pt-3 text-center">
         <button
@@ -94,7 +122,7 @@ export default function Foto({ tela, tocar }) {
         >
           <Icone nome="camera" className="h-12 w-12" />
         </button>
-        {link}
+        {link(camera.marca)}
       </footer>
       {grande}
     </main>

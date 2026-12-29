@@ -3,7 +3,8 @@ import React, { useEffect, useState } from "react";
 import { caminhaoAgora, pessoaDe, todosVistos, vistoDe } from "../dados/loja.js";
 import { faltaBaixar } from "../dados/referencias.js";
 import { faltaEnviar } from "../nucleo/fila.js";
-import { paradasDeHoje, proximaTarefa, tarefasDeHoje } from "../nucleo/inicio.js";
+import { paradasDeHoje, proximaTarefa, tarefasDeHoje, temEstoque } from "../nucleo/inicio.js";
+import { ESTOQUE } from "../nucleo/laudos.js";
 import { NAO, SIM } from "../nucleo/telas-base.js";
 import { primeiroNome } from "../nucleo/textos.js";
 import { Botao, Topo, usePagina, useToque } from "../pecas/base.jsx";
@@ -85,7 +86,9 @@ export function Inicio({ rota, instalar }) {
   });
   const paradas = paradasDeHoje(visto);
   const proxima = proximaTarefa(tarefas);
-  const variosCaminhoes = estado.base.caminhoes.length > 1;
+  const noEstoque = caminhao.id === ESTOQUE.id;
+  const temOutro =
+    noEstoque || estado.base.caminhoes.length > 1 || temEstoque(estado.base, pessoa.id);
 
   // o guia do mês é um só: feito, não recomeça
   if (deNovo?.tarefa === "guia")
@@ -115,13 +118,13 @@ export function Inicio({ rota, instalar }) {
       <Topo>
         <button
           type="button"
-          disabled={!variosCaminhoes}
+          disabled={!temOutro}
           onClick={() => loja.irPara({ nome: "caminhao" })}
           className="block w-full text-center"
         >
           <span className="flex items-center justify-center gap-2 text-[27px] font-black leading-tight">
             {caminhao.apelido}
-            {variosCaminhoes && <Icone nome="trocar" className="h-7 w-7 shrink-0" />}
+            {temOutro && <Icone nome="trocar" className="h-7 w-7 shrink-0" />}
           </span>
           <span className="block text-[18px] font-semibold text-slate-600">{caminhao.placa}</span>
         </button>
@@ -159,11 +162,13 @@ export function Inicio({ rota, instalar }) {
             aoTocar={() => (t.estado === "feito" ? setDeNovo(t) : loja.comecar(t.tarefa))}
           />
         ))}
-        <Cartao
-          desenho="inicio:defeito"
-          rotulo="AVISAR DEFEITO"
-          aoTocar={() => loja.comecar("aviso")}
-        />
+        {!noEstoque && (
+          <Cartao
+            desenho="inicio:defeito"
+            rotulo="AVISAR DEFEITO"
+            aoTocar={() => loja.comecar("aviso")}
+          />
+        )}
         {instalar && (
           <Botao
             deitado

@@ -1,17 +1,27 @@
 // As telas da vistoria das ferramentas: a foto cadastrada, o nome e dois botões. Uma ferramenta por tela.
 import { anotado, BOM, camera, RUIM, SEGUIR } from "./telas-base.js";
-import { SEM_FOTO_DA_FERRAMENTA } from "./textos.js";
+import { SEM_FOTO_DA_FERRAMENTA, SEM_FOTO_DA_RUIM } from "./textos.js";
 import { etapaDaRuim, jaAvisada, pedeFoto, resumoDaVistoria, vistoriaAgora } from "./vistoria.js";
 
-const LADO = 1024; // são muitas fotos por dia, e cada uma é de uma coisa pequena, de perto
+export const LADO = 1024; // são muitas fotos por dia, e cada uma é de uma coisa pequena, de perto
 const QUADRADOS = 12;
 
-const O_QUE = [
+export const O_QUE = [
   { valor: "falta", rotulo: "FALTA", desenho: "ferramenta:falta" },
   { valor: "quebrou", rotulo: "QUEBROU", desenho: "ferramenta:quebrou" },
   { valor: "venceu", rotulo: "VENCEU", desenho: "ferramenta:venceu" },
   { valor: "outra", rotulo: "OUTRA COISA", desenho: "ferramenta:outra" },
 ];
+
+/** A observação da ferramenta ruim: falar ou escrever. */
+export const observacao = (id, o_que) => ({
+  tipo: "falar",
+  id,
+  titulo: o_que === "quebrou" ? "O que quebrou?" : "Fale o que tem",
+  escrever: o_que === "quebrou" ? "Escreva o que quebrou" : "Escreva o que tem",
+  so_foto: "MANDAR SÓ A FOTO",
+  voltar: true,
+});
 
 /** De 1 até a quantidade, doze quadrados por tela: quando não cabe, o último é MAIS. */
 function numeros(total, pagina) {
@@ -50,17 +60,11 @@ function telaDaRuim(r, f) {
         voltar: true,
       };
     case "falar":
-      return {
-        tipo: "falar",
-        id,
-        titulo: "Fale o que tem",
-        so_foto: "MANDAR SÓ A FOTO",
-        voltar: true,
-      };
+      return observacao(id, r.ruim.o_que);
     case "foto":
       return camera(id, "Tire foto, de perto", {
         referencia: f,
-        semFoto: SEM_FOTO_DA_FERRAMENTA,
+        semFoto: SEM_FOTO_DA_RUIM,
         lado: LADO,
       });
     default:

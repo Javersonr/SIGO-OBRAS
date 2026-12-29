@@ -15,6 +15,7 @@ import { AREAS, oQueParou, problemasDoItem, respostaDoCaminhao } from "./situaca
 import { anotado, BOM, camera, NAO, pergunta, RUIM, SEGUIR, SIM } from "./telas-base.js";
 import { telaDoDefeito, telaParou } from "./telas-defeito.js";
 import { telaDoGuia } from "./telas-guia.js";
+import { telaDosLaudos } from "./telas-laudos.js";
 import { telaDaVistoria } from "./telas-vistoria.js";
 import { defeitoCurto, naoUse, SEM_COMPROVANTE, SEM_FOTO } from "./textos.js";
 
@@ -30,6 +31,7 @@ const NUMEROS = {
       titulo: "Agora o painel, com o KM",
       desenho: "km",
       semFoto: SEM_FOTO,
+      semCarimbo: true,
     },
     digite: { titulo: "Digite o KM do painel" },
   },
@@ -43,6 +45,7 @@ const NUMEROS = {
       titulo: "Foto do comprovante",
       desenho: "comprovante",
       semFoto: SEM_COMPROVANTE,
+      semCarimbo: true,
     },
     digite: {
       titulo: "Quantos litros?",
@@ -254,6 +257,7 @@ const TELA = {
   vistoria: telaDaVistoria,
   aviso: telaDoAviso,
   guia: telaDoGuia,
+  laudos: telaDosLaudos,
 };
 
 /** A tela do trabalho em andamento. ctx: { modelo, caminhao (visto), pessoa, agora, online } */

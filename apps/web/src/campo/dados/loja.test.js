@@ -815,6 +815,96 @@ describe("guia do mês", () => {
   });
 });
 
+describe("ferramentas com laudo, no estoque", () => {
+  const comLaudo = (n, nome) => ({
+    ...CONES,
+    id: idDe(sorteio(n)),
+    nome,
+    caminhao: false,
+    laudo: true,
+  });
+  const LOADBUSTER = comLaudo(901, "Loadbuster");
+  const LENCOL = comLaudo(902, "Lençol isolante");
+
+  beforeEach(async () => {
+    servidor.base.ferramentas.itens.push(LOADBUSTER, LENCOL);
+    await loja.baixar();
+    await loja.escolherCaminhao("estoque");
+  });
+  const umaBoa = async () => {
+    await loja.tocar({ tipo: "escolher", valor: 1 });
+    await loja.tocar({ tipo: "bom", foto: await foto() });
+    await loja.tocar({ tipo: "foto", arquivo: await foto() });
+    await loja.tocar({ tipo: "sim" });
+  };
+
+  it("sem internet: cada ferramenta pronta já é um registro, e a tela sabe quem fez", async () => {
+    servidor.fora = true;
+    expect(onde()).toBe("estoque");
+    await loja.comecar("laudos");
+    expect(tela()).toMatchObject({ titulo: "Quantas tem aqui?", destaque: "Loadbuster" });
+    await umaBoa();
+    expect(e().fila).toHaveLength(1);
+    await loja.tocar({ tipo: "nao_tem" });
+    await loja.tocar({ tipo: "acabar" });
+    expect(e()).toMatchObject({
+      rascunhos: [],
+      rota: { nome: "inicio", recado: "Laudos conferidos." },
+    });
+    const feito = { por: ana.nome, em: hora };
+    expect(vistoDe(e(), "estoque", hora).laudos).toEqual(feito);
+    expect(vistoDe(e(), CAMINHAO, hora).laudos).toBeNull();
+
+    servidor.fora = false;
+    await loja.enviar();
+    expect(servidor.recebidos.map(({ tipo, dados: d }) => [tipo, d.caminhao_id, d.nome])).toEqual([
+      ["laudo", "estoque", "Loadbuster"],
+      ["laudo", "estoque", "Lençol isolante"],
+    ]);
+    expect(servidor.enviadas).toHaveLength(2);
+    expect(e()).toMatchObject({ fila: [], arquivos: [] });
+    expect(vistoDe(e(), "estoque", hora).laudos).toEqual(feito); // já saiu da fila, e a base ainda é a velha
+  });
+
+  it("para hoje e continua amanhã, na mesma ferramenta", async () => {
+    await loja.comecar("laudos");
+    await umaBoa();
+    const { id } = e().rota;
+    hora = "2026-03-03T10:00:00.000Z";
+    abrir({ semente: 21 });
+    await loja.iniciar({ link: LINK });
+    await digitou(ana);
+    await loja.escolherCaminhao("estoque");
+    await loja.comecar("laudos");
+    expect(e().rota.id).toBe(id);
+    expect(tela().destaque).toBe("Lençol isolante");
+  });
+
+  it("largou por mais de uma semana: vai o que já tinha visto da que ficou no meio", async () => {
+    await loja.comecar("laudos");
+    await loja.tocar({ tipo: "escolher", valor: 2 });
+    await loja.tocar({ tipo: "bom", foto: await foto() });
+    hora = "2026-03-10T10:00:00.000Z";
+    abrir({ semente: 22 });
+    await loja.iniciar();
+    await assentar();
+    expect(e().rascunhos).toEqual([]);
+    const [{ dados: d }] = servidor.recebidos;
+    expect(d).toMatchObject({ quantas: 2, terminou: false, unidades: [{ n: 1, resposta: "boa" }] });
+    expect(servidor.enviadas).toHaveLength(1);
+  });
+
+  it("o escritório tirou a marca no meio: volta para o início, e o que ficou pronto já foi", async () => {
+    await loja.comecar("laudos");
+    await umaBoa();
+    servidor.base.ferramentas.itens = [{ ...CONES, foto: null }];
+    await loja.baixar();
+    await assentar();
+    expect(e()).toMatchObject({ rascunhos: [], rota: { nome: "inicio" } });
+    expect(servidor.recebidos.map((r) => r.dados.nome)).toEqual(["Loadbuster"]);
+  });
+});
+
 describe("celular cheio", () => {
   it("sem espaço para a foto: a pessoa segue com o motivo", async () => {
     await loja.comecar("motorista");

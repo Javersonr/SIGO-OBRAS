@@ -67,6 +67,11 @@ function confereFerramentas(caminhao, papeis) {
   return !papeis.length || temPapel(papeis, DA_TURMA) || !alguem(caminhao, DA_TURMA);
 }
 
+/** O estoque não é de caminhão nenhum: é de quem confere ferramenta em algum deles. */
+export const confereEstoque = (caminhoes, pessoaId) =>
+  !caminhoes.some((c) => alguem(c, DAS_FERRAMENTAS)) ||
+  caminhoes.some((c) => temPapel(papeisDe(c, pessoaId), DAS_FERRAMENTAS));
+
 /** "Quem vai operar o munck hoje?" aparece para todos que podem conferir o munck. */
 export const perguntaQuemOpera = (caminhao, pessoaId) =>
   temMunck(caminhao) && confereCaminhao(papeisDe(caminhao, pessoaId));

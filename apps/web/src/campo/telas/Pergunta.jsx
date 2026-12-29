@@ -1,9 +1,11 @@
 // Uma pergunta, um desenho e dois botões. É a tela que a pessoa mais vê.
 import React, { useEffect } from "react";
+import { largarCamera } from "../dados/camera.js";
 import Desenho from "../desenhos/Desenho.jsx";
 import {
   Botao,
   BotaoPequeno,
+  Destaque,
   Dica,
   Dupla,
   Faixa,
@@ -19,6 +21,13 @@ const marcado = (tela, botao) => Boolean(tela.resposta) && botao.acao?.tipo === 
 /** `extra`: o caminho menos usado, embaixo dos dois botões. */
 export function Pergunta({ tela, tocar, extra = null }) {
   const foto = useFoto(tela.arquivo?.id);
+  // olhando a foto que acabou de tirar: a câmera espera a resposta, porque a próxima tela pode ser ela outra vez
+  const comFoto = Boolean(tela.arquivo);
+  useEffect(() => {
+    if (!comFoto) return undefined;
+    largarCamera(20_000);
+    return () => largarCamera();
+  }, [comFoto]);
   const referencia = useReferencia(tela.referencia);
   const temExemplo = tela.desenho || (tela.referencia && !tela.arquivo);
   const botoes = tela.botoes.map((b) => (
@@ -74,11 +83,7 @@ export function Pergunta({ tela, tocar, extra = null }) {
         </p>
       )}
       <Titulo>{tela.titulo}</Titulo>
-      {tela.destaque && (
-        <p className="mt-2 text-balance rounded-xl bg-slate-200 px-3 py-2 text-center text-[24px] font-bold leading-tight">
-          {tela.destaque}
-        </p>
-      )}
+      <Destaque>{tela.destaque}</Destaque>
       <Dica alerta={tela.alerta}>{tela.dica}</Dica>
       {/* o nome do item na folha da concessionária: é para o técnico */}
       {tela.oficial && (

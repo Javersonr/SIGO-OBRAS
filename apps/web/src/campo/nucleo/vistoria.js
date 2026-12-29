@@ -1,6 +1,7 @@
 // A vistoria das ferramentas, uma por vez: as do caminhão ou as da própria pessoa. BOM tira a foto e segue; RUIM pergunta
 // o que aconteceu. No fim vai um registro só, com tudo.
 import { arquivo, NAO_DISSE, semArquivo } from "./defeito.js";
+import { CAMERA_NAO_ABRE, ESCURO } from "./textos.js";
 
 export const novaVistoria = ({ id, de, caminhao, pessoa, agora }) => ({
   tipo: "vistoria",
@@ -15,7 +16,7 @@ export const novaVistoria = ({ id, de, caminhao, pessoa, agora }) => ({
   passo: null, // a ferramenta para onde a pessoa voltou
   ruim: null, // o que ela está contando da ferramenta ruim
   refazer: false,
-  sem_camera: null, // duas seguidas sem foto pelo mesmo motivo: para de pedir
+  sem_camera: null, // está escuro duas vezes seguidas, ou a câmera não abre: para de pedir
   recado: false,
 });
 
@@ -73,6 +74,7 @@ const novaRuim = {
   o_que: null, // falta, quebrou, venceu, outra
   faltam: null,
   pagina: 0,
+  contou: false, // já falou ou escreveu o que houve
   texto: null,
   audio: null,
   foto: null,
@@ -80,14 +82,26 @@ const novaRuim = {
   anteriores: [],
 };
 
-const TEXTO = { quebrou: "Quebrou", venceu: "Venceu" };
+export const TEXTO = { quebrou: "Quebrou", venceu: "Venceu" };
+
+/** QUEBROU e OUTRA COISA abrem a observação: a pessoa fala ou escreve o que houve. */
+export const pedeParaContar = (o_que) => ["quebrou", "outra"].includes(o_que);
+
+/** O que ela escreveu, com "Quebrou" na frente quando foi isso. Sem escrever nada, vai só a foto. */
+export function contado(o_que, escrito) {
+  const texto = escrito.trim();
+  if (o_que === "quebrou") return texto ? `Quebrou: ${texto}` : TEXTO.quebrou;
+  return texto || "Não disse o que é";
+}
 
 /** A pergunta de agora sobre a ferramenta ruim; null quando já dá para seguir. */
 export function etapaDaRuim(r, f) {
   const x = r.ruim;
   if (!x.o_que) return "o_que";
   if (x.o_que === "falta") return f.quantidade > 1 && !x.faltam ? "quantas" : null;
-  if (x.o_que === "outra" && !x.texto && !x.audio) return "falar";
+  // Rascunho começado na página de antes não tem a marca: em OUTRA COISA, quem já falou ou escreveu já contou.
+  const contou = x.contou ?? Boolean(x.audio || (x.o_que === "outra" && x.texto));
+  if (pedeParaContar(x.o_que) && !contou) return "falar";
   if (!x.foto && !r.fotos[f.id] && !r.sem_camera) return "foto";
   return x.separou ? null : "separe";
 }
@@ -102,8 +116,8 @@ function responderRuim(r, acao, f) {
     "o_que/escolher": () => ({ o_que: acao.valor, texto: TEXTO[acao.valor] ?? null }),
     "quantas/escolher": () => ({ faltam: acao.valor }),
     "quantas/mais": () => ({ pagina: r.ruim.pagina + 1 }),
-    "falar/audio": () => ({ audio: acao.arquivo }),
-    "falar/escrever": () => ({ texto: acao.texto.trim() || "Não disse o que é" }),
+    "falar/audio": () => ({ audio: acao.arquivo, contou: true }),
+    "falar/escrever": () => ({ texto: contado(r.ruim.o_que, acao.texto), contou: true }),
     "foto/foto": () => ({ foto: acao.arquivo }),
     "foto/sem_foto": () => ({ foto: { motivo: acao.motivo } }),
     "separe/continuar": () => ({ separou: true }),
@@ -154,6 +168,10 @@ export function agirNaVistoria(r, acao, ctx) {
       ? { ...igual, registros: [registroDaVistoria({ ...r, ultima: ctx.agora }, ctx)], feito: {} }
       : igual;
   }
+  if (acao.tipo === "nao_esta") {
+    const novo = { ...r, refazer: false, passo: f.id, ruim: { ...novaRuim, o_que: "falta" } };
+    return com(etapaDaRuim(novo, f) ? novo : fecharRuim(novo, f, ctx.agora));
+  }
   if (r.refazer) return com(refazerFoto(r, acao, f));
   if (r.ruim) {
     const novo = responderRuim(r, acao, f);
@@ -170,8 +188,9 @@ export function agirNaVistoria(r, acao, ctx) {
       return com({ ...visto, passo: f.id, ruim: novaRuim });
     case "sem_foto": {
       const { motivo } = acao;
-      const deNovo = r.fotos[lista[indice - 1]?.id]?.motivo === motivo;
-      return com({ ...comFoto(r, f, { motivo }), sem_camera: deNovo ? motivo : null });
+      const deNovo = motivo === ESCURO && r.fotos[lista[indice - 1]?.id]?.motivo === ESCURO;
+      const para = deNovo || motivo === CAMERA_NAO_ABRE;
+      return com({ ...comFoto(r, f, { motivo }), sem_camera: para ? motivo : null });
     }
     case "outra_foto":
       return com({ ...r, passo: f.id, refazer: true });

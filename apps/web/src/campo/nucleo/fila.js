@@ -23,12 +23,13 @@ export function proximoLote(fila, tamanho = LOTE) {
   return { segredo, lote };
 }
 
-const PRIMEIRO = { dano: 0, audio: 0, km: 1, comprovante: 1 };
+const PRIMEIRO = { dano: 0, audio: 0, km: 1, comprovante: 1, laudo: 1 };
+const vez = ({ ponto }) => PRIMEIRO[ponto.split(":")[0]] ?? 2;
 
-/** A próxima foto: só depois que o registro dela chegou, e a do defeito antes das outras. */
+/** A próxima foto: só depois que o registro dela chegou; a do defeito antes, depois as que alguém espera para ler. */
 export function proximoArquivo(arquivos) {
   const prontos = arquivos.filter((a) => a.liberado && !a.recusado);
-  prontos.sort((a, b) => (PRIMEIRO[a.ponto] ?? 2) - (PRIMEIRO[b.ponto] ?? 2) || a.ordem - b.ordem);
+  prontos.sort((a, b) => vez(a) - vez(b) || a.ordem - b.ordem);
   return prontos[0] ?? null;
 }
 

@@ -65,6 +65,7 @@ export function telaDoDefeito(d, ctx, id) {
         tipo: "falar",
         id: base,
         titulo: "Fale o que tem",
+        escrever: "Escreva o que tem",
         so_foto: fotosDoDefeito(d).length ? "MANDAR SÓ A FOTO" : "MANDAR ASSIM",
         voltar: true,
       };

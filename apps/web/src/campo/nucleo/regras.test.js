@@ -558,6 +558,8 @@ describe("fila de envio", () => {
     const a = (ordem, ponto, liberado = true) => ({ ordem, ponto, liberado, id: String(ordem) });
     expect(proximoArquivo([a(1, "estepe"), a(2, "km"), a(3, "dano")]).id).toBe("3");
     expect(proximoArquivo([a(1, "estepe"), a(2, "comprovante")]).id).toBe("2");
+    expect(proximoArquivo([a(1, "f1"), a(2, "laudo:f1"), a(3, "audio:f1")]).id).toBe("3");
+    expect(proximoArquivo([a(1, "f1"), a(2, "laudo:f1")]).id).toBe("2"); // a etiqueta, que alguém espera para ler
     expect(proximoArquivo([a(1, "dano", false), a(2, "estepe")]).id).toBe("2");
     expect(proximoArquivo([a(1, "dano", false)])).toBeNull();
   });
