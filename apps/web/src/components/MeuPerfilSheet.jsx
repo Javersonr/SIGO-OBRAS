@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { sigo, aplicarSessao } from "@/api/sigoClient";
+import { entrarComASenhaNova, sigo } from "@/api/sigoClient";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { TEXTO_REGRA_SENHA, conferirNovaSenha } from "@/lib/politica-senha";
 import ImgStorage from "@/components/ImgStorage";
@@ -140,8 +140,8 @@ export default function MeuPerfilSheet({ open, onOpenChange }) {
         nova_senha: novaSenha,
       });
       if (response.data.success) {
-        // A troca derruba todas as sessões, inclusive esta; a função devolve uma nova
-        await aplicarSessao(response.data.session);
+        // a troca encerra todas as sessões, inclusive esta: sem a nova, só entrando de novo
+        if (!response.data.sessao_aplicada) return entrarComASenhaNova();
         toast.success("✅ Senha alterada com sucesso!");
         setSenhaAtual("");
         setNovaSenha("");

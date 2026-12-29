@@ -1,12 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect } from "vitest";
 import {
   AVISO_ACESSO_DESATIVADO,
   AVISO_SESSAO_TERMINOU,
   CHAVE_AVISO_LOGIN,
   ESPERA_MAX_ENCERRAR_MS,
+  criarFetchComGuarda,
   criarLevarAoLogin,
+  criarTravaDeTroca,
+  dadosDoToken,
   deveIrParaLogin,
-  deveTratarRecusa,
   ehRecusaDeAcesso,
   guardarAvisoDoLogin,
   lerAvisoDoLogin,
@@ -67,31 +69,197 @@ describe("ehRecusaDeAcesso", () => {
   });
 });
 
-describe("deveTratarRecusa", () => {
-  it("trata a recusa fora de página pública, uma vez só", () => {
-    expect(
-      deveTratarRecusa({ status: 403, corpo: RECUSA, paginaPublica: false, jaTratando: false })
-    ).toBe(true);
-    expect(
-      deveTratarRecusa({ status: 403, corpo: RECUSA, paginaPublica: false, jaTratando: true })
-    ).toBe(false);
+/** Token como o do Auth: três partes, a do meio em base64url. */
+const token = (pessoa, sessao, empresa) => {
+  const carga = { sub: pessoa, session_id: sessao, app_metadata: { empresa_id: empresa } };
+  return `x.${Buffer.from(JSON.stringify(carga)).toString("base64url")}.y`;
+};
+
+describe("dadosDoToken", () => {
+  it("lê pessoa, sessão e empresa, com ou sem o Bearer na frente", () => {
+    const dados = { pessoa: "p1", sessao: "s1", empresa: "e1" };
+    expect(dadosDoToken(token("p1", "s1", "e1"))).toEqual(dados);
+    expect(dadosDoToken(`Bearer ${token("p1", "s1", "e1")}`)).toEqual(dados);
   });
 
-  it("não age em página pública nem nos portais", () => {
-    expect(
-      deveTratarRecusa({ status: 403, corpo: RECUSA, paginaPublica: true, jaTratando: false })
-    ).toBe(false);
+  it("chave que não é token, vazio ou corrompido: nada", () => {
+    for (const t of ["sb_publishable_abc", "", null, undefined, "a.@@@.c"]) {
+      expect(dadosDoToken(t)).toEqual({});
+    }
+  });
+});
+
+describe("criarFetchComGuarda (o pedido que o banco recusa)", () => {
+  const ENCERRADA = { ...RECUSA, details: "SESSAO_ENCERRADA" };
+  const ANTIGA = token("p1", "antiga", "e1");
+  const NOVA = token("p1", "nova", "e1");
+  let encerradas, atual, avisos, enviados, troca;
+
+  /** O banco: recusa as sessões encerradas; HEAD responde sem corpo, como o PostgREST. */
+  const banco = async (url, opcoes) => {
+    const enviado = new Headers(opcoes?.headers).get("Authorization")?.replace("Bearer ", "");
+    enviados.push([opcoes?.method ?? "GET", dadosDoToken(enviado).sessao, opcoes?.body]);
+    const recusa = encerradas[dadosDoToken(enviado).sessao];
+    if (recusa) {
+      const corpo = opcoes?.method === "HEAD" ? null : JSON.stringify(recusa);
+      return new Response(corpo, { status: 403 });
+    }
+    return new Response(JSON.stringify([{ id: 1 }]), { status: 200 });
+  };
+  const pedir = (metodo, enviado = ANTIGA, body = undefined) =>
+    criarFetchComGuarda({
+      buscar: banco,
+      tokenAtual: async () => atual,
+      semTrocaEmAndamento: () => troca,
+      aoPerderAcesso: (codigo) => avisos.push(codigo),
+    })("http://banco/rest/v1/obra", {
+      method: metodo,
+      headers: { Authorization: `Bearer ${enviado}` },
+      body,
+    });
+
+  beforeEach(() => {
+    encerradas = { antiga: ENCERRADA };
+    atual = ANTIGA;
+    avisos = [];
+    enviados = [];
+    troca = Promise.resolve();
   });
 
-  it("não age em 403 comum", () => {
-    expect(
-      deveTratarRecusa({
-        status: 403,
-        corpo: { code: "42501", message: "permission denied" },
-        paginaPublica: false,
-        jaTratando: false,
-      })
-    ).toBe(false);
+  it("resposta que não é a recusa passa como veio, e o pedido também", async () => {
+    encerradas = {};
+    const semPermissao = new Response('{"code":"42501"}', { status: 403 });
+    const recebidos = [];
+    const buscar = criarFetchComGuarda({
+      buscar: async (...pedido) => {
+        recebidos.push(pedido);
+        return semPermissao;
+      },
+    });
+    const opcoes = { method: "POST", headers: { a: "b" } };
+    expect(await buscar("http://x", opcoes)).toBe(semPermissao);
+    expect(await semPermissao.json()).toEqual({ code: "42501" }); // o corpo segue inteiro
+    expect(recebidos).toEqual([["http://x", opcoes]]);
+    expect((await pedir("GET")).status).toBe(200);
+    expect(avisos).toEqual([]);
+  });
+
+  it("a sessão do pedido ainda é a atual: acabou mesmo, vai ao login com o motivo", async () => {
+    const resposta = await pedir("GET");
+    expect(avisos).toEqual(["sessao_terminou"]);
+    expect(resposta.status).toBe(403);
+    expect((await resposta.json()).message).toBe(AVISO_SESSAO_TERMINOU);
+
+    encerradas = { antiga: RECUSA };
+    expect((await (await pedir("GET")).json()).message).toBe(AVISO_ACESSO_DESATIVADO);
+    expect(avisos).toEqual(["sessao_terminou", "acesso_desativado"]);
+    expect(enviados).toHaveLength(2); // nenhum pedido refeito
+  });
+
+  it("token antigo, sem o número da sessão: vai ao login", async () => {
+    atual = token("p1", undefined, "e1");
+    encerradas = { undefined: RECUSA };
+    await pedir("GET", atual);
+    expect(avisos).toEqual(["acesso_desativado"]);
+  });
+
+  it("a senha mudou neste navegador: espera a sessão nova e refaz, inclusive a gravação", async () => {
+    let terminar;
+    troca = new Promise((ok) => (terminar = ok));
+    const gravacao = pedir("PATCH", ANTIGA, '{"nome":"Obra"}');
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(enviados).toHaveLength(1); // a troca não terminou: ninguém decide nada
+    atual = NOVA;
+    terminar();
+    expect((await gravacao).status).toBe(200);
+    expect(enviados).toEqual([
+      ["PATCH", "antiga", '{"nome":"Obra"}'],
+      ["PATCH", "nova", '{"nome":"Obra"}'],
+    ]);
+    expect(avisos).toEqual([]);
+  });
+
+  it("a contagem (HEAD) vem sem corpo: pergunta o motivo e refaz como contagem", async () => {
+    atual = NOVA;
+    expect((await pedir("HEAD")).status).toBe(200);
+    expect(enviados.map(([metodo, sessao]) => [metodo, sessao])).toEqual([
+      ["HEAD", "antiga"],
+      ["GET", "antiga"],
+      ["HEAD", "nova"],
+    ]);
+  });
+
+  it("a empresa mudou: leitura é refeita, gravação não (a tela que pediu era da outra)", async () => {
+    atual = token("p1", "nova", "e2");
+    expect((await pedir("GET")).status).toBe(200);
+    const gravacao = await pedir("POST");
+    expect(gravacao.status).toBe(403);
+    expect((await gravacao.json()).message).toContain("Isto não foi feito");
+    expect(enviados.map(([metodo, sessao]) => [metodo, sessao])).toEqual([
+      ["GET", "antiga"],
+      ["GET", "nova"],
+      ["POST", "antiga"],
+    ]);
+    expect(avisos).toEqual([]);
+  });
+
+  it("outra pessoa entrou neste navegador: nada é refeito com o acesso dela", async () => {
+    atual = token("p2", "nova", "e1");
+    expect((await pedir("GET")).status).toBe(403);
+    expect(enviados).toHaveLength(1);
+    expect(avisos).toEqual([]);
+  });
+
+  it("logout no meio do caminho: recusa sem aviso (quem leva ao login é o SIGNED_OUT)", async () => {
+    atual = undefined;
+    expect((await pedir("GET")).status).toBe(403);
+    expect(avisos).toEqual([]);
+  });
+
+  it("a sessão nova também encerrada: vai ao login, sem repetir para sempre", async () => {
+    atual = NOVA;
+    encerradas.nova = ENCERRADA;
+    await pedir("GET");
+    expect(enviados).toHaveLength(2);
+    expect(avisos).toEqual(["sessao_terminou"]);
+  });
+});
+
+describe("criarTravaDeTroca", () => {
+  /** A parte do navigator.locks que o site usa: quem espera (exclusivo) só entra sem ninguém dentro. */
+  function travas() {
+    const dentro = new Set();
+    return {
+      async request(_nome, { mode = "exclusive" }, fazer) {
+        if (mode === "exclusive") await Promise.all(dentro);
+        const vez = Promise.resolve(fazer());
+        dentro.add(vez);
+        return vez.finally(() => dentro.delete(vez));
+      },
+    };
+  }
+
+  it("quem espera só segue quando a troca termina; a troca devolve o resultado dela", async () => {
+    const { trocando, semTrocaEmAndamento } = criarTravaDeTroca(travas());
+    const passos = [];
+    const troca = trocando(async () => {
+      await new Promise((ok) => setTimeout(ok, 20));
+      passos.push("trocou");
+      return "sessão nova";
+    });
+    await semTrocaEmAndamento();
+    passos.push("seguiu");
+    expect(await troca).toBe("sessão nova");
+    expect(passos).toEqual(["trocou", "seguiu"]);
+  });
+
+  it("navegador sem a trava, ou troca que não termina: segue mesmo assim", async () => {
+    const sem = criarTravaDeTroca(undefined);
+    await sem.semTrocaEmAndamento();
+    expect(await sem.trocando(async () => 1)).toBe(1);
+    await criarTravaDeTroca({
+      request: () => Promise.reject(new Error("tempo")),
+    }).semTrocaEmAndamento();
   });
 });
 

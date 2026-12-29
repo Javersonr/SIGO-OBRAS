@@ -14,9 +14,10 @@
 import { createClient as createSupaClient } from "@sigoobras/sdk";
 import { ehBase44 } from "@/lib/anexo-ref";
 import {
+  criarFetchComGuarda,
   criarLevarAoLogin,
+  criarTravaDeTroca,
   deveIrParaLogin,
-  deveTratarRecusa,
   temIdentidadeInterna,
 } from "@/lib/acesso-desativado";
 import { ehPaginaPublica, paginaDoCaminho } from "@/lib/paginas-publicas";
@@ -72,33 +73,20 @@ const saidaParaOLogin = criarLevarAoLogin({
 const levarAoLogin = saidaParaOLogin.levar;
 const levandoAoLogin = () => saidaParaOLogin.emAndamento();
 
+const travaDeTroca = criarTravaDeTroca(globalThis.navigator?.locks);
+
 /**
- * `fetch` do cliente Supabase: o ponto único por onde passa toda chamada da
- * Data API. Só olha o corpo das respostas 403 (cópia, a resposta segue intacta
- * para quem pediu); um 403 comum de RLS segue o tratamento de sempre.
+ * `fetch` do cliente Supabase: o ponto único por onde passa toda chamada da Data API. Acesso perdido leva ao login,
+ * menos em página pública e durante o logout do próprio app.
  */
-async function fetchComGuardaDeAcesso(entrada, opcoes) {
-  const resposta = await fetch(entrada, opcoes);
-  if (resposta.status === 403 && !levandoAoLogin()) {
-    let corpo = null;
-    try {
-      corpo = await resposta.clone().json();
-    } catch {
-      /* corpo não-JSON: não é a recusa da guarda */
-    }
-    if (
-      deveTratarRecusa({
-        status: resposta.status,
-        corpo,
-        paginaPublica: paginaPublicaAgora(),
-        jaTratando: levandoAoLogin(),
-      })
-    ) {
-      levarAoLogin("acesso_desativado", true);
-    }
-  }
-  return resposta;
-}
+const fetchComGuardaDeAcesso = criarFetchComGuarda({
+  buscar: (entrada, opcoes) => fetch(entrada, opcoes),
+  tokenAtual: async () => (await supabase.auth.getSession()).data.session?.access_token,
+  semTrocaEmAndamento: travaDeTroca.semTrocaEmAndamento,
+  aoPerderAcesso: (codigoAviso) => {
+    if (!paginaPublicaAgora() && !saidaPeloApp) levarAoLogin(codigoAviso, true);
+  },
+});
 
 const supa =
   supabaseUrl && supabaseAnonKey
@@ -173,7 +161,23 @@ const SUPABASE_FUNCTIONS_REWRITE = {
   portalCampo: "portal-campo",
 };
 
+/** Encerram a sessão atual no servidor e devolvem a nova: invokeFn a aplica antes de devolver a resposta. */
+const TROCAM_DE_SESSAO = ["loginCustom", "alterarSenha", "trocarEmpresa"];
+
+/**
+ * @returns {Promise<{ data: object, error?: Error }>} nunca lança: erro vem em `data.success === false` e `data.error`.
+ *   Nas funções de TROCAM_DE_SESSAO, `data.sessao_aplicada` diz se este navegador ficou com a sessão nova.
+ */
 async function invokeFn(nome, payload = {}) {
+  if (!TROCAM_DE_SESSAO.includes(nome)) return chamarFuncao(nome, payload);
+  return travaDeTroca.trocando(async () => {
+    const resposta = await chamarFuncao(nome, payload);
+    const sessao_aplicada = await aplicarSessao(resposta.data);
+    return { ...resposta, data: { ...resposta.data, sessao_aplicada } };
+  });
+}
+
+async function chamarFuncao(nome, payload) {
   const supaName = SUPABASE_FUNCTIONS_REWRITE[nome];
   if (!supaName) {
     // Antes caía no Base44 morto e "resolvia" com o HTML do SPA.
@@ -360,33 +364,42 @@ export async function resolveStorageUrl(ref, expiresIn = 3600) {
 }
 
 /**
- * Aplica a sessão do Supabase Auth retornada pelo login/troca de empresa.
- * A partir daí o supabase-js anexa o JWT do usuário (role authenticated) em
- * toda requisição → habilita a RLS por empresa_id.
+ * Aplica a sessão que veio do login, da senha nova ou da troca de empresa. A partir daí o supabase-js manda o token do
+ * usuário em toda requisição, e a RLS responde pela empresa dele.
  *
- * Best-effort: se não vier sessão (ex.: fornecedor, ou ponte Auth indisponível)
- * ou der erro, não lança — o app segue funcionando como antes (anon).
+ * Sem sessão na resposta (cliente externo, senha provisória, falha na emissão) não lança: quem chamou decide.
  *
- * @param {{access_token?: string, refresh_token?: string}|null} session
- * @returns {Promise<boolean>} true se a sessão foi aplicada
+ * @param {{ session?: { access_token: string, refresh_token: string }, needs_refresh?: boolean }} resposta
+ *   needs_refresh: a sessão atual continua, com a empresa nova depois de renovada
+ * @returns {Promise<boolean>} este navegador ficou com a sessão nova?
  */
-export async function aplicarSessao(session) {
-  if (!supabase || !session?.access_token || !session?.refresh_token) return false;
-  try {
-    const { error } = await supabase.auth.setSession({
-      access_token: session.access_token,
-      refresh_token: session.refresh_token,
-    });
-    if (error) {
-      console.warn("[sigoClient] aplicarSessao falhou (segue como anon):", error.message);
-      return false;
+async function aplicarSessao({ session, needs_refresh }) {
+  if (!supabase || !(session || needs_refresh)) return false;
+  const aplicar = async () => {
+    try {
+      const { error } = session
+        ? await supabase.auth.setSession({
+            access_token: session.access_token,
+            refresh_token: session.refresh_token,
+          })
+        : await supabase.auth.refreshSession();
+      return error;
+    } catch (e) {
+      return e;
     }
-    return true;
-  } catch (e) {
-    console.warn("[sigoClient] aplicarSessao exceção (segue como anon):", e?.message);
-    return false;
+  };
+  let erro = await aplicar();
+  if (erro) {
+    // setSession confere o token pela rede antes de gravar: uma piscada da internet deixaria a pessoa sem sessão
+    await new Promise((ok) => setTimeout(ok, 1000));
+    erro = await aplicar();
   }
+  if (erro) console.warn("[sigoClient] a sessão nova não foi aplicada:", erro.message);
+  return !erro;
 }
+
+/** A senha mudou, mas este navegador ficou sem a sessão nova: volta ao login, com o aviso. */
+export const entrarComASenhaNova = () => levarAoLogin("senha_alterada", true);
 
 /**
  * Encerra a sessão do Supabase Auth (logout). `scope: "local"` limpa só este
