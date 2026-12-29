@@ -1750,7 +1750,7 @@ export default function DespesaModal({
         <Sheet open={showNovoCentroCusto} onOpenChange={setShowNovoCentroCusto}>
           <SheetContent
             side="right"
-            className="h-full overflow-y-auto p-0 flex flex-col w-full md:w-auto md:inset-auto md:right-0"
+            className="h-full overflow-y-auto p-0 flex flex-col w-full"
             data-fullscreen-modal
           >
             <div className="sticky top-0 bg-white border-b p-6 z-10 flex-shrink-0 flex items-center justify-between">
