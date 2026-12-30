@@ -228,18 +228,22 @@ describe("criarFetchComGuarda (o pedido que o banco recusa)", () => {
 describe("criarTravaDeTroca", () => {
   afterEach(() => vi.useRealTimers());
 
-  /** A parte do navigator.locks que o site usa: um de cada vez, na ordem de chegada; o sinal só vale para quem espera. */
+  /**
+   * A parte do navigator.locks que o site usa: um de cada vez, na ordem de chegada; o sinal só vale para quem espera;
+   * com `ifAvailable` ninguém espera, e quem chega com a trava ocupada recebe `null` no lugar dela.
+   */
   function travas() {
-    let ultimo = Promise.resolve();
+    const fila = new Set();
     return {
-      request(_nome, { signal }, fazer) {
-        const anterior = ultimo;
+      async request(_nome, { signal, ifAvailable }, fazer) {
+        const anteriores = [...fila];
+        if (ifAvailable && anteriores.length) return fazer(null);
         const vez = new Promise((ok, falhar) => {
-          signal.addEventListener("abort", () => falhar(signal.reason));
-          anterior.then(() => signal.aborted || ok());
+          signal?.addEventListener("abort", () => falhar(signal.reason));
+          Promise.allSettled(anteriores).then(() => signal?.aborted || ok({}));
         }).then(fazer);
-        ultimo = Promise.allSettled([anterior, vez]);
-        return vez;
+        fila.add(vez);
+        return vez.finally(() => fila.delete(vez));
       },
     };
   }
@@ -296,6 +300,33 @@ describe("criarTravaDeTroca", () => {
     expect(seguiu).toHaveBeenCalledOnce();
     expect(await segunda).toBe("sessão nova");
     expect(trocar).toHaveBeenCalledOnce();
+  });
+
+  it("pela mesma troca presa só se espera uma vez; quando ela termina, a espera volta a valer", async () => {
+    vi.useFakeTimers();
+    const { trocando, semTrocaEmAndamento } = criarTravaDeTroca(travas());
+    let responder;
+    trocando(() => new Promise((ok) => (responder = ok)));
+    const entrada = vi.fn(async () => "sessão nova");
+    semTrocaEmAndamento();
+    await vi.advanceTimersByTimeAsync(15_100);
+    // o login, logo depois: nem o pedido dele nem o da empresa escolhida esperam outros 15 segundos
+    trocando(entrada);
+    await vi.advanceTimersByTimeAsync(0);
+    trocando(entrada);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(entrada).toHaveBeenCalledTimes(2);
+
+    responder();
+    await vi.advanceTimersByTimeAsync(0);
+    await semTrocaEmAndamento();
+    trocando(() => demora(1_000));
+    const seguiu = vi.fn();
+    semTrocaEmAndamento().then(seguiu);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(seguiu).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(seguiu).toHaveBeenCalledOnce();
   });
 
   it("troca que passa dos 15 segundos e responde: vale o resultado dela, sem refazer", async () => {
