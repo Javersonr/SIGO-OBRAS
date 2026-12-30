@@ -3,22 +3,27 @@ import { vazioENulo } from "./campos-vazios";
 import { hojeLocalISO } from "./data-calendario";
 import { numeroBr } from "./numero-br";
 
+const SITUACOES = ["Ativa", "Utilizada", "Cancelada"];
 const obraEMaterial = (r) => `${r.projeto_nome ?? ""} ${r.material_descricao ?? ""}`;
 
-/** Uma linha por reserva, com os itens dela. Enquanto faltar a baixa de um item, ela continua ativa. */
+/**
+ * Uma linha por reserva, com os itens dela. Continua ativa enquanto faltar a baixa de um item, e é utilizada se algum
+ * saiu do estoque, mesmo com o resto cancelado.
+ */
 export function agruparReservas(reservas) {
   const grupos = new Map();
   for (const r of reservas) {
     const id = r.grupo_id || r.id;
     const grupo = grupos.get(id) ?? { ...r, grupo_id: id, itens: [] };
     grupo.itens.push(r);
-    if (r.status === "Ativa") grupo.status = "Ativa";
     grupos.set(id, grupo);
   }
-  for (const { itens } of grupos.values())
-    itens.sort((a, b) =>
+  for (const grupo of grupos.values()) {
+    grupo.status = SITUACOES.find((situacao) => grupo.itens.some((r) => r.status === situacao));
+    grupo.itens.sort((a, b) =>
       obraEMaterial(a).localeCompare(obraEMaterial(b), "pt-BR", { numeric: true })
     );
+  }
   return [...grupos.values()];
 }
 
@@ -48,11 +53,36 @@ const milesimos = (quantidade) => Math.round((numeroBr(quantidade) ?? 0) * 1000)
 export const comUnidade = (quantidade, unidade) =>
   `${(quantidade || 0).toLocaleString("pt-BR", { maximumFractionDigits: 3 })} ${unidade || ""}`.trim();
 
-/** Quanto do material já está separado. `reservas`: as ativas das obras em questão. */
-export const quantidadeReservada = (reservas, material_id) =>
-  reservas
-    .filter((r) => r.material_id && r.material_id === material_id)
-    .reduce((total, r) => total + milesimos(r.quantidade_reservada), 0) / 1000;
+/**
+ * Quanto falta comprar de cada linha do orçamento (`quantidade_original`), tirando o que já está separado para as obras
+ * dela. O mesmo material pode estar em mais de uma linha: a reserva é descontada uma vez só.
+ */
+export function descontarReservas(linhas, reservas) {
+  const separado = new Map();
+  for (const r of reservas)
+    if (r.material_id)
+      separado.set(
+        r.material_id,
+        (separado.get(r.material_id) ?? 0) + milesimos(r.quantidade_reservada)
+      );
+  return linhas.map((linha) => {
+    const precisa = Math.max(0, milesimos(linha.quantidade_original));
+    const resta = separado.get(linha.material_id) ?? 0;
+    const daReserva = Math.min(precisa, resta);
+    if (daReserva === 0)
+      return {
+        ...linha,
+        qtd_reservada: 0,
+        quantidade: Math.max(0, linha.quantidade_original || 0),
+      };
+    separado.set(linha.material_id, resta - daReserva);
+    return {
+      ...linha,
+      qtd_reservada: daReserva / 1000,
+      quantidade: (precisa - daReserva) / 1000,
+    };
+  });
+}
 
 /** O que cabe em cada projeto dividindo o disponível por igual. Material contado em inteiros não é partido. */
 export function quantidadePorProjeto(disponivel, projetos) {
@@ -65,13 +95,16 @@ function motivoDaRecusa({ projetos, itens, data_necessidade }, saldosAtuais, hoj
   if (itens.length === 0) return "Escolha o material.";
   for (const { saldo, quantidade } of itens) {
     const material = saldo.material_descricao || saldo.material_codigo || "um dos materiais";
-    const pedida = milesimos(quantidade);
-    if (pedida <= 0) return `Informe a quantidade de ${material}.`;
     const atual = saldosAtuais.find((s) => s.id === saldo.id);
     const existe = milesimos(atual?.quantidade_disponivel);
-    if (pedida * projetos.length <= existe) continue;
     if (existe <= 0) return `Não há mais saldo de ${material} para reservar.`;
     const soHa = `Só há ${comUnidade(existe / 1000, saldo.unidade)} de ${material}`;
+    const pedida = milesimos(quantidade);
+    if (pedida <= 0)
+      return quantidadePorProjeto(existe / 1000, projetos.length) > 0
+        ? `Informe a quantidade de ${material}.`
+        : `${soHa}: não dá para os ${projetos.length} projetos.`;
+    if (pedida * projetos.length <= existe) continue;
     return projetos.length === 1
       ? `${soHa} para reservar.`
       : `${soHa}: não dá para reservar ${comUnidade(pedida / 1000, saldo.unidade)} em cada um dos ${projetos.length} projetos.`;

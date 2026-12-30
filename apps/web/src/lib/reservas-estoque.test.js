@@ -4,11 +4,11 @@ import {
   agruparReservas,
   cancelarReserva,
   criarReserva,
+  descontarReservas,
   materiaisDaReserva,
   projetosDaReserva,
   proximoNumeroDaReserva,
   quantidadePorProjeto,
-  quantidadeReservada,
 } from "./reservas-estoque";
 
 const linha = (id, status, grupo_id = "g1") => ({
@@ -38,6 +38,13 @@ describe("agruparReservas", () => {
     expect(situacao(linha("a", "Utilizada"), linha("b", "Ativa"))).toBe("Ativa");
     expect(situacao(linha("a", "Ativa"), linha("b", "Utilizada"))).toBe("Ativa");
     expect(situacao(linha("a", "Utilizada"), linha("b", "Utilizada"))).toBe("Utilizada");
+  });
+
+  it("com um item baixado e o resto cancelado é utilizada, em qualquer ordem que o banco devolva", () => {
+    const [saiu, cancelado] = [linha("a", "Utilizada"), linha("b", "Cancelada")];
+    expect(agruparReservas([saiu, cancelado])[0].status).toBe("Utilizada");
+    expect(agruparReservas([cancelado, saiu])[0].status).toBe("Utilizada");
+    expect(agruparReservas([cancelado])[0].status).toBe("Cancelada");
   });
 });
 
@@ -79,16 +86,38 @@ describe("o que a lista mostra de cada reserva", () => {
   });
 });
 
-it("quantidadeReservada soma todas as reservas do material: uma por obra, ou mais de uma na mesma obra", () => {
-  const reservas = [
-    { material_id: "cabo", quantidade_reservada: 0.1 },
+describe("descontarReservas: quanto falta comprar de cada linha do orçamento", () => {
+  const RESERVAS = [
+    { material_id: "cabo", quantidade_reservada: 10 },
     { material_id: "poste", quantidade_reservada: 4 },
-    { material_id: "cabo", quantidade_reservada: 0.2 },
+    { material_id: "cabo", quantidade_reservada: 20.1 },
     { material_id: null, quantidade_reservada: 9 },
   ];
-  expect(quantidadeReservada(reservas, "cabo")).toBe(0.3);
-  expect(quantidadeReservada(reservas, "outro")).toBe(0);
-  expect(quantidadeReservada(reservas, null)).toBe(0); // item sem material no cadastro
+  const descontar = (...linhas) =>
+    descontarReservas(
+      linhas.map(([material_id, quantidade_original]) => ({ material_id, quantidade_original })),
+      RESERVAS
+    ).map((item) => [item.qtd_reservada, item.quantidade]);
+
+  it("soma todas as reservas do material: uma por obra, ou mais de uma na mesma obra", () => {
+    expect(descontar(["cabo", 40])).toEqual([[30.1, 9.9]]);
+    expect(descontar(["cabo", 30])).toEqual([[30, 0]]);
+  });
+
+  it("o mesmo material em duas linhas desconta a reserva uma vez só", () => {
+    expect(descontar(["cabo", 30], ["cabo", 30])).toEqual([
+      [30, 0],
+      [0.1, 29.9],
+    ]);
+  });
+
+  it("sem reserva, ou sem material no cadastro, falta tudo", () => {
+    expect(descontar(["fita", 1.2345], [null, 2], ["fita", null])).toEqual([
+      [0, 1.2345],
+      [0, 2],
+      [0, 0],
+    ]);
+  });
 });
 
 describe("proximoNumeroDaReserva", () => {
@@ -229,6 +258,16 @@ describe("criarReserva", () => {
       recusa: "Só há 4 PC de Poste 9 m: não dá para reservar 3 PC em cada um dos 2 projetos.",
       linhas: [],
     });
+  });
+
+  it("o que não dá para todos os projetos é dito assim, e não como falta de quantidade", async () => {
+    // a janela já vem com 0 nesse caso: nenhuma quantidade serviria
+    const poste = { ...POSTE, quantidade_disponivel: 1 };
+    const { recusa } = await reservar(
+      { projetos: [PRACA, ESCOLA], itens: [{ saldo: poste, quantidade: 0 }] },
+      { saldos: [poste] }
+    );
+    expect(recusa).toBe("Só há 1 PC de Poste 9 m: não dá para os 2 projetos.");
   });
 
   it("a conta com casas decimais não recusa o que cabe", async () => {

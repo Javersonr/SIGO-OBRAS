@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { matchBusca } from "@/lib/busca";
 import { porQueNaoGravou } from "@/lib/ferramental-movimento";
 import { comUnidade, criarReserva } from "@/lib/reservas-estoque";
 
@@ -114,7 +115,7 @@ export default function ReservarItemModal({
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-[400px] max-w-[calc(100vw-2rem)] p-0" align="start">
-                <Command>
+                <Command filter={(_id, busca, [nome]) => Number(matchBusca(busca, nome))}>
                   <CommandInput placeholder="Buscar projeto..." />
                   <CommandList>
                     <CommandEmpty>Nenhum projeto encontrado.</CommandEmpty>
@@ -122,9 +123,12 @@ export default function ReservarItemModal({
                       {projetos.map((p) => (
                         <CommandItem
                           key={p.id}
-                          // o nome pode repetir: o id separa um projeto do outro
-                          value={`${p.nome || ""} ${p.id}`}
+                          // o nome pode repetir: o id separa um projeto do outro, e a busca olha só o nome
+                          value={p.id}
+                          keywords={[p.nome || ""]}
                           onSelect={() => trocarProjeto(p.id)}
+                          // o clique não tira o cursor da busca: dá para procurar o próximo em seguida
+                          onMouseDown={(e) => e.preventDefault()}
                         >
                           <Check
                             className={`mr-2 h-4 w-4 ${escolhidos.includes(p) ? "opacity-100" : "opacity-0"}`}

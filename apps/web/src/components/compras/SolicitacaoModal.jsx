@@ -2,7 +2,7 @@ import { normalizarTexto } from "@/lib/busca";
 import React from "react";
 import { safeParseJSON } from "@/lib/json-utils";
 import { semEtapas } from "@/lib/orcamento-registros";
-import { quantidadeReservada } from "@/lib/reservas-estoque";
+import { descontarReservas } from "@/lib/reservas-estoque";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -238,16 +238,12 @@ export default function SolicitacaoModal({
       setOrcamentoPrecos({ porMaterial, porDescricao });
 
       if (orcamentoItens.length > 0) {
-        const itensFormatados = orcamentoItens.map((item) => {
+        const linhas = orcamentoItens.map((item) => {
           const pedidoItem = todosPedidosItems.find((p) => p.descricao === item.descricao);
           const ultimoPreco = pedidoItem?.valor_unitario || null;
-          const qtdReservada = quantidadeReservada(reservasAtivas, item.material_id);
-          const qtdComprar = Math.max(0, (item.quantidade || 0) - qtdReservada);
           return {
             descricao: item.descricao,
-            quantidade: qtdComprar,
             quantidade_original: item.quantidade,
-            qtd_reservada: qtdReservada,
             unidade: item.unidade,
             ultimo_preco: ultimoPreco,
             preco_unitario_estimado: item.valor_unitario || null,
@@ -259,7 +255,7 @@ export default function SolicitacaoModal({
         setForm((prev) => ({
           ...prev,
           projeto_id: projetoId,
-          itens: itensFormatados.sort((a, b) =>
+          itens: descontarReservas(linhas, reservasAtivas).sort((a, b) =>
             (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
           ),
         }));
@@ -333,17 +329,9 @@ export default function SolicitacaoModal({
       });
       setOrcamentoPrecos({ porMaterial, porDescricao });
 
-      // Subtrair reservas
-      const itens = Object.values(itensMap)
-        .map((item) => {
-          const qtdReservada = quantidadeReservada(reservasDosProjetos, item.material_id);
-          return {
-            ...item,
-            qtd_reservada: qtdReservada,
-            quantidade: Math.max(0, item.quantidade_original - qtdReservada),
-          };
-        })
-        .sort((a, b) => (a.descricao || "").localeCompare(b.descricao || "", "pt-BR"));
+      const itens = descontarReservas(Object.values(itensMap), reservasDosProjetos).sort((a, b) =>
+        (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
+      );
 
       const projsSelecionados = projetos.filter((p) => projetoIds.includes(p.id));
       setForm((prev) => ({

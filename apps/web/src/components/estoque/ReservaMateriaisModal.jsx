@@ -22,6 +22,7 @@ export default function ReservaMateriaisModal({
   const [projetosSelecionados, setProjetosSelecionados] = useState([]);
   // só o que a pessoa mudou, por saldo: o resto acompanha o disponível e o número de projetos
   const [digitadas, setDigitadas] = useState({});
+  const [tirados, setTirados] = useState([]);
   const [dataNecessidade, setDataNecessidade] = useState("");
   const [observacoes, setObservacoes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -30,6 +31,7 @@ export default function ReservaMateriaisModal({
     if (!open) return;
     setProjetosSelecionados([]);
     setDigitadas({});
+    setTirados([]);
     setDataNecessidade("");
     setObservacoes("");
   }, [open]);
@@ -37,6 +39,8 @@ export default function ReservaMateriaisModal({
   const saldosValidos = saldosSelecionados
     .map((id) => saldos.find((s) => s.id === id))
     .filter((s) => s && (s.quantidade_disponivel || 0) > 0);
+  const saldosIgnorados = saldosSelecionados.length - saldosValidos.length;
+  const itens = saldosValidos.filter((s) => !tirados.includes(s.id));
   const quantidadeDe = (saldo) =>
     digitadas[saldo.id] ??
     quantidadePorProjeto(saldo.quantidade_disponivel, projetosSelecionados.length);
@@ -53,7 +57,7 @@ export default function ReservaMateriaisModal({
       const { numero, recusa } = await criarReserva(sigo, {
         empresa_id: empresaAtiva.id,
         projetos: projetos.filter((p) => projetosSelecionados.includes(p.id)),
-        itens: saldosValidos.map((saldo) => ({ saldo, quantidade: quantidadeDe(saldo) })),
+        itens: itens.map((saldo) => ({ saldo, quantidade: quantidadeDe(saldo) })),
         data_necessidade: dataNecessidade,
         observacoes,
         solicitante_id: user?.id,
@@ -73,8 +77,6 @@ export default function ReservaMateriaisModal({
       setSaving(false);
     }
   };
-
-  const saldosIgnorados = saldosSelecionados.length - saldosValidos.length;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -142,13 +144,25 @@ export default function ReservaMateriaisModal({
                 </tr>
               </thead>
               <tbody>
-                {saldosValidos.map((saldo) => (
+                {itens.map((saldo) => (
                   <tr key={saldo.id} className="border-t border-slate-200">
                     <td className="py-2">
                       <p className="font-medium">
                         {saldo.material_descricao || saldo.material_codigo}
                       </p>
-                      <p className="text-xs text-slate-400">{saldo.material_codigo}</p>
+                      <p className="text-xs text-slate-400">
+                        {saldo.material_codigo}
+                        {itens.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`Tirar ${saldo.material_descricao || saldo.material_codigo}`}
+                            onClick={() => setTirados((antes) => [...antes, saldo.id])}
+                            className="px-2 py-1 text-red-600 hover:underline"
+                          >
+                            Tirar
+                          </button>
+                        )}
+                      </p>
                     </td>
                     <td className="py-2 px-3 text-right whitespace-nowrap">
                       {comUnidade(saldo.quantidade_disponivel, saldo.unidade)}
@@ -203,7 +217,7 @@ export default function ReservaMateriaisModal({
           </Button>
           <Button
             onClick={handleSave}
-            disabled={saving || projetosSelecionados.length === 0 || saldosValidos.length === 0}
+            disabled={saving || projetosSelecionados.length === 0 || itens.length === 0}
             className="bg-amber-500 hover:bg-amber-600"
           >
             {saving ? "Salvando..." : `Criar Reservas (${projetosSelecionados.length} projeto(s))`}
