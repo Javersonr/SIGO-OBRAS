@@ -68,7 +68,7 @@ import {
 } from "@/components/oportunidades/oportunidade-form";
 import { pastaParaGravar } from "@/lib/pastas-arquivo";
 import { arquivaAoMudarPara, descricaoArquivadaAoGanhar } from "@/lib/oportunidade-ganho";
-import { emailsDosResponsaveis } from "@/lib/responsaveis-oportunidade";
+import { emailsDosResponsaveis } from "@/lib/responsaveis";
 import { hojeLocalISO } from "@/lib/data-calendario";
 
 // Campos de texto da licitação (orgao já existia; os demais vêm da 0111).
