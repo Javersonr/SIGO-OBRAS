@@ -1417,7 +1417,7 @@ export default function OportunidadeDetalhe({
                                                             )
                                                           );
                                                           setShowSuggestions(false);
-                                                          setEditingItemId(null);
+                                                          setEditingValues(linha);
                                                           await sigo.entities.OrcamentoItem.update(
                                                             item.id,
                                                             linha
