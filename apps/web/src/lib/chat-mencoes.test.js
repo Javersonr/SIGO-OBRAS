@@ -20,6 +20,12 @@ describe("quemFoiMencionado", () => {
     expect(quemFoiMencionado("fale com @maria.silva.", PESSOAS)).toEqual([SILVA]);
   });
 
+  it("sinal, emoji ou item de lista colado no nome não atrapalha", () => {
+    for (const texto of ["@caio👍", "@caio…", "“@caio”", "[@caio]", "*@caio*", "-@caio", "1.@caio"])
+      expect(quemFoiMencionado(texto, PESSOAS), texto).toEqual([CAIO]);
+    expect(quemFoiMencionado("@caio/@maria.souza", PESSOAS)).toEqual([CAIO, SOUZA]);
+  });
+
   it("o nome exato ganha de quem só começa igual", () => {
     const maria = { id: "4", usuario_email: "maria@exemplo.com" };
     expect(quemFoiMencionado("@maria veja", [SILVA, maria])).toEqual([maria]);
@@ -36,12 +42,36 @@ describe("quemFoiMencionado", () => {
 });
 
 describe("escreverMencao", () => {
-  it("o que a sugestão escreve aponta sempre para a pessoa escolhida", () => {
+  /** Escolhe a pessoa com o cursor onde está a barra. */
+  const escolher = (comCursor, pessoa, pessoas = PESSOAS) => {
+    const cursor = comCursor.indexOf("|");
+    const texto = comCursor.replace("|", "");
+    const inicio = texto.lastIndexOf("@", cursor - 1) + 1;
+    return escreverMencao({ texto, inicio, cursor, pessoa, pessoas });
+  };
+
+  it("troca o que foi digitado pelo começo do e-mail", () => {
+    expect(escolher("Oi @maria.so|", SOUZA)).toBe("Oi @maria.souza ");
+    expect(escolher("@cai veja isso|", CAIO)).toBe("@Caio veja isso");
+  });
+
+  it("dois com o mesmo começo: escreve o e-mail inteiro, que aponta só para quem foi escolhido", () => {
     const a = { id: "5", usuario_email: "joao@obra.com" };
     const b = { id: "6", usuario_email: "joao@loja.com" };
-    expect(escreverMencao(SOUZA, PESSOAS)).toBe("@maria.souza");
-    expect(escreverMencao(b, [a, b])).toBe("@joao@loja.com");
-    expect(quemFoiMencionado(`${escreverMencao(b, [a, b])} oi`, [a, b])).toEqual([b]);
+    const texto = escolher("@jo|", b, [a, b]);
+    expect(texto).toBe("@joao@loja.com ");
+    expect(quemFoiMencionado(texto, [a, b])).toEqual([b]);
+  });
+
+  it("não engole o texto que já estava depois do @, nem a quebra de linha", () => {
+    expect(escolher("@|O material chegou", CAIO)).toBe("@Caio O material chegou");
+    expect(escolher("Oi @cai|\nO material chegou", CAIO)).toBe("Oi @Caio \nO material chegou");
+  });
+
+  it("separa do texto colado antes do @, senão não valeria como menção", () => {
+    const texto = escolher("Bom dia@cai|", CAIO);
+    expect(texto).toBe("Bom dia @Caio ");
+    expect(quemFoiMencionado(texto, PESSOAS)).toEqual([CAIO]);
   });
 });
 

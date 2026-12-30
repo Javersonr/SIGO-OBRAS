@@ -78,11 +78,15 @@ export default function MessageInput({ onEnviar, usuariosEmpresa }) {
   };
 
   const inserirMencao = (usuario) => {
-    const antes = mensagem.substring(0, cursorPosition - 1);
-    // o que já tinha sido digitado para achar a pessoa sai
-    const depois = mensagem.substring(cursorPosition).replace(/^\S*\s?/, "");
-    const novaMensagem = `${antes}${escreverMencao(usuario, usuariosEmpresa)} ${depois}`;
-    setMensagem(novaMensagem);
+    setMensagem(
+      escreverMencao({
+        texto: mensagem,
+        inicio: cursorPosition,
+        cursor: textareaRef.current?.selectionStart,
+        pessoa: usuario,
+        pessoas: usuariosEmpresa,
+      })
+    );
     setShowMencoes(false);
     textareaRef.current?.focus();
   };
