@@ -142,7 +142,7 @@ function Ferramenta({ item, palavras, volta, mudar }) {
   const [calma] = useState(() => criarCalma());
   // tocar de novo desmarca: ela ainda não voltou. O segundo toque de quem toca duas vezes não desmarca
   const tocar = (como, marcada) => {
-    if (marcada) return calma.passou() && mudar({});
+    if (marcada) return calma.deuParaLer() && mudar({});
     calma.mudou();
     mudar({ [como]: 1 });
   };
@@ -240,7 +240,10 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
   const [pronto, setPronto] = useState(""); // a frase da volta que o banco disse que gravou
   const [perdida, setPerdida] = useState(null); // a volta que ficou sem resposta, com a frase dela em `resumo`
   const { fazer, ocupado, erro } = useAcao();
-  const mudar = (novo) => setDados((antes) => ({ ...antes, ...novo }));
+  const mudar = (novo) => {
+    setPerdida(null); // se ela já está no banco, não é mais o que a pessoa marcou
+    setDados((antes) => ({ ...antes, ...novo }));
+  };
   const { dia, voltas } = dados;
 
   /** `resumo`: a frase do fim. Sem ela, a folha continua aberta para o resto. */
@@ -301,6 +304,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
   if (oficina ? !envio.aberto : mudouDesde(visto, envio))
     return (
       <Folha {...folha}>
+        <Faixa tom="certo">{dito}</Faixa>
         <Faixa className="text-base">
           Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que
           falta.

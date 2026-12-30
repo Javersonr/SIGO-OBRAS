@@ -222,8 +222,10 @@ export const soUmToque = {
     e.preventDefault();
     e.stopPropagation();
   },
+  onPointerDownCapture: dedo.apertou,
   onPointerCancelCapture: dedo.rolou, // o celular cancela o toque que virou rolagem
   onWheelCapture: dedo.rolou,
+  onKeyDownCapture: dedo.rolou,
 };
 /** Enquanto a folha está aberta, o botão de voltar do celular faz o mesmo que a seta dela. */
 function useVoltarDoCelular(voltar) {
@@ -314,7 +316,7 @@ export const Opcao = ({ marcada, cor = "escura", className, children, ...resto }
  * lista muda, e a espera começa de novo.
  */
 export const semToqueDobrado = (acao) => async () => {
-  if (!calma.podeGravar()) return;
+  if (!calma.deuParaLer()) return;
   try {
     await acao();
   } finally {

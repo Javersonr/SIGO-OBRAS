@@ -9,14 +9,17 @@ import { digitosTelefone, telefoneValido } from "@/lib/telefone";
 import { contadas, nomeCurto, semAcento } from "./ferramentas";
 import { doSistema, textoAoLadoDoNome } from "./semaforo";
 
+const CNPJ = /\b[\da-z]{2}\.?[\da-z]{3}\.?[\da-z]{3}\/?[\da-z]{4}-?\d{2}\b/i;
 /**
- * O CNPJ na folha Enviar e no papel. O CNPJ novo tem letra, e a arrumação do sistema só conhece algarismo: com 3 letras
- * sobram 11, e ele saía com os pontos de um CPF. Com letra, fica como foi escrito, em maiúscula.
+ * O CNPJ na folha Enviar e no papel; de um colado com mais coisa ("CNPJ nº ... - Matriz"), só ele. O CNPJ novo tem letra,
+ * e a arrumação do sistema só conhece algarismo: com 3 letras sobram 11, e ele saía com os pontos de um CPF. Com letra,
+ * fica como foi escrito, em maiúscula.
  */
 export function arrumarCnpj(valor) {
-  const escrito = String(valor ?? "")
-    .replace(/^\s*cnpj\W*/i, "")
+  const colado = String(valor ?? "")
+    .replace(/cnpj\W*/i, " ")
     .trim();
+  const escrito = colado.match(CNPJ)?.[0] ?? colado;
   return /[a-z]/i.test(escrito) ? escrito.toUpperCase() : formatarCpfCnpj(escrito);
 }
 
@@ -29,12 +32,16 @@ export const ENVIOS = {
 
 // ─── Para onde vai cada coisa ───────────────────────────────────────────────
 
+const LUGAR =
+  "(?:n[oa]|d[oa]|em) (?:caminhao|carro|viatura|carroceria|caixa|bau|kit|bolsa|base|obra|mato|campo|local|momento)";
+const SUMIU = `(?:nao|n) (?:esta|ta|tava|estava|tem|temos|tinha|veio|achei|achamos|encontrei)|falt(?:a|am|ou|ando)|sumi(?:u|ram)|perd(?:eu|eram|emos)|roubaram|foi (?:perdid|roubad)[oa]|(?:ficou|perdid[oa]) ${LUGAR}`;
+const RESTO = `${LUGAR}|(?:a )?(?:ferramenta|equipe)|(?:o )?caminhao|el[ae]|ess[ae]|est[ae]|ta|em|ja|mais|aqui|aki|ali|la|nenhuma?|nos|nois|hoje|ontem|ainda|acho que`;
 /**
- * O que se escreve em OUTRA COISA quando a ferramenta não está ali: "Não está aqui", "Sumiu na obra". Só se a frase for
- * isso: em "o pino sumiu" e "falta a trava", falta um pedaço. Na dúvida é conserto, que tem o botão de enviar.
+ * O que se escreve em OUTRA COISA quando a ferramenta não está ali: "Não está aqui", "Sumiu na obra". Só se a frase
+ * inteira for disso: qualquer outra palavra ("o pino sumiu", "falta a trava", "um sumiu") é um pedaço dela, ou uma das
+ * iguais. Na dúvida é conserto, que tem o botão de enviar.
  */
-const NAO_ESTA_ALI =
-  /^(?:ela |ja )?(?:(?:(?:nao|n) (?:esta|ta|tem|tinha)|(?:esta |ta )?falt(?:a|am|ou|ando))(?: mais)?(?: (?:aqui|ali|la|ela|nenhuma?|n[oa] (?:caminhao|carro|caixa|bau|base|obra)))?|(?:sumi(?:u|ram)|perd(?:eu|eram|emos|ido|ida))(?: ela| n[oa] \w+)?)(?=$|[.,;!?])/;
+const NAO_ESTA_ALI = new RegExp(`^(?:(?:${RESTO}) )*(?:${SUMIU})(?: (?:${RESTO}|${SUMIU}))*$`);
 
 /** A ferramenta que veio ruim: "laudo" vai ao laboratório, "conserto" ao conserto e "falta" é para achar ou comprar. */
 export function destinoDe({ tipo, texto }) {
@@ -42,7 +49,8 @@ export function destinoDe({ tipo, texto }) {
   const dito = semAcento(texto);
   if (/\bvenc/.test(dito)) return "laudo";
   // quem pediu manutenção, ou tocou em QUEBROU (o texto começa com isso), está com ela na mão
-  return tipo !== "manutencao" && NAO_ESTA_ALI.test(dito) ? "falta" : "conserto";
+  const frase = dito.replace(/[\s.,;!?]+/g, " ").trim();
+  return tipo !== "manutencao" && NAO_ESTA_ALI.test(frase) ? "falta" : "conserto";
 }
 
 /** O motivo que sai no papel. Quem não explicou deixa no celular "Não disse o que é", que não ajuda quem conserta. */

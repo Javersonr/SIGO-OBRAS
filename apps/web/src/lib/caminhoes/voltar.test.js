@@ -122,15 +122,15 @@ describe("quem toca duas vezes", () => {
     expect(calma.passou()).toBe(true);
   });
 
-  it("para gravar, espera mais: a folha entrou agora, e a pessoa ainda não leu", () => {
+  it("para gravar e para desmarcar, espera mais: a folha entrou agora, e a pessoa ainda não leu", () => {
     let agora = 1000;
     const calma = criarCalma(() => agora);
-    expect(calma.podeGravar()).toBe(true);
+    expect(calma.deuParaLer()).toBe(true);
     calma.mudou();
     agora += 700;
-    expect([calma.passou(), calma.podeGravar()]).toEqual([true, false]);
+    expect([calma.passou(), calma.deuParaLer()]).toEqual([true, false]);
     agora += 400;
-    expect(calma.podeGravar()).toBe(true);
+    expect(calma.deuParaLer()).toBe(true);
   });
 
   describe("e a tela muda debaixo do dedo", () => {
@@ -166,6 +166,23 @@ describe("quem toca duas vezes", () => {
       tocar.rolou();
       expect(tocar(botao(), 400)).toBe(true);
       expect(tocar(botao(), 400)).toBe(false); // esta não: a lista andou sozinha
+    });
+
+    it("com o mouse, apertou longe dali, na barra de rolagem, e voltou: também foi ela que rolou", () => {
+      const tocar = comecar();
+      expect(tocar(botao(), 0)).toBe(true);
+      tocar.apertou({ clientX: 350, clientY: 300 });
+      expect(tocar(botao(), 400)).toBe(true);
+      tocar.apertou({ clientX: 190, clientY: 565 }); // é o começo do segundo toque
+      expect(tocar(botao(), 400)).toBe(false);
+    });
+
+    it("o nome e a caixinha dele são um botão só", () => {
+      const tocar = comecar();
+      const [nome, caixinha] = [botao(), botao()];
+      caixinha.closest = (qual) => (qual === "label" ? nome : caixinha);
+      expect(tocar(caixinha, 0)).toBe(true);
+      expect(tocar(nome, 300)).toBe(true);
     });
 
     it("o mesmo botão, o do lado e outro lugar da tela valem na hora", () => {

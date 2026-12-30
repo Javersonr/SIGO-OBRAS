@@ -35,16 +35,17 @@ vi.mock("@/lib/caminhoes/dados", async (original) => ({
   verVistoria: () => banco.vistoria,
   enviarParaManutencao: async (...args) => gravado("enviar", ...args),
   voltouDaManutencao: async (...args) => gravado("voltou", ...args),
+  registrarConserto: async (...args) => gravado("conserto", ...args),
   cancelarManutencao: async (...args) => gravado("cancelar", ...args),
   anexarNaManutencao: async (...args) => gravado("anexar", ...args),
 }));
-// `banco.tocouDuas`: o segundo toque de quem tocou duas vezes. `banco.mudou`: a espera começa de novo
+// `banco.tocouDuas`: o segundo toque de quem tocou duas vezes ("devagar": passou de meio segundo, e não de um). `banco.mudou`: a espera começa de novo
 vi.mock("@/lib/caminhoes/voltar", async (original) => ({
   ...(await original()),
   criarCalma: () => ({
     mudou: () => banco.mudou?.(),
-    passou: () => !banco.tocouDuas,
-    podeGravar: () => !banco.tocouDuas,
+    passou: () => !banco.tocouDuas || banco.tocouDuas === "devagar",
+    deuParaLer: () => !banco.tocouDuas,
   }),
 }));
 // a primeira leitura da casca é guardada, para o teste ver o que ela junta
@@ -86,7 +87,7 @@ vi.mock("@/components/ui/sheet-modal", () => ({
     </section>
   ),
 }));
-// `banco.dados`: o que a pessoa já escolheu na folha Enviar ou na Chegou. `banco.motivo`: a pergunta já aberta, e o que
+// `banco.dados`: o que a pessoa já escolheu na folha Enviar, na Chegou ou no registro do conserto. `banco.motivo`: a pergunta já aberta, e o que
 // está escrito nela.
 // Sem DOM o toque não redesenha a tela. Com `toques.mudou`, o que o toque muda fica guardado pelo número do estado (a
 // ordem em que a tela pede cada um, que não muda de um desenho para o outro), e o desenho seguinte já nasce com isso.
@@ -97,7 +98,7 @@ vi.mock("react", async (original) => {
     if (banco.motivo && valor === false) return true;
     if (banco.motivo && valor === "") return banco.motivo;
     const folha = Object(valor);
-    const daFolha = "linhas" in folha || "voltas" in folha;
+    const daFolha = "linhas" in folha || "dia" in folha;
     return daFolha ? { ...folha, ...banco.dados } : valor;
   };
   const useState = (inicio) => {
@@ -1085,9 +1086,10 @@ describe("a folha Enviar", () => {
     expect(texto(folha("conserto"))).toMatch(
       /Nome do fornecedor Telefone .*CNPJ .*Escolher do cadastro .*Escreva o nome do fornecedor\./
     );
-    // o que tinha sido escolhido na lista não vai junto
-    const novo = { nome: "Afiação Silva", telefone: "(34) 3333-0000", cnpj: "" };
-    banco.dados = { fornecedor_id: "x1", eNovo: true, novo };
+    // o que tinha sido escolhido na lista não vai junto, e o CNPJ vai limpo mesmo de quem não saiu do campo
+    const novo = { nome: "Afiação Silva", telefone: "(34) 3333-0000", cnpj: "44.555.666/0001-99" };
+    const colado = { ...novo, cnpj: "Afiação Silva, CNPJ nº 44555666000199" };
+    banco.dados = { fornecedor_id: "x1", eNovo: true, novo: colado };
     gravado.mockResolvedValue(envio({ tipo: "conserto" }));
     await tocar(folha("conserto"), "Enviar e baixar a lista");
     expect(gravado.mock.lastCall[2]).toMatchObject({ fornecedor_novo: novo });
@@ -1096,7 +1098,7 @@ describe("a folha Enviar", () => {
 
   it("ao sair do campo, o CNPJ com letra fica como foi escrito, em maiúscula; o só de números ganha os pontos", () => {
     // cabe mais do que um CNPJ: colado com espaço na frente, o campo cortava os últimos números
-    const CAMPO = /<input[^>]*maxLength="40"[^>]*value="([^"]*)"/;
+    const CAMPO = /<input[^>]*maxLength="100"[^>]*value="([^"]*)"/;
     /** O que fica no campo depois de escrever e sair dele. */
     const aoSair = (cnpj) => {
       banco.dados = { eNovo: true, novo: { nome: "Afiação Exemplo", telefone: "", cnpj } };
@@ -1105,7 +1107,7 @@ describe("a folha Enviar", () => {
       toques.campos = [];
       try {
         expect(html(f).match(CAMPO)[1]).toBe(cnpj);
-        toques.campos.find((campo) => campo.maxLength === 40).onBlur();
+        toques.campos.find((campo) => campo.maxLength === 100).onBlur();
         return html(f).match(CAMPO)[1];
       } finally {
         toques.mudou = null;
@@ -1378,16 +1380,18 @@ describe("a folha Chegou", () => {
     const Raiz = () => (raiz = Irregular(props));
     expect(nomes(<Raiz />)).toContain("Chegou");
     expect(raiz.props).toMatchObject(soUmToque);
-    // o toque, e o que faz a lista andar: o dedo que arrasta (o celular cancela o toque) e a roda do mouse
+    // o toque, e o que faz a lista andar: a barra de rolagem, o dedo que arrasta (o celular cancela o toque), a roda e as teclas
     expect(Object.keys(soUmToque)).toEqual([
       "onClickCapture",
+      "onPointerDownCapture",
       "onPointerCancelCapture",
       "onWheelCapture",
+      "onKeyDownCapture",
     ]);
   });
 
-  it("quem toca duas vezes em Reprovada não desmarca sem querer", async () => {
-    banco.tocouDuas = true;
+  it("quem toca duas vezes em Reprovada não desmarca sem querer, nem devagar", async () => {
+    banco.tocouDuas = "devagar";
     banco.mudou = vi.fn();
     const t = await depois(folha(tres), "Reprovada", "Reprovada");
     expect(texto(t)).toMatch(/As outras voltaram certas 1 reprovada\. .*Gravar$/);
@@ -1461,21 +1465,33 @@ describe("a folha Chegou", () => {
       expect(texto(t)).toMatch(/As outras voltaram certas 1 reprovada\. .*Gravar$/);
     });
 
-    it("a resposta e a releitura se perderam: o segundo toque é recusado, e a folha diz o que o primeiro gravou", async () => {
-      naoDeu(SEM_INTERNET);
-      let atual = tres;
-      let vezes = 0;
-      const recarregar = () => {
-        if (++vezes === 1) throw new Error(SEM_INTERNET);
-        atual = { ...tres, itens: [reprovado, vara, bastao] };
+    describe("a resposta e a releitura se perderam, e o segundo toque é recusado", () => {
+      /** `gravou`: o aterramento, como o primeiro toque deixou no banco. */
+      const perdeuAsDuas = (gravou) => {
+        let atual = tres;
+        let vezes = 0;
+        const recarregar = () => {
+          if (++vezes === 1) throw new Error(SEM_INTERNET);
+          atual = { ...tres, itens: [gravou, vara, bastao] };
+        };
+        naoDeu(...JA_MUDOU);
+        gravado.mockRejectedValueOnce(new Error(SEM_INTERNET));
+        const Casca = () => folha(atual, {}, { recarregar });
+        return <Casca />;
       };
-      gravado.mockRejectedValueOnce(new Error(SEM_INTERNET));
-      gravado.mockRejectedValueOnce(Object.assign(new Error(JA_MUDOU[0]), { code: JA_MUDOU[1] }));
-      const Casca = () => folha(atual, {}, { recarregar });
-      expect(texto(await depois(<Casca />, "Reprovada", "Gravar", "Gravar"))).toMatch(
-        / Pronto\. 1 reprovada\. .* Fechar$/
-      );
-      expect(gravado).toHaveBeenCalledTimes(2);
+
+      it("a folha diz o que o primeiro gravou", async () => {
+        const t = await depois(perdeuAsDuas(reprovado), "Reprovada", "Gravar", "Gravar");
+        expect(texto(t)).toMatch(/ Pronto\. 1 reprovada\. .* Fechar$/);
+        expect(gravado).toHaveBeenCalledTimes(2);
+      });
+
+      it("mas não se a pessoa trocou a marca entre os dois: não foi isso que ficou no banco", async () => {
+        const f = perdeuAsDuas({ ...aterramento, fora: 0, boas: 1, situacao: "voltou" });
+        const t = await depois(f, "Aprovada", "Gravar", "Reprovada", "Gravar");
+        expect(texto(t)).toBe(SO_FECHAR);
+        expect(gravado).toHaveBeenCalledTimes(2);
+      });
     });
 
     it("gravou, e só a releitura falhou: diz Pronto do mesmo jeito", async () => {
@@ -1501,6 +1517,19 @@ describe("a folha Chegou", () => {
       const t = await depois(f, "O caminhão voltou");
       expect(texto(t)).toMatch(/Este envio mudou depois que você abriu esta tela\. .* Fechar$/);
       expect(nomes(t)).toEqual(["Voltar", "Fechar"]);
+    });
+
+    it("oficina: gravou o conserto, e o envio acabou no meio por outra pessoa: diz as duas coisas", async () => {
+      banco.dados = {
+        feito: "Pastilha nova",
+        quem_fez: "Zeca",
+        pode_voltar: true,
+        capacitado: true,
+      };
+      const f = relida(OFICINA, { ...OFICINA, aberto: false, voltou_em: HOJE });
+      const t = await depois(f, "Registrar conserto", "Registrar");
+      expect(gravado).toHaveBeenLastCalledWith("conserto", "p1", expect.any(Object));
+      expect(texto(t)).toMatch(/ Conserto registrado\. .* Este envio mudou .* Fechar$/);
     });
 
     it("outra pessoa mexeu antes: o que está marcado não vale mais, e só resta fechar", async () => {

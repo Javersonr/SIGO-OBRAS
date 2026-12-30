@@ -468,8 +468,8 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
   também não vale: a que voltasse reprovada não estaria mais na lista.
 - **A volta anotada não se desfaz, e a folha não deixa anotar sem querer.** O que a pessoa marca vale para o envio que
   ela viu ao abrir. Se ele mudar com a folha aberta, só resta fechar e conferir. Se a internet caiu na resposta e a volta
-  já está no banco, a folha diz que gravou; o que o banco recusou, não. Zero escrito também é resposta: "0 aprovadas" não
-  vira "Voltou tudo certo".
+  já está no banco, a folha diz que gravou; o que o banco recusou, ou o que a pessoa trocou depois, não. Zero escrito
+  também é resposta: "0 aprovadas" não vira "Voltou tudo certo".
 - **Dois toques seguidos são um só.** O segundo não grava, não desmarca, e não vale para o que apareceu debaixo do dedo
   porque a tela mudou: a folha que abriu, o botão que sumiu, a lista que subiu. Ninguém lê e decide em menos de um
   segundo (`criarCalma` e `criarDedo`, em `voltar.js`). Se a pessoa rolou a lista, vale na hora: foi ela que trouxe.

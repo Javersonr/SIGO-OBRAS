@@ -36,8 +36,8 @@ const PARA_LER_MS = 1000; // ninguém lê o que acabou de aparecer e decide em m
 const MESMO_LUGAR_PX = 40;
 /**
  * Quem toca duas vezes: o segundo toque cai do lado de fora da folha que ainda está entrando, ou na seta da folha que ficou
- * embaixo, e fecharia o que a pessoa não quis fechar. `passou` diz se já dá para valer. Ou cai no botão que grava, e para
- * esse a espera é maior: a folha leva meio segundo para entrar, e a pessoa ainda não leu.
+ * embaixo, e fecharia o que a pessoa não quis fechar. `passou` diz se já dá para valer. Ou cai no botão que grava, ou na
+ * marca que ela acabou de pôr, e para esses a espera é maior: a folha leva meio segundo para entrar, e ela ainda não leu.
  */
 export function criarCalma(agora = () => performance.now()) {
   let quando = -Infinity;
@@ -47,7 +47,7 @@ export function criarCalma(agora = () => performance.now()) {
       quando = agora();
     },
     passou: () => passaram(TOQUE_DUPLO_MS),
-    podeGravar: () => passaram(PARA_LER_MS),
+    deuParaLer: () => passaram(PARA_LER_MS),
   };
 }
 
@@ -55,22 +55,29 @@ export function criarCalma(agora = () => performance.now()) {
  * Quem toca duas vezes, e o que foi tocado já saiu debaixo do dedo: a folha abriu por cima, o botão sumiu, o pé cresceu.
  * O segundo toque cairia no que apareceu ali. `vale` diz se o toque vale; a hora é a dele, e não a de quando a tela o
  * atendeu, que num celular lento é bem depois. `rolou`: a pessoa fez a lista andar, e o que está ali foi ela que trouxe.
+ * `apertou`: longe dali, é a barra de rolagem.
  */
 export function criarDedo() {
   let antes; // o último toque que valeu
+  const perto = ({ clientX, clientY }) =>
+    Math.hypot(clientX - antes.x, clientY - antes.y) < MESMO_LUGAR_PX;
+  const rolou = () => {
+    antes = undefined;
+  };
   return {
-    rolou() {
-      antes = undefined;
+    rolou,
+    apertou(e) {
+      if (antes && !perto(e)) rolou();
     },
-    vale({ target, clientX: x, clientY: y, timeStamp: quando, detail }) {
+    vale(e) {
+      const { target, clientX: x, clientY: y, timeStamp: quando, detail } = e;
       if (!detail) return true; // do teclado
-      const logo =
-        antes &&
-        quando - antes.quando < PARA_LER_MS &&
-        Math.hypot(x - antes.x, y - antes.y) < MESMO_LUGAR_PX;
+      const logo = antes && quando - antes.quando < PARA_LER_MS && perto(e);
       if (logo && !antes.alvo.contains(target.ownerDocument.elementFromPoint(antes.x, antes.y)))
         return false;
-      antes = { alvo: target.closest("button, a, label, summary") ?? target, x, y, quando };
+      // a caixinha fica dentro do nome dela, e tocar em um ou no outro é a mesma coisa
+      const alvo = target.closest("label") ?? target.closest("button, a, summary") ?? target;
+      antes = { alvo, x, y, quando };
       return true;
     },
   };

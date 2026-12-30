@@ -82,7 +82,7 @@ function ParaQuem({ fornecedores, dados, mudar }) {
           <Campo nome="CNPJ (se tiver)">
             <Input
               inputMode="numeric"
-              maxLength={40}
+              maxLength={100}
               {...campo("cnpj")}
               onBlur={() => mudar({ novo: { ...novo, cnpj: arrumarCnpj(novo.cnpj) } })}
             />
@@ -384,7 +384,7 @@ export default function Enviar({
     id: dados.id,
     tipo,
     caminhao_id: caminhao.id,
-    ...(eNovo ? { fornecedor_novo: novo } : { fornecedor_id }),
+    ...(eNovo ? { fornecedor_novo: { ...novo, cnpj: arrumarCnpj(novo.cnpj) } } : { fornecedor_id }),
     saiu_em,
     volta_prevista: volta_prevista || null,
     observacao: observacao.trim() || null,

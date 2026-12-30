@@ -119,6 +119,16 @@ describe("para onde vai cada uma", () => {
     "Perdeu no mato",
     "Ela sumiu",
     "Não está mais aqui, ficou na base",
+    "Ele não está aqui",
+    "não está aqui no caminhão",
+    "Aqui não tem",
+    "O caminhão não tem essa ferramenta",
+    "não tem nenhuma no caminhão",
+    "Ferramenta em falta",
+    "Acho que sumiu",
+    "Foi perdida",
+    "Ficou na obra",
+    "Não veio",
   ])("%s: a ferramenta não está ali, e o que falta não vai para lugar nenhum", (texto) => {
     expect(destinoDe({ tipo: "quebrada", texto })).toBe("falta");
   });
@@ -143,6 +153,13 @@ describe("para onde vai cada uma", () => {
     "Falta no cabo o isolamento",
     "Não está no lugar a trava",
     "Não está na validade",
+    "Perdeu na ponta",
+    "Falta a outra",
+    "A caixa sumiu",
+    "Está perdida",
+    "Já está aqui",
+    "Não está aqui, quebrou",
+    "Ficou na base, quebrada",
   ])("%s: conserto", (texto) => {
     expect(destinoDe({ tipo: "quebrada", texto })).toBe("conserto");
   });
@@ -360,6 +377,7 @@ describe("o CNPJ do fornecedor", () => {
     // com 3 letras sobram 11 algarismos, e a arrumação de números fazia dele um CPF
     expect(arrumarCnpj("44.abc.666/0001-99")).toBe("44.ABC.666/0001-99");
     expect(arrumarCnpj(" 44ABC66601DE99 ")).toBe("44ABC66601DE99");
+    expect(arrumarCnpj("CNPJ nº 44.abc.666/01de-99")).toBe("44.ABC.666/01DE-99");
     expect(arrumarCnpj("isento")).toBe("ISENTO");
   });
 
@@ -368,10 +386,18 @@ describe("o CNPJ do fornecedor", () => {
     expect(arrumarCnpj(" 44.555.666/0001-99 ")).toBe("44.555.666/0001-99");
     expect(arrumarCnpj("11122233344")).toBe("111.222.333-44");
     expect(arrumarCnpj("4455")).toBe("4455");
-    // colado com a palavra na frente, ou só ela
-    expect(arrumarCnpj("CNPJ: 44.555.666/0001-99")).toBe("44.555.666/0001-99");
-    expect(arrumarCnpj("cnpj")).toBe("");
-    expect([arrumarCnpj(""), arrumarCnpj(null), arrumarCnpj(undefined)]).toEqual(["", "", ""]);
+    expect(["", "cnpj:", null, undefined].map(arrumarCnpj)).toEqual(["", "", "", ""]);
+  });
+
+  it.each([
+    "CNPJ: 44.555.666/0001-99",
+    "CNPJ44555666000199",
+    "CNPJ 44 555 666 0001 99",
+    "CNPJ nº 44.555.666/0001-99 - Matriz",
+    "44.555.666/0001-99 IE 0011223344",
+    "Laboratório Vale Ltda, CNPJ/MF 44555666000199",
+  ])("%s: colado com mais coisa junto, fica só o CNPJ", (colado) => {
+    expect(arrumarCnpj(colado)).toBe("44.555.666/0001-99");
   });
 });
 
@@ -546,7 +572,10 @@ describe("a mensagem do WhatsApp", () => {
     expect(vao).toBeGreaterThan(60);
     expect(texto).toContain(`\nE mais ${300 - vao}, que estão na lista em papel.\n`);
     expect(texto).toContain("Total: 300 ferramentas, 300 peças.");
-    expect(linkDoWhatsApp(envio({ itens }), empresa).length).toBeLessThan(8000);
+    // a observação também ocupa o endereço, e cada letra com acento vira seis
+    const observacao = "ção ".repeat(125);
+    for (const e of [envio({ itens }), envio({ itens, observacao })])
+      expect(linkDoWhatsApp(e, empresa).length).toBeLessThan(8000);
   });
 
   it.each([
