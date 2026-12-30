@@ -1361,7 +1361,10 @@ export default function OportunidadeDetalhe({
                                                       editingValues.descricao
                                                     );
                                                   }
-                                                  setEditingItemId(null);
+                                                  // clicou direto na descrição de outra linha: é ela que fica em edição
+                                                  setEditingItemId((atual) =>
+                                                    atual === item.id ? null : atual
+                                                  );
                                                 }, 200);
                                               }}
                                               placeholder={
