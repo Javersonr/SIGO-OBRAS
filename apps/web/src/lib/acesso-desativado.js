@@ -60,24 +60,28 @@ export function dadosDoToken(token) {
  * A troca de sessão (login, senha nova, troca de empresa) segura uma trava do navegador, que vale para todas as abas,
  * desde o pedido ao servidor até a sessão nova estar aplicada. Uma por vez: no clique duplo, a segunda encerraria a sessão
  * que a primeira acabou de receber. Quem teve um pedido recusado também espera. Passados 15 segundos, ou em navegador sem
- * `navigator.locks`, segue sem a trava.
+ * `navigator.locks`, segue sem a trava. Pela mesma troca presa só se espera uma vez.
  *
  * @param {LockManager|undefined} travas
  */
 export function criarTravaDeTroca(travas) {
+  let presa = false;
   async function trocando(fazer) {
     if (!travas) return fazer();
     const desistir = new AbortController();
     const relogio = setTimeout(() => desistir.abort(), ESPERA_MAX_TROCA_MS);
+    const opcoes = presa ? { ifAvailable: true } : { signal: desistir.signal };
     let entrou = false;
     try {
-      return await travas.request("sigo-troca-de-sessao", { signal: desistir.signal }, () => {
-        entrou = true;
+      return await travas.request("sigo-troca-de-sessao", opcoes, (trava) => {
         clearTimeout(relogio);
+        entrou = true;
+        presa = !trava; // com ifAvailable, vem sem a trava se ela ainda está ocupada
         return fazer();
       });
     } catch (erro) {
       if (entrou) throw erro;
+      presa = true;
       return fazer();
     }
   }
