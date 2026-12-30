@@ -153,12 +153,16 @@ describe("carregarPainelEstoque", () => {
         { id: "2", ...reserva, projeto_nome: "Praça" },
         { id: "3", ...reserva },
         { id: "4", ...reserva, status: "Cancelada", projeto_nome: "Praça" },
+        // uma reserva só: dois materiais em uma obra e um em outra
+        { id: "5", ...reserva, grupo_id: "g1", projeto_nome: "Praça" },
+        { id: "6", ...reserva, grupo_id: "g1", projeto_nome: "Praça" },
+        { id: "7", ...reserva, grupo_id: "g1", projeto_nome: "Escola" },
       ],
       projeto: [{ id: "p1", nome: "Praça", cliente_nome: "Cliente", arquivado: false }],
     });
     expect(painel).toMatchObject({
-      reservasAtivas: 3,
-      reservasPorProjeto: { Praça: 2, "Sem vínculo": 1 },
+      reservasAtivas: 4,
+      reservasPorProjeto: { Praça: 3, Escola: 1, "Sem vínculo": 1 },
     });
     // o quadro inteiro vai no pedido da análise por IA
     expect(painel.projetos).toEqual([{ id: "p1", nome: "Praça" }]);

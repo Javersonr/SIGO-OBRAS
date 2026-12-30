@@ -10,13 +10,13 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { formatarDataBR } from "@/lib/financeiro-utils";
+import { projetosDaReserva } from "@/lib/reservas-estoque";
 
-export default function ReservaDetalheModal({ open, onOpenChange, reservas, grupo, onUpdate }) {
+export default function ReservaDetalheModal({ open, onOpenChange, grupo }) {
   if (!grupo) return null;
 
-  const itens = reservas.filter(
-    (r) => (r.grupo_id && r.grupo_id === grupo.grupo_id) || (!r.grupo_id && r.id === grupo.grupo_id)
-  );
+  const { itens } = grupo;
+  const projetos = projetosDaReserva(grupo);
 
   const statusColor = (s) =>
     s === "Ativa"
@@ -34,7 +34,7 @@ export default function ReservaDetalheModal({ open, onOpenChange, reservas, grup
           </SheetHeader>
           <div className="mt-2 flex flex-wrap gap-4 text-sm text-slate-600">
             <span>
-              <strong>Projeto:</strong> {grupo.projeto_nome || "-"}
+              <strong>Projeto:</strong> {projetos.join(", ") || "-"}
             </span>
             <span>
               <strong>Solicitante:</strong> {grupo.solicitante_nome || "-"}
@@ -59,6 +59,7 @@ export default function ReservaDetalheModal({ open, onOpenChange, reservas, grup
             <TableHeader>
               <TableRow>
                 <TableHead>Material</TableHead>
+                {projetos.length > 1 && <TableHead>Projeto</TableHead>}
                 <TableHead>Almoxarifado</TableHead>
                 <TableHead className="text-right">Qtd</TableHead>
                 <TableHead>Status</TableHead>
@@ -73,6 +74,7 @@ export default function ReservaDetalheModal({ open, onOpenChange, reservas, grup
                       <p className="text-xs text-slate-500">{item.material_codigo}</p>
                     )}
                   </TableCell>
+                  {projetos.length > 1 && <TableCell>{item.projeto_nome || "-"}</TableCell>}
                   <TableCell>{item.almoxarifado_nome || "-"}</TableCell>
                   <TableCell className="text-right font-medium">
                     {item.quantidade_reservada} {item.unidade}

@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { X, Check, AlertCircle } from "lucide-react";
-import { itensAtivos } from "@/lib/reservas-estoque";
+import { itensAtivos, projetosDaReserva } from "@/lib/reservas-estoque";
 
 export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave }) {
   const [itens, setItens] = useState([]);
@@ -74,6 +74,8 @@ export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave 
     }
   };
 
+  const projetos = reserva ? projetosDaReserva(reserva) : [];
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -100,7 +102,7 @@ export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave 
             <>
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
                 <p className="text-sm text-blue-800 font-medium mb-1">Reserva: {reserva?.numero}</p>
-                <p className="text-xs text-blue-700">Projeto: {reserva?.projeto_nome || "-"}</p>
+                <p className="text-xs text-blue-700">Projeto: {projetos.join(", ") || "-"}</p>
               </div>
 
               <div>
@@ -130,6 +132,7 @@ export default function BaixaReservaModal({ open, onOpenChange, reserva, onSave 
                         <div className="text-xs text-slate-600">
                           Código: {item.material_codigo} • {item.quantidade_reservada}{" "}
                           {item.unidade}
+                          {projetos.length > 1 && ` • ${item.projeto_nome}`}
                         </div>
                       </div>
                     </label>

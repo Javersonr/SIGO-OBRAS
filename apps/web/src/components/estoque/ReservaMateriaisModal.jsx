@@ -1,12 +1,13 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { X, Package } from "lucide-react";
-import { hojeLocalISO } from "@/lib/data-calendario";
+import { X } from "lucide-react";
+import { porQueNaoGravou } from "@/lib/ferramental-movimento";
+import { comUnidade, criarReserva, quantidadePorProjeto } from "@/lib/reservas-estoque";
 
 export default function ReservaMateriaisModal({
   open,
@@ -19,13 +20,26 @@ export default function ReservaMateriaisModal({
   saldos,
 }) {
   const [projetosSelecionados, setProjetosSelecionados] = useState([]);
+  // só o que a pessoa mudou, por saldo: o resto acompanha o disponível e o número de projetos
+  const [digitadas, setDigitadas] = useState({});
   const [dataNecessidade, setDataNecessidade] = useState("");
   const [observacoes, setObservacoes] = useState("");
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    setProjetosSelecionados([]);
+    setDigitadas({});
+    setDataNecessidade("");
+    setObservacoes("");
+  }, [open]);
+
   const saldosValidos = saldosSelecionados
     .map((id) => saldos.find((s) => s.id === id))
     .filter((s) => s && (s.quantidade_disponivel || 0) > 0);
+  const quantidadeDe = (saldo) =>
+    digitadas[saldo.id] ??
+    quantidadePorProjeto(saldo.quantidade_disponivel, projetosSelecionados.length);
 
   const toggleProjeto = (projetoId) => {
     setProjetosSelecionados((prev) =>
@@ -34,63 +48,27 @@ export default function ReservaMateriaisModal({
   };
 
   const handleSave = async () => {
-    if (projetosSelecionados.length === 0) {
-      alert("Selecione pelo menos um projeto");
-      return;
-    }
-    if (saldosValidos.length === 0) {
-      alert("Nenhum material com estoque disponível selecionado");
-      return;
-    }
-
     setSaving(true);
     try {
-      const todasReservas = await sigo.entities.ReservaMaterial.filter({
+      const { numero, recusa } = await criarReserva(sigo, {
         empresa_id: empresaAtiva.id,
+        projetos: projetos.filter((p) => projetosSelecionados.includes(p.id)),
+        itens: saldosValidos.map((saldo) => ({ saldo, quantidade: quantidadeDe(saldo) })),
+        data_necessidade: dataNecessidade,
+        observacoes,
+        solicitante_id: user?.id,
+        solicitante_nome: user?.full_name,
       });
-      const proximoNum = (todasReservas.length || 0) + 1;
-      const numeroReserva = `RES-${String(proximoNum).padStart(4, "0")}`;
-      const grupoId = `grp_${Date.now()}`;
-
-      const reservasParaCriar = [];
-      for (const projetoId of projetosSelecionados) {
-        const projeto = projetos.find((p) => p.id === projetoId);
-        for (const saldo of saldosValidos) {
-          reservasParaCriar.push({
-            numero: numeroReserva,
-            grupo_id: grupoId,
-            empresa_id: empresaAtiva.id,
-            material_id: saldo.material_id,
-            material_codigo: saldo.material_codigo,
-            material_descricao: saldo.material_descricao,
-            almoxarifado_id: saldo.almoxarifado_id,
-            almoxarifado_nome: saldo.almoxarifado_nome,
-            projeto_id: projetoId,
-            projeto_nome: projeto?.nome,
-            quantidade_reservada: saldo.quantidade_disponivel,
-            unidade: saldo.unidade,
-            data_reserva: hojeLocalISO(),
-            data_necessidade: dataNecessidade || null,
-            solicitante_id: user?.id,
-            solicitante_nome: user?.full_name,
-            status: "Ativa",
-            observacoes,
-          });
-        }
+      if (recusa) {
+        alert(recusa);
+        return;
       }
-
-      await sigo.entities.ReservaMaterial.bulkCreate(reservasParaCriar);
-
-      setProjetosSelecionados([]);
-      setDataNecessidade("");
-      setObservacoes("");
-
-      onSave();
       onOpenChange(false);
-      alert(`✅ Reserva ${numeroReserva} criada com ${reservasParaCriar.length} item(ns)!`);
+      onSave();
+      alert(`✅ Reserva ${numero} criada com sucesso!`);
     } catch (error) {
       console.error("Erro ao criar reservas:", error);
-      alert("Erro ao criar reservas");
+      alert(porQueNaoGravou(error));
     } finally {
       setSaving(false);
     }
@@ -100,11 +78,7 @@ export default function ReservaMateriaisModal({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="h-full overflow-y-auto p-0 flex flex-col w-full md:w-auto md:inset-auto md:right-0"
-        data-fullscreen-modal
-      >
+      <SheetContent side="right" className="p-0 flex flex-col" data-fullscreen-modal>
         <div className="sticky top-0 bg-white border-b p-6 z-10 flex-shrink-0 flex items-center justify-between">
           <SheetHeader className="flex-1">
             <SheetTitle>Criar Reservas de Materiais</SheetTitle>
@@ -149,37 +123,53 @@ export default function ReservaMateriaisModal({
                 })}
               </div>
             )}
-            {projetosSelecionados.length > 0 && (
-              <p className="text-sm text-blue-600 font-medium mt-3">
-                ✅ {projetosSelecionados.length} projeto(s) selecionado(s) →{" "}
-                {projetosSelecionados.length * saldosValidos.length} reserva(s) serão criadas
-              </p>
-            )}
           </div>
 
           <div className="bg-slate-50 p-4 rounded-lg">
-            <p className="text-sm font-medium text-slate-700 mb-2">
-              Materiais com estoque disponível ({saldosValidos.length}):
-            </p>
             {saldosIgnorados > 0 && (
               <p className="text-xs text-amber-600 mb-2">
                 ⚠️ {saldosIgnorados} item(ns) ignorado(s) por não ter estoque disponível
               </p>
             )}
-            <div className="space-y-2">
-              {saldosValidos.map((saldo) => (
-                <div key={saldo.id} className="flex items-center gap-2 text-sm text-slate-600">
-                  <Package className="w-3 h-3 text-slate-400 flex-shrink-0" />
-                  <div>
-                    <span className="font-medium">{saldo.material_descricao}</span>
-                    <span className="text-xs text-slate-400 ml-2">
-                      {saldo.material_codigo} • Disponível: {saldo.quantidade_disponivel}{" "}
-                      {saldo.unidade}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <table className="w-full text-sm text-slate-600">
+              <thead>
+                <tr className="text-xs text-slate-500">
+                  <th className="pb-2 text-left font-medium">Material</th>
+                  <th className="pb-2 px-3 text-right font-medium">Disponível</th>
+                  <th className="pb-2 w-28 text-left font-medium">
+                    Reservar *{projetosSelecionados.length > 1 && " em cada projeto"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {saldosValidos.map((saldo) => (
+                  <tr key={saldo.id} className="border-t border-slate-200">
+                    <td className="py-2">
+                      <p className="font-medium">
+                        {saldo.material_descricao || saldo.material_codigo}
+                      </p>
+                      <p className="text-xs text-slate-400">{saldo.material_codigo}</p>
+                    </td>
+                    <td className="py-2 px-3 text-right whitespace-nowrap">
+                      {comUnidade(saldo.quantidade_disponivel, saldo.unidade)}
+                    </td>
+                    <td className="py-2">
+                      <Input
+                        type="number"
+                        min="0"
+                        step="any"
+                        aria-label={`Quantidade de ${saldo.material_descricao || saldo.material_codigo}`}
+                        value={quantidadeDe(saldo)}
+                        onChange={(e) =>
+                          setDigitadas((antes) => ({ ...antes, [saldo.id]: e.target.value }))
+                        }
+                        className="bg-white"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
           <div>
@@ -190,6 +180,9 @@ export default function ReservaMateriaisModal({
               onChange={(e) => setDataNecessidade(e.target.value)}
               className="mt-1.5"
             />
+            <p className="text-xs text-slate-500 mt-1">
+              Sem a baixa, a reserva é cancelada sozinha 3 dias depois desta data.
+            </p>
           </div>
 
           <div>

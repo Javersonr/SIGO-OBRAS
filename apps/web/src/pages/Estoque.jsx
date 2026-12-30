@@ -16,8 +16,6 @@ import {
   Warehouse,
   RefreshCw,
   FileText,
-  Check,
-  ChevronsUpDown,
   X,
   ShoppingCart,
   ReceiptText,
@@ -52,15 +50,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import EntityCombobox from "@/components/shared/EntityCombobox";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
 import {
   Table,
   TableBody,
@@ -72,6 +61,7 @@ import {
 import SortableTableHeader from "@/components/shared/SortableTableHeader";
 import PermissionGate from "../components/PermissionGate";
 import ReservaMateriaisModal from "../components/estoque/ReservaMateriaisModal";
+import ReservarItemModal from "../components/estoque/ReservarItemModal";
 import ReservaDetalheModal from "../components/estoque/ReservaDetalheModal";
 import BaixaReservaModal from "../components/estoque/BaixaReservaModal";
 import EstoqueCaminhaoTab from "../components/estoque/EstoqueCaminhaoTab";
@@ -83,7 +73,16 @@ import { safeUrl } from "@/lib/safe-url";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
 import { gravar, porQueNaoGravou } from "@/lib/ferramental-movimento";
-import { agruparReservas, cancelarReserva, itensAtivos } from "@/lib/reservas-estoque";
+import {
+  agruparReservas,
+  cancelarReserva,
+  itensAtivos,
+  materiaisDaReserva,
+  projetosDaReserva,
+} from "@/lib/reservas-estoque";
+
+const resumoDosMateriais = ([primeiro, ...outros]) =>
+  primeiro ? `${primeiro}${outros.length ? ` + ${outros.length}` : ""}` : "-";
 
 export default function Estoque() {
   const { empresaAtiva, perfil, user, temPermissao } = useEmpresa();
@@ -129,12 +128,6 @@ export default function Estoque() {
     projeto_id: "",
     observacoes: "",
   });
-  const [openProjetoReservaCombo, setOpenProjetoReservaCombo] = useState(false);
-  // setMateriaisDoProjetoReserva é chamado mas o valor nunca é lido em render —
-  // mantido como no-op pra não quebrar o fluxo do popover de reservas até
-  // que essa feature seja finalizada ou removida (ver task pendente).
-  // eslint-disable-next-line no-unused-vars
-  const [materiaisDoProjetoReserva, setMateriaisDoProjetoReserva] = useState([]);
 
   const [saving, setSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -150,14 +143,6 @@ export default function Estoque() {
   const [showImportarMovimentacoes, setShowImportarMovimentacoes] = useState(false);
   const [notasDevolucao, setNotasDevolucao] = useState([]);
   const [saldosSelecionados, setSaldosSelecionados] = useState(new Set());
-  const [reservaForm, setReservaForm] = useState({
-    material_id: "",
-    almoxarifado_id: "",
-    projeto_id: "",
-    quantidade_reservada: "",
-    data_necessidade: "",
-    observacoes: "",
-  });
   const [reservaDetalheOpen, setReservaDetalheOpen] = useState(false);
   const [reservaDetalheGrupo, setReservaDetalheGrupo] = useState(null);
   const [reservaDarBaixa, setReservaDarBaixa] = useState(null);
@@ -181,8 +166,10 @@ export default function Estoque() {
 
       // Calcular quantidade disponível para cada saldo
       const reservasAtivas = reservasData.filter((r) => r.status === "Ativa");
+      const materialPorId = new Map(mats.map((m) => [m.id, m]));
 
       const saldosComDisponivel = slds.map((saldo) => {
+        const material = materialPorId.get(saldo.material_id);
         const reservasDoMaterial = reservasAtivas.filter(
           (r) => r.material_id === saldo.material_id && r.almoxarifado_id === saldo.almoxarifado_id
         );
@@ -193,6 +180,9 @@ export default function Estoque() {
 
         return {
           ...saldo,
+          // há saldo antigo sem o nome gravado: a linha saía em branco
+          material_descricao: saldo.material_descricao || material?.nome || material?.descricao,
+          material_codigo: saldo.material_codigo || material?.codigo,
           quantidade_reservada: qtdReservada,
           quantidade_disponivel: (saldo.quantidade || 0) - qtdReservada,
         };
@@ -555,21 +545,7 @@ export default function Estoque() {
             Almoxarifado
           </Button>
           <PermissionGate modulo="Estoque" aba="Movimentações" funcao="entrada">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setReservaForm({
-                  material_id: "",
-                  almoxarifado_id: "",
-                  projeto_id: "",
-                  projetos_ids: [],
-                  quantidade_reservada: "",
-                  data_necessidade: "",
-                  observacoes: "",
-                });
-                setShowReservaModal(true);
-              }}
-            >
+            <Button variant="outline" onClick={() => setShowReservaModal(true)}>
               <FileText className="w-4 h-4 mr-2" />
               Reservar Item
             </Button>
@@ -883,7 +859,7 @@ export default function Estoque() {
                   <TableHead>Data Reserva</TableHead>
                   <TableHead>Projeto</TableHead>
                   <TableHead>Solicitante</TableHead>
-                  <TableHead className="text-right">Qtd Materiais</TableHead>
+                  <TableHead>Materiais</TableHead>
                   <TableHead>Necessidade</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Ações</TableHead>
@@ -891,20 +867,12 @@ export default function Estoque() {
               </TableHeader>
               <TableBody>
                 {(() => {
-                  const gruposList = agruparReservas(reservas).filter((g) => {
-                    return (
-                      !searchTerm ||
-                      normalizarTexto(g.numero).includes(
-                        normalizarTexto(searchTerm.toLowerCase())
-                      ) ||
-                      normalizarTexto(g.projeto_nome).includes(
-                        normalizarTexto(searchTerm.toLowerCase())
-                      ) ||
-                      normalizarTexto(g.material_descricao).includes(
-                        normalizarTexto(searchTerm.toLowerCase())
-                      )
-                    );
-                  });
+                  const busca = normalizarTexto(searchTerm.toLowerCase());
+                  const gruposList = agruparReservas(reservas).filter((g) =>
+                    [g.numero, ...projetosDaReserva(g), ...materiaisDaReserva(g)].some((texto) =>
+                      normalizarTexto(texto).includes(busca)
+                    )
+                  );
                   if (gruposList.length === 0)
                     return (
                       <TableRow>
@@ -926,11 +894,11 @@ export default function Estoque() {
                         {g.numero || "-"}
                       </TableCell>
                       <TableCell>{g.data_reserva ? formatarDataBR(g.data_reserva) : "-"}</TableCell>
-                      <TableCell className="font-medium">{g.projeto_nome || "-"}</TableCell>
-                      <TableCell>{g.solicitante_nome || "-"}</TableCell>
-                      <TableCell className="text-right">
-                        {g.itens.length} {g.itens.length === 1 ? "item" : "itens"}
+                      <TableCell className="font-medium">
+                        {projetosDaReserva(g).join(", ") || "-"}
                       </TableCell>
+                      <TableCell>{g.solicitante_nome || "-"}</TableCell>
+                      <TableCell>{resumoDosMateriais(materiaisDaReserva(g))}</TableCell>
                       <TableCell>
                         {g.data_necessidade ? formatarDataBR(g.data_necessidade) : "-"}
                       </TableCell>
@@ -1657,9 +1625,7 @@ export default function Estoque() {
       <ReservaDetalheModal
         open={reservaDetalheOpen}
         onOpenChange={setReservaDetalheOpen}
-        reservas={reservas}
         grupo={reservaDetalheGrupo}
-        onUpdate={loadData}
       />
 
       <BaixaReservaModal
@@ -1669,251 +1635,15 @@ export default function Estoque() {
         onSave={loadData}
       />
 
-      {/* Modal de Reserva */}
-      <Sheet open={showReservaModal} onOpenChange={setShowReservaModal}>
-        <SheetContent side="right" className="p-0 flex flex-col" data-fullscreen-modal>
-          <div className="sticky top-0 bg-white border-b p-6 z-10 flex-shrink-0 flex items-center justify-between">
-            <SheetHeader className="flex-1">
-              <SheetTitle>Nova Reserva de Material</SheetTitle>
-            </SheetHeader>
-            <button
-              onClick={() => setShowReservaModal(false)}
-              className="ml-4 p-2 hover:bg-slate-100 rounded-lg lg:hidden"
-            >
-              <X className="w-5 h-5 text-slate-600" />
-            </button>
-          </div>
-          <div className="p-6 flex-1 overflow-y-auto space-y-4">
-            {/* PROJETO PRIMEIRO */}
-            <div>
-              <Label className="text-sm font-semibold block mb-2">
-                Projeto(s) *{" "}
-                <span className="text-xs font-normal text-slate-500">(um ou mais)</span>
-              </Label>
-              {/* modal: rola e fecha certo dentro da janela, como no EntityCombobox */}
-              <Popover
-                open={openProjetoReservaCombo}
-                onOpenChange={setOpenProjetoReservaCombo}
-                modal
-              >
-                <PopoverTrigger asChild>
-                  <Button variant="outline" role="combobox" className="w-full justify-between">
-                    {(reservaForm.projetos_ids || []).length === 0
-                      ? "Buscar projetos..."
-                      : `${(reservaForm.projetos_ids || []).length} projeto(s) selecionado(s)`}
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[400px] p-0">
-                  <Command>
-                    <CommandInput placeholder="Buscar projeto..." />
-                    <CommandList>
-                      <CommandEmpty>Nenhum projeto encontrado.</CommandEmpty>
-                      <CommandGroup>
-                        {projetos.map((p) => {
-                          const selected = (reservaForm.projetos_ids || []).includes(p.id);
-                          return (
-                            <CommandItem
-                              key={p.id}
-                              value={p.nome || p.id}
-                              onSelect={async () => {
-                                const current = reservaForm.projetos_ids || [];
-                                const next = selected
-                                  ? current.filter((id) => id !== p.id)
-                                  : [...current, p.id];
-                                const firstProj = projetos.find((x) => x.id === next[0]);
-                                setReservaForm({
-                                  ...reservaForm,
-                                  projetos_ids: next,
-                                  projeto_id: next[0] || "",
-                                  projeto_nome: firstProj?.nome || "",
-                                  material_id: "",
-                                  material_codigo: "",
-                                  material_descricao: "",
-                                  almoxarifado_id: "",
-                                  almoxarifado_nome: "",
-                                  unidade: "",
-                                });
-                                if (next.length > 0) {
-                                  const saldosFiltrados = saldos.filter(
-                                    (s) => (s.quantidade_disponivel || 0) > 0
-                                  );
-                                  setMateriaisDoProjetoReserva(saldosFiltrados);
-                                } else {
-                                  setMateriaisDoProjetoReserva([]);
-                                }
-                              }}
-                            >
-                              <Check
-                                className={`mr-2 h-4 w-4 ${selected ? "opacity-100" : "opacity-0"}`}
-                              />
-                              {p.nome}
-                            </CommandItem>
-                          );
-                        })}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
-              {(reservaForm.projetos_ids || []).length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {(reservaForm.projetos_ids || []).map((id) => {
-                    const proj = projetos.find((p) => p.id === id);
-                    return (
-                      <span
-                        key={id}
-                        className="inline-flex items-center gap-1 bg-blue-100 text-blue-700 text-xs px-2 py-1 rounded-full"
-                      >
-                        {proj?.nome}
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const next = (reservaForm.projetos_ids || []).filter((x) => x !== id);
-                            const firstProj = projetos.find((p) => p.id === next[0]);
-                            setReservaForm({
-                              ...reservaForm,
-                              projetos_ids: next,
-                              projeto_id: next[0] || "",
-                              projeto_nome: firstProj?.nome || "",
-                              material_id: "",
-                              material_descricao: "",
-                              material_codigo: "",
-                              almoxarifado_id: "",
-                              almoxarifado_nome: "",
-                              unidade: "",
-                            });
-                            if (next.length > 0) {
-                              setMateriaisDoProjetoReserva(
-                                saldos.filter((s) => (s.quantidade_disponivel || 0) > 0)
-                              );
-                            } else {
-                              setMateriaisDoProjetoReserva([]);
-                            }
-                          }}
-                          className="hover:text-blue-900 font-bold"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <Label>Quantidade a Reservar</Label>
-              <Input
-                type="number"
-                value={reservaForm.quantidade_reservada}
-                onChange={(e) =>
-                  setReservaForm({ ...reservaForm, quantidade_reservada: e.target.value })
-                }
-                placeholder="0"
-                className="mt-1.5"
-              />
-              {reservaForm.material_id &&
-                (() => {
-                  const saldo = saldos.find((s) => s.material_id === reservaForm.material_id);
-                  return (
-                    <p className="text-xs text-slate-500 mt-1">
-                      Disponível: {saldo?.quantidade_disponivel || 0} {saldo?.unidade}
-                    </p>
-                  );
-                })()}
-            </div>
-
-            <div>
-              <Label>Data de Necessidade</Label>
-              <Input
-                type="date"
-                value={reservaForm.data_necessidade}
-                onChange={(e) =>
-                  setReservaForm({ ...reservaForm, data_necessidade: e.target.value })
-                }
-                className="mt-1.5"
-              />
-            </div>
-
-            <div>
-              <Label>Observações</Label>
-              <Textarea
-                value={reservaForm.observacoes}
-                onChange={(e) => setReservaForm({ ...reservaForm, observacoes: e.target.value })}
-                placeholder="Observações sobre a reserva..."
-                className="mt-1.5"
-                rows={3}
-              />
-            </div>
-
-            <div className="flex gap-3 pt-4">
-              <Button
-                variant="outline"
-                onClick={() => setShowReservaModal(false)}
-                className="flex-1"
-              >
-                Cancelar
-              </Button>
-              <Button
-                onClick={async () => {
-                  const projetosParaReservar =
-                    reservaForm.projetos_ids?.length > 0
-                      ? reservaForm.projetos_ids
-                      : reservaForm.projeto_id
-                        ? [reservaForm.projeto_id]
-                        : [];
-                  if (projetosParaReservar.length === 0) {
-                    alert("Selecione ao menos um projeto");
-                    return;
-                  }
-
-                  const qtdReservar = parseFloat(reservaForm.quantidade_reservada) || 0;
-
-                  // Gerar número e grupo únicos para esta reserva
-                  const grupoId = `grp_${Date.now()}`;
-                  const todasReservas = await sigo.entities.ReservaMaterial.filter({
-                    empresa_id: empresaAtiva.id,
-                  });
-                  const proximoNum = (todasReservas.length || 0) + 1;
-                  const numeroReserva = `RES-${String(proximoNum).padStart(4, "0")}`;
-
-                  for (const projId of projetosParaReservar) {
-                    const proj = projetos.find((p) => p.id === projId);
-                    await sigo.entities.ReservaMaterial.create({
-                      empresa_id: empresaAtiva.id,
-                      numero: numeroReserva,
-                      grupo_id: grupoId,
-                      material_id: reservaForm.material_id,
-                      material_codigo: reservaForm.material_codigo,
-                      material_descricao: reservaForm.material_descricao,
-                      almoxarifado_id: reservaForm.almoxarifado_id,
-                      almoxarifado_nome: reservaForm.almoxarifado_nome,
-                      projeto_id: projId,
-                      projeto_nome: proj?.nome,
-                      quantidade_reservada: qtdReservar,
-                      unidade: reservaForm.unidade,
-                      data_reserva: hojeLocalISO(),
-                      data_necessidade: reservaForm.data_necessidade || null,
-                      solicitante_id: user?.id,
-                      solicitante_nome: user?.full_name,
-                      status: "Ativa",
-                      observacoes: reservaForm.observacoes,
-                    });
-                  }
-
-                  setShowReservaModal(false);
-                  loadData();
-                  alert(`✅ Reserva ${numeroReserva} criada com sucesso!`);
-                }}
-                className="flex-1 bg-amber-500 hover:bg-amber-600"
-              >
-                Confirmar Reserva
-              </Button>
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
+      <ReservarItemModal
+        open={showReservaModal}
+        onOpenChange={setShowReservaModal}
+        projetos={projetos}
+        saldos={saldos}
+        empresaAtiva={empresaAtiva}
+        user={user}
+        onSave={loadData}
+      />
     </div>
   );
 }

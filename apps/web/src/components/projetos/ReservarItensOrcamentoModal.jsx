@@ -7,6 +7,7 @@ import { X, Package, AlertCircle } from "lucide-react";
 import { useState, useEffect } from "react";
 import { hojeLocalISO } from "@/lib/data-calendario";
 import { avisoDaReserva, reservasDoOrcamento } from "@/lib/reservas-do-orcamento";
+import { proximoNumeroDaReserva } from "@/lib/reservas-estoque";
 
 export default function ReservarItensOrcamentoModal({
   open,
@@ -83,12 +84,12 @@ export default function ReservarItensOrcamentoModal({
       const todasReservas = await sigo.entities.ReservaMaterial.filter({
         empresa_id: empresaAtiva.id,
       });
-      const proximoNum = (todasReservas.length || 0) + 1;
-      const numeroReserva = `RES-${String(proximoNum).padStart(4, "0")}`;
+      const numeroReserva = proximoNumeroDaReserva(todasReservas);
 
       // 1. Criar reservas para TODOS os itens do orçamento (quantidade necessária)
       const reservasParaCriar = reservasDoOrcamento(orcamentoItens, saldos, {
         numero: numeroReserva,
+        grupo_id: crypto.randomUUID(),
         empresa_id: empresaAtiva.id,
         projeto_id: projeto.id,
         projeto_nome: projeto.nome,

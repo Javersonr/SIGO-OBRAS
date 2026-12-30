@@ -1,6 +1,7 @@
 /** Números do quadro de Estoque do Painel (dashboard/widgets/WidgetDashEstoque.jsx). */
 import { normalizarTexto } from "./busca";
 import { obrasAbertas } from "./projetos-da-empresa";
+import { agruparReservas } from "./reservas-estoque";
 
 const somar = (lista, valorDe) => lista.reduce((total, item) => total + (valorDe(item) || 0), 0);
 
@@ -72,11 +73,13 @@ export async function carregarPainelEstoque(sigo, empresaId, hoje = new Date()) 
     };
   });
 
-  const reservasAtivas = reservas.filter((r) => r.status === "Ativa");
+  // no banco é uma linha por material e obra; aqui conta a reserva
+  const reservasAtivas = agruparReservas(reservas.filter((r) => r.status === "Ativa"));
   const reservasPorProjeto = {};
-  for (const r of reservasAtivas) {
-    const vinculo = r.projeto_nome || r.caminhao_placa || "Sem vínculo";
-    reservasPorProjeto[vinculo] = (reservasPorProjeto[vinculo] || 0) + 1;
+  for (const { itens } of reservasAtivas) {
+    const vinculos = itens.map((r) => r.projeto_nome || r.caminhao_placa || "Sem vínculo");
+    for (const vinculo of new Set(vinculos))
+      reservasPorProjeto[vinculo] = (reservasPorProjeto[vinculo] || 0) + 1;
   }
 
   const semanasComInventario = new Set(

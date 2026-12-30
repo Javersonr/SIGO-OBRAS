@@ -2,6 +2,7 @@ import { normalizarTexto } from "@/lib/busca";
 import React from "react";
 import { safeParseJSON } from "@/lib/json-utils";
 import { semEtapas } from "@/lib/orcamento-registros";
+import { quantidadeReservada } from "@/lib/reservas-estoque";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -240,10 +241,7 @@ export default function SolicitacaoModal({
         const itensFormatados = orcamentoItens.map((item) => {
           const pedidoItem = todosPedidosItems.find((p) => p.descricao === item.descricao);
           const ultimoPreco = pedidoItem?.valor_unitario || null;
-          const reserva = reservasAtivas.find(
-            (r) => r.material_id && r.material_id === item.material_id
-          );
-          const qtdReservada = reserva?.quantidade_reservada || 0;
+          const qtdReservada = quantidadeReservada(reservasAtivas, item.material_id);
           const qtdComprar = Math.max(0, (item.quantidade || 0) - qtdReservada);
           return {
             descricao: item.descricao,
@@ -338,10 +336,7 @@ export default function SolicitacaoModal({
       // Subtrair reservas
       const itens = Object.values(itensMap)
         .map((item) => {
-          const reserva = reservasDosProjetos.find(
-            (r) => r.material_id && r.material_id === item.material_id
-          );
-          const qtdReservada = reserva?.quantidade_reservada || 0;
+          const qtdReservada = quantidadeReservada(reservasDosProjetos, item.material_id);
           return {
             ...item,
             qtd_reservada: qtdReservada,
