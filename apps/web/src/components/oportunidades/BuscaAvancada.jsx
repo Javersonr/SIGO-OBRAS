@@ -1,7 +1,7 @@
 import { normalizarTexto } from "@/lib/busca";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { safeParseJSON } from "@/lib/json-utils";
-import { emailsDosResponsaveis } from "@/lib/responsaveis-oportunidade";
+import { emailsDosResponsaveis } from "@/lib/responsaveis";
 import { Search, X, Filter } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";

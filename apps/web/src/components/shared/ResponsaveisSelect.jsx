@@ -1,5 +1,6 @@
 import React from "react";
 import { safeParseJSON } from "@/lib/json-utils";
+import { responsaveisPorEmail } from "@/lib/responsaveis";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -36,7 +37,7 @@ export default function ResponsaveisSelect({
     lastExternalRef.current = sorted;
   }, [responsaveisEmails]);
 
-  const emails = pendingEmails !== null ? pendingEmails : parseIds(responsaveisEmails);
+  const emails = pendingEmails ?? responsaveisPorEmail(responsaveisEmails, usuarios);
 
   const handleSelect = (usuarioEmail) => {
     const newEmails = emails.includes(usuarioEmail)

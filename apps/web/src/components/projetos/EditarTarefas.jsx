@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { hojeLocalISO } from "@/lib/data-calendario";
+import { responsaveisDaTarefa } from "@/lib/responsaveis";
 
 export default function EditarTarefas({
   tarefa,
@@ -186,15 +187,6 @@ export default function EditarTarefas({
   const handleSalvar = async () => {
     if (!dados.titulo.trim()) return;
 
-    const responsavelPrincipal = usuariosEmpresa.find(
-      (u) => (u.usuario_id || u.id) === dados.responsavel_principal_id
-    );
-
-    const responsaveisNomes = dados.responsaveis_ids.map((id) => {
-      const usuario = usuariosEmpresa.find((u) => (u.usuario_id || u.id) === id);
-      return usuario?.nome_completo || usuario?.usuario_email || "";
-    });
-
     const dataComum = {
       empresa_id: empresaAtiva.id,
       projeto_id: projetoId,
@@ -202,12 +194,7 @@ export default function EditarTarefas({
       descricao: dados.descricao,
       status: dados.status,
       prioridade: dados.prioridade,
-      responsavel_principal_id: dados.responsavel_principal_id || null,
-      responsavel_principal_nome:
-        responsavelPrincipal?.nome_completo || responsavelPrincipal?.usuario_email || "",
-      responsavel_principal_email: responsavelPrincipal?.usuario_email || "",
-      responsaveis_ids: JSON.stringify(dados.responsaveis_ids),
-      responsaveis_nomes: JSON.stringify(responsaveisNomes),
+      ...responsaveisDaTarefa(dados, tarefa, usuariosEmpresa),
       data_inicio: dados.data_inicio || null,
       data_fim: dados.data_fim || null,
       progresso: dados.progresso,
@@ -270,14 +257,6 @@ export default function EditarTarefas({
   const handleConcluirTarefa = async () => {
     if (!dados.titulo.trim()) return;
 
-    const responsavelPrincipal = usuariosEmpresa.find(
-      (u) => (u.usuario_id || u.id) === dados.responsavel_principal_id
-    );
-    const responsaveisNomes = dados.responsaveis_ids.map((id) => {
-      const usuario = usuariosEmpresa.find((u) => (u.usuario_id || u.id) === id);
-      return usuario?.nome_completo || usuario?.usuario_email || "";
-    });
-
     const dataComum = {
       empresa_id: empresaAtiva.id,
       projeto_id: projetoId,
@@ -285,12 +264,7 @@ export default function EditarTarefas({
       descricao: dados.descricao,
       status: "Concluída",
       prioridade: dados.prioridade,
-      responsavel_principal_id: dados.responsavel_principal_id || null,
-      responsavel_principal_nome:
-        responsavelPrincipal?.nome_completo || responsavelPrincipal?.usuario_email || "",
-      responsavel_principal_email: responsavelPrincipal?.usuario_email || "",
-      responsaveis_ids: JSON.stringify(dados.responsaveis_ids),
-      responsaveis_nomes: JSON.stringify(responsaveisNomes),
+      ...responsaveisDaTarefa(dados, tarefa, usuariosEmpresa),
       data_inicio: dados.data_inicio || null,
       data_fim: dados.data_fim || null,
       progresso: 100,
