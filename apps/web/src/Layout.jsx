@@ -118,6 +118,9 @@ const menuItems = [
 // permanente se loadCustomUserData ficar pendurado por bug/timeout silencioso.
 const USER_LOAD_TIMEOUT_MS = 8000;
 
+// Quanto a tela aberta no meio de uma troca de empresa espera um servidor que não responde.
+const TROCA_TIMEOUT_MS = 15000;
+
 export default function Layout({ children, currentPageName }) {
   const navigate = useNavigate();
   const [user, setUser] = useState(null);
@@ -135,14 +138,8 @@ export default function Layout({ children, currentPageName }) {
   const [grupoAtivo, setGrupoAtivo] = useState(null);
   const [empresasDoGrupo, setEmpresasDoGrupo] = useState([]);
 
-  // Cada tela tem o próprio Layout: vira false quando a pessoa abre outra.
-  const naTelaRef = useRef(true);
-  useEffect(() => {
-    naTelaRef.current = true;
-    return () => {
-      naTelaRef.current = false;
-    };
-  }, []);
+  // A última troca de empresa (promessa): a tela aberta no meio dela espera terminar.
+  const trocaRef = useRef(null);
 
   // Páginas de fornecedor e outras páginas públicas: NÃO requerem autenticação do
   // sistema principal. A lista mora em lib/paginas-publicas.js porque o sigoClient
@@ -169,6 +166,15 @@ export default function Layout({ children, currentPageName }) {
           return;
         }
         setLoading(true);
+
+        // No meio de uma troca, esta tela leria a empresa antiga e a poria por cima da nova.
+        if (trocaRef.current) {
+          await Promise.race([
+            trocaRef.current,
+            new Promise((resolve) => setTimeout(resolve, TROCA_TIMEOUT_MS)),
+          ]);
+          if (!isMounted) return;
+        }
 
         // APENAS autenticação customizada - usar sessionStorage (limpa ao fechar navegador)
         const customAuth = sessionStorage.getItem("custom_auth");
@@ -354,8 +360,13 @@ export default function Layout({ children, currentPageName }) {
     };
   }, [empresaAtiva?.id, user?.email, showNotifications, contarNaoLidas]);
 
-  /** true = trocou, e a pessoa continua nesta tela. Quem chama só segue para a tela da outra empresa nesse caso. */
-  const handleSelectEmpresa = async (empresa, redirectUrl = null) => {
+  /** true = trocou. Quem chama só segue para a tela da outra empresa se trocou. */
+  const handleSelectEmpresa = (empresa, redirectUrl = null) => {
+    trocaRef.current = trocarDeEmpresa(empresa, redirectUrl);
+    return trocaRef.current;
+  };
+
+  const trocarDeEmpresa = async (empresa, redirectUrl) => {
     try {
       // CRÍTICO: Buscar vínculo ANTES de mudar a empresa ativa
       const vinculos = await sigo.entities.UsuarioEmpresa.filter({
@@ -388,12 +399,6 @@ export default function Layout({ children, currentPageName }) {
       authData.perfil = vinculoEmpresa.perfil;
       sessionStorage.setItem("custom_auth", JSON.stringify(authData));
       sessionStorage.setItem("empresa_ativa", empresa.id);
-
-      // A pessoa abriu outra tela no meio da troca, e essa tela leu a empresa antiga: recarrega já na nova.
-      if (!naTelaRef.current) {
-        window.location.assign(redirectUrl || createPageUrl("Dashboard"));
-        return;
-      }
 
       // Atualizar estado
       setEmpresaAtiva(empresa);
