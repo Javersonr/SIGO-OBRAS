@@ -405,6 +405,7 @@ export default function Layout({ children, currentPageName }) {
       setVinculo(vinculoEmpresa);
 
       // Carregar módulos liberados da nova empresa
+      let modulos = {};
       try {
         const todasAssinaturas = await sigo.entities.Assinatura.filter({
           empresa_id: empresa.id,
@@ -420,17 +421,17 @@ export default function Layout({ children, currentPageName }) {
           if (planos.length > 0) {
             // modulos_liberados é JSONB no Supabase → vem como objeto, não string.
             // safeParseJSON aceita ambos sem lançar.
-            const modulos = safeParseJSON(planos[0].modulos_liberados, {});
-            setModulosLiberados(modulos);
+            modulos = safeParseJSON(planos[0].modulos_liberados, {});
           }
-        } else {
-          setModulosLiberados({});
         }
       } catch (error) {
         console.error("Erro ao buscar assinatura/plano da nova empresa:", error);
-        setModulosLiberados({});
       }
 
+      // Outra troca terminou enquanto isto carregava: menu e destino já são os da outra empresa.
+      if (sessionStorage.getItem("empresa_ativa") !== empresa.id) return;
+
+      setModulosLiberados(modulos);
       navigate(redirectUrl || createPageUrl("Dashboard"));
       return true;
     } catch (error) {
