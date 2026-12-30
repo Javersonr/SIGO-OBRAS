@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, ChevronsUpDown, X } from "lucide-react";
 import { sigo } from "@/api/sigoClient";
 import EntityCombobox from "@/components/shared/EntityCombobox";
