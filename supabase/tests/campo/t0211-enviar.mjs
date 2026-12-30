@@ -54,6 +54,7 @@ const ESCADA = "Escada de extensão";
 const VENCEU = { resposta: "quebrada", texto: "Venceu" };
 const PRECISA = { resposta: "manutencao", texto: "Costura solta" };
 const FALTA = { resposta: "falta", faltam: 1 };
+const SOLTA = { resposta: "quebrada", texto: "Fivela solta" };
 const ESCRITA = [{ nome: "Vara de manobra" }]; // quando não importa o que vai
 
 /** A frase inteira, como a tela mostra. */
@@ -90,6 +91,8 @@ const situacoes = (envio) => envio.itens.map((i) => [i.situacao, i.boas, i.sem_c
 
 const irregular = () => rpc(db, c.ver, "cam_irregular", [c.e1]);
 const abertas = async () => (await irregular()).ferramentas;
+const oQueFicou = async () => (await abertas()).map((x) => [x.ferramenta, x.tipo, x.texto]);
+const resolver = (id, como) => rpc(db, c.sst, "cam_ferramenta_resolver", [id, como, null]);
 
 // ─── O campo ────────────────────────────────────────────────────────────────
 const respostas = (doNome) =>
@@ -134,7 +137,7 @@ const consertar = (id) =>
 // ─── Mandar ─────────────────────────────────────────────────────────────────
 
 test("laboratório: o envio sai com número, e o nome, o caminhão e o fornecedor vêm do cadastro", async () => {
-  const p = await vistoriar({ Cones: VENCEU, [CINTO]: PRECISA });
+  const p = await vistoriar({ Cones: VENCEU, [CINTO]: PRECISA }, { inicio: haDias(1) });
   const id = novoId();
   const envio = await envia(
     [
@@ -410,7 +413,7 @@ test("várias iguais: a que precisa de manutenção vai, mesmo que falte outra, 
   assert.deepEqual(await vistoriar({ Cones: "boa" }, agoraMesmo()), {});
 });
 
-test("a falta dita antes do envio não segura a ferramenta quando foram todas, nem quando a equipe disse outra coisa depois", async () => {
+test("a falta dita antes do envio: quando foram todas, sai da lista; quando foi só uma parte, continua", async () => {
   // foram as 20: não faltava nenhuma
   await vistoriar({ Cones: PRECISA }, { inicio: haDias(3) });
   let p = await vistoriar({ Cones: { resposta: "falta", faltam: 3 } }, { inicio: haDias(2) });
@@ -418,12 +421,25 @@ test("a falta dita antes do envio não segura a ferramenta quando foram todas, n
   await volta(envio.id, [{ id: envio.itens[0].id, fora: 20, boas: 20 }]);
   assert.deepEqual(await abertas(), []);
 
-  // a falta já não estava na lista quando ela saiu: o que valia era o "precisa de manutenção" de depois
+  // a equipe diz uma coisa por vez: sumiu um cinto, o outro precisava de conserto, e foi só ele
   await vistoriar({ [CINTO]: FALTA }, { inicio: haDias(2) });
   p = await vistoriar({ [CINTO]: PRECISA }, { inicio: haDias(1) });
   envio = await envia([{ pendencia_id: p[CINTO] }], { tipo: "conserto" });
   await volta(envio.id, [{ id: envio.itens[0].id, fora: 1, boas: 1 }]);
-  assert.deepEqual(await abertas(), []);
+  assert.deepEqual(await oQueFicou(), [[CINTO, "falta", null]]);
+});
+
+test("a equipe disse dois defeitos, e foi só uma: o outro continua na lista, e é ele que aparece", async () => {
+  await vistoriar({ [CINTO]: VENCEU }, { inicio: haDias(4) });
+  const p = await vistoriar({ [CINTO]: SOLTA }, { inicio: haDias(3) });
+  const cinto = [{ pendencia_id: p[CINTO] }]; // vai um dos 2
+  const um = await envia(cinto);
+  await volta(um.id, [{ id: um.itens[0].id, fora: 1, boas: 1 }]);
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Venceu"]]);
+  // foi mais uma: são duas boas para dois defeitos
+  const dois = await envia(cinto);
+  await volta(dois.id, [{ id: dois.itens[0].id, fora: 1, boas: 1 }]);
+  assert.deepEqual(await oQueFicou(), []);
 });
 
 test("foram todas, e a equipe ainda viu o defeito antes de elas saírem: voltaram boas, saem da lista", async () => {
@@ -463,8 +479,6 @@ test("foram todas, e a equipe ainda viu o defeito antes de elas saírem: voltara
   ]);
 });
 
-const SOLTA = { resposta: "quebrada", texto: "Fivela solta" };
-const oQueFicou = async () => (await abertas()).map((x) => [x.ferramenta, x.tipo, x.texto]);
 test("foram todas, voltaram boas, e a equipe viu defeito do dia da volta em diante: continua na lista", async () => {
   const p = await vistoriar({ [CINTO]: VENCEU, [ESCADA]: VENCEU }, { inicio: haDias(3) });
   const envio = await envia(
@@ -517,9 +531,67 @@ test("a lista do caminhão diminuiu com uma fora: o defeito dito da que ficou co
   assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Fivela solta"]]);
 });
 
-test("a saída e a volta registradas depois: conta o que a equipe disse depois do dia da volta", async () => {
+test("a saída e a volta registradas depois: o defeito repetido segura do dia da volta em diante", async () => {
+  const ruins = { [CINTO]: VENCEU, [ESCADA]: VENCEU, Cones: VENCEU };
+  const p = await vistoriar(ruins, { inicio: haDias(6) });
+  await vistoriar(ruins, { inicio: haDias(2) });
+  // só hoje o escritório registra que saíram todas há cinco dias
+  const envio = await envia(
+    [
+      { pendencia_id: p[CINTO], quantidade: 2 },
+      { pendencia_id: p[ESCADA], quantidade: 2 },
+      { pendencia_id: p.Cones, quantidade: 20 },
+    ],
+    { saiu_em: dia(-5) }
+  );
+  const [cinto, escada, cones] = envio.itens;
+  // há dois dias o cinto já tinha voltado, a escada estava voltando, e os cones ainda não tinham ido
+  await volta(envio.id, [{ id: cinto.id, fora: 2, boas: 2 }], { dia: dia(-3) });
+  await volta(envio.id, [{ id: escada.id, fora: 2, boas: 2 }], { dia: dia(-2) });
+  await volta(envio.id, [{ id: cones.id, fora: 20, boas: 20 }]);
+  assert.deepEqual(await oQueFicou(), [
+    [CINTO, "quebrada", "Venceu"],
+    [ESCADA, "quebrada", "Venceu"],
+  ]);
+});
+
+test("a saída registrada dias depois: o defeito que a equipe viu depois de ela sair é da que ficou", async () => {
+  const p = await vistoriar({ [CINTO]: VENCEU, Cones: VENCEU }, { inicio: haDias(6) });
+  await vistoriar({ [CINTO]: SOLTA, Cones: PRECISA }, { inicio: haDias(2) });
+  await vistoriar({ Cones: { resposta: "falta", faltam: 3 } }, { inicio: haDias(1) });
+  // saiu uma de cada há cinco dias
+  const envio = await envia([{ pendencia_id: p[CINTO] }, { pendencia_id: p.Cones }], {
+    saiu_em: dia(-5),
+  });
+  // o envio mostra o defeito; a falta dita antes do registro pode ser a da própria ferramenta
+  assert.deepEqual(
+    envio.itens.map((i) => i.depois.texto),
+    ["Fivela solta", "Costura solta"]
+  );
+  await volta(
+    envio.id,
+    envio.itens.map((i) => ({ id: i.id, fora: 1, boas: 1 }))
+  );
+  assert.deepEqual(await oQueFicou(), [
+    [CINTO, "quebrada", "Fivela solta"],
+    ["Cones", "manutencao", "Costura solta"],
+  ]);
+});
+
+test("envio cancelado e refeito com o mesmo dia de saída: o defeito dito da que ficou continua na lista", async () => {
+  const p = await vistoriar({ [CINTO]: VENCEU }, { inicio: haDias(6) });
+  const cinto = [{ pendencia_id: p[CINTO] }]; // vai um dos 2
+  const engano = await envia(cinto, { saiu_em: dia(-5) });
+  await registradoHa(engano, 5);
+  await vistoriar({ [CINTO]: SOLTA }, { inicio: haDias(2) });
+  await cancela(engano.id);
+  const envio = await envia(cinto, { saiu_em: dia(-5) });
+  await volta(envio.id, [{ id: envio.itens[0].id, fora: 1, boas: 1 }]);
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Fivela solta"]]);
+});
+
+test("foram todas, e a equipe as viu ruins antes do dia da volta: defeito novo, ou que veio depois do ainda não voltou, segura", async () => {
   const p = await vistoriar({ [CINTO]: VENCEU, [ESCADA]: VENCEU }, { inicio: haDias(6) });
-  await vistoriar({ [CINTO]: SOLTA, [ESCADA]: SOLTA }, { inicio: haDias(1) });
   const envio = await envia(
     [
       { pendencia_id: p[CINTO], quantidade: 2 },
@@ -527,33 +599,56 @@ test("a saída e a volta registradas depois: conta o que a equipe disse depois d
     ],
     { saiu_em: dia(-5) }
   );
-  const [cinto, escada] = envio.itens;
-  // o cinto já tinha voltado quando a equipe viu a fivela; a escada voltou hoje, com o que ela viu ontem arrumado
-  await volta(envio.id, [{ id: cinto.id, fora: 2, boas: 2 }], { dia: dia(-2) });
-  await volta(envio.id, [{ id: escada.id, fora: 2, boas: 2 }]);
-  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Fivela solta"]]);
+  await registradoHa(envio, 5);
+  await vistoriar({ [ESCADA]: "na_manutencao" }, { inicio: haDias(3) });
+  await vistoriar({ [CINTO]: SOLTA, [ESCADA]: VENCEU }, { inicio: haDias(1) });
+  // o escritório só registra hoje, com o dia de hoje, que já vem na tela
+  await volta(
+    envio.id,
+    envio.itens.map((i) => ({ id: i.id, fora: 2, boas: 2 }))
+  );
+  assert.deepEqual(await oQueFicou(), [
+    [CINTO, "quebrada", "Fivela solta"],
+    [ESCADA, "quebrada", "Venceu"],
+  ]);
 });
 
-test("voltou sem conserto, foi de novo e voltou boa: se ficou na lista por outro aviso, o BOM fecha", async () => {
-  const p = await vistoriar({ Cones: VENCEU }, { inicio: haDias(6) });
-  const cones = [{ pendencia_id: p.Cones, quantidade: 2 }];
-  const um = await envia(cones, { saiu_em: dia(-5) });
+test("voltou sem conserto, e foram todas de novo e voltaram boas: o BOM fecha outra vez", async () => {
+  const p = await vistoriar({ [CINTO]: VENCEU }, { inicio: haDias(6) });
+  const cintos = [{ pendencia_id: p[CINTO], quantidade: 2 }]; // os 2 do caminhão
+  const um = await envia(cintos, { saiu_em: dia(-5) });
   await registradoHa(um, 5);
-  await volta(um.id, [{ id: um.itens[0].id, fora: 2, sem_conserto: 2 }], { dia: dia(-4) });
-  await vistoriar({ Cones: "boa" }, { inicio: haDias(3) }); // o último envio voltou sem conserto
-  assert.deepEqual(await oQueFicou(), [["Cones", "quebrada", "Venceu"]]);
+  await volta(um.id, [{ id: um.itens[0].id, fora: 2, boas: 1, sem_conserto: 1 }], { dia: dia(-4) });
+  await vistoriar({ [CINTO]: "boa" }, { inicio: haDias(3) }); // quem só olha não vê o que o laboratório viu
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Venceu"]]);
 
-  // um envio cancelado no meio não conta: continua valendo o que voltou sem conserto
-  await cancela((await envia(cones)).id);
-  await vistoriar({ Cones: "boa" }, { inicio: haDias(2) });
-  assert.deepEqual(await oQueFicou(), [["Cones", "quebrada", "Venceu"]]);
+  // um envio cancelado no meio não conta
+  await cancela((await envia(cintos)).id);
+  await vistoriar({ [CINTO]: "boa" }, { inicio: haDias(2) });
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Venceu"]]);
 
-  const dois = await envia(cones, { tipo: "conserto", saiu_em: dia(-2) });
+  const dois = await envia(cintos, { tipo: "conserto", saiu_em: dia(-2) });
   await registradoHa(dois, 2);
-  await vistoriar({ Cones: { resposta: "falta", faltam: 3 } }, { inicio: haDias(1) });
-  await volta(dois.id, [{ id: dois.itens[0].id, fora: 2, boas: 2 }]);
-  assert.deepEqual(await oQueFicou(), [["Cones", "falta", null]]);
-  await vistoriar({ Cones: "boa" }, agoraMesmo());
+  // voltaram, e no mesmo dia a equipe viu outra coisa
+  await vistoriar({ [CINTO]: SOLTA }, { inicio: haDias(1) });
+  await volta(dois.id, [{ id: dois.itens[0].id, fora: 2, boas: 2 }], { dia: dia(-1) });
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Fivela solta"]]);
+  await vistoriar({ [CINTO]: "boa" }, agoraMesmo());
+  assert.deepEqual(await oQueFicou(), []);
+});
+
+test("duas voltaram sem conserto e só uma foi de novo: continua na lista até o Resolver, e nem o BOM a tira", async () => {
+  const p = await vistoriar({ Cones: VENCEU }, { inicio: haDias(6) });
+  const um = await envia([{ pendencia_id: p.Cones, quantidade: 3 }], { saiu_em: dia(-5) });
+  await registradoHa(um, 5);
+  await volta(um.id, [{ id: um.itens[0].id, fora: 3, boas: 1, sem_conserto: 2 }], { dia: dia(-4) });
+  const dois = await envia([{ pendencia_id: p.Cones }], { tipo: "conserto", saiu_em: dia(-3) });
+  await registradoHa(dois, 3);
+  await volta(dois.id, [{ id: dois.itens[0].id, fora: 1, boas: 1 }], { dia: dia(-2) });
+  assert.deepEqual(await oQueFicou(), [["Cones", "quebrada", "Venceu"]]);
+  await vistoriar({ Cones: "boa" }, { inicio: haDias(1) });
+  assert.deepEqual(await oQueFicou(), [["Cones", "quebrada", "Venceu"]]);
+  await resolver(p.Cones, "chegou_outra");
   assert.deepEqual(await oQueFicou(), []);
 });
 
@@ -887,7 +982,7 @@ test("com a ferramenta fora, o BOM da vistoria não fecha nada: quem encerra o e
   assert.deepEqual(await vistoriar({ [CINTO]: "boa" }), { [CINTO]: p[CINTO] });
 });
 
-test("a que voltou sem conserto fica na lista até o escritório resolver ou outro envio voltar bom", async () => {
+test("a que voltou sem conserto fica na lista até o escritório resolver, ou até irem todas de novo e voltarem boas", async () => {
   const p = await vistoriar({ Cones: VENCEU, [CINTO]: VENCEU }, { inicio: haDias(1) });
   const envio = await envia([
     { pendencia_id: p.Cones, quantidade: 2 },
@@ -906,7 +1001,7 @@ test("a que voltou sem conserto fica na lista até o escritório resolver ou out
   await vistoriar({ Cones: "boa", [CINTO]: "boa" }, agoraMesmo());
   assert.deepEqual(await naLista(), [CINTO, "Cones"]);
 
-  await rpc(db, c.sst, "cam_ferramenta_resolver", [p.Cones, "chegou_outra", null]);
+  await resolver(p.Cones, "chegou_outra");
   assert.deepEqual(await naLista(), [CINTO]);
   const outro = await envia([{ pendencia_id: p[CINTO], quantidade: 2 }], { tipo: "conserto" });
   await volta(outro.id, [{ id: outro.itens[0].id, fora: 2, boas: 2 }]);
@@ -1096,7 +1191,7 @@ test("aviso das 17h10: a que está fora conta como manutenção, e a que voltou 
 // ─── Chegou ─────────────────────────────────────────────────────────────────
 
 test("volta em duas vezes: soma, e a última tira a ferramenta da lista dizendo de onde voltou", async () => {
-  const p = await vistoriar({ Cones: VENCEU });
+  const p = await vistoriar({ Cones: VENCEU }, { inicio: haDias(5) });
   const envio = await envia([{ pendencia_id: p.Cones, quantidade: 3 }, ...ESCRITA], {
     saiu_em: dia(-5),
   });
@@ -1162,6 +1257,9 @@ test("o que volta sem conserto continua na lista, e pode ir para outro lugar", a
   const outro = await envia([{ pendencia_id: p.Cones }], { tipo: "conserto" });
   assert.deepEqual(await noCelular(), { Cones: ["manutencao", 1] });
   await volta(outro.id, [{ id: outro.itens[0].id, fora: 1, boas: 1 }]);
+  // são 20 no caminhão, e o sistema não sabe se é a mesma que foi: quem a tira da lista é o escritório
+  assert.deepEqual(await noCelular(), { Cones: ["quebrada", null] });
+  await resolver(p.Cones, "consertou");
   assert.deepEqual(await abertas(), []);
   assert.deepEqual(situacoes((await lista()).envios[1]), [["sem_conserto", 2, 1, 0]]);
 });
@@ -1649,11 +1747,8 @@ test("a _cam_receber_vistoria daqui é a da 0210, linha por linha, fora o que mu
       "when v_de = 'caminhao' then f.quantidade else f.quantidade_eletricista end;",
       "elsif v_resp = 'falta' and public._cam_pendencia_fora(v_pend) >= greatest(v_quantas, 1) then",
       "v_resp := 'na_manutencao';   -- saíram todas: falta porque está com o fornecedor",
-      "-- o último envio dela decide: com alguma fora, ou se voltou sem conserto, só o escritório fecha",
-      "and coalesce((select public._cam_manutencao_situacao(z)",
-      "from public.cam_manutencao_item z join public.cam_manutencao m on m.id = z.manutencao_id",
-      "where z.pendencia_id = p.id and m.cancelado_em is null",
-      "order by m.em desc limit 1), 'voltou') = 'voltou'",
+      "-- com alguma fora, ou sem conserto, só o escritório fecha",
+      "and public._cam_pendencia_fora(p.id) is null and not public._cam_manutencao_reprovada(p.id)",
       "values (p_envio.id, f.id, p_envio.empresa_id, coalesce(public._cam_texto(i ->> 'nome', 60), f.nome), v_quantas,",
     ]
   );

@@ -278,17 +278,6 @@ test("várias iguais: uma precisa de manutenção e depois outra aparece ruim: a
   assert.deepEqual(await resolvidas(), [["Cones", "manutencao", "conferida", "João Motorista"]]);
 });
 
-test("a lista das pendências é a mesma aqui e na 0211, que só acrescenta o que sabe dos envios", () => {
-  const [daqui, deLa] = [MANUTENCAO, ENVIO].map((arquivo) => funcao(arquivo, "_cam_pendencias"));
-  // a que está fora, e o "precisa de manutenção" de antes de um envio que voltou todo bom
-  const fora = /\n +or public\._cam_pendencia_fora\(p\.id\) > 0 then 'manutencao'/;
-  const arrumada =
-    / and not exists \(\n +select 1 from public\.cam_manutencao_item k .+\n.+\)\)\n +over \(\)/;
-  assert.match(deLa, fora);
-  assert.match(deLa, arrumada);
-  assert.equal(deLa.replace(fora, " then 'manutencao'").replace(arrumada, ") over ()"), daqui);
-});
-
 test("várias iguais: sem ninguém ter dito manutenção, vale o que foi dito por último", async () => {
   // "ainda não voltou" sozinho não segura o tipo: a que voltou do envio sem conserto tem de voltar a ser o que era
   for (const [dias, resposta, esperado] of [
@@ -409,6 +398,35 @@ test("as do eletricista: a lista é a de todos os eletricistas da empresa", asyn
   assert.deepEqual(await fora("eletricista"), ["joao", "novato", "carlos"]);
   await db.query("update funcionario set ativo = false where id = $1", [c.ana]);
   assert.deepEqual(await fora("eletricista"), []);
+});
+
+test("sem nenhum envio, a lista das pendências é a mesma aqui e na 0211, que a refaz", async () => {
+  const daqui = "_cam_pendencias_da_0210";
+  await db.exec(
+    funcao(MANUTENCAO, "_cam_pendencias").replace("public._cam_pendencias(", `public.${daqui}(`)
+  );
+  // as histórias de todos os testes acima, cada um na sua empresa; e também as que já tinham fechado
+  await db.exec(
+    "begin; set local session_replication_role = replica; delete from public.cam_pendencia_baixa"
+  );
+  try {
+    assert.equal((await um(db, "select count(*)::int as n from public.cam_manutencao")).n, 0);
+    const lista = (nome) =>
+      todos(
+        db,
+        `select x.* from public.empresa e cross join lateral public.${nome}(e.id) x order by x.id`
+      );
+    const antes = await lista(daqui);
+    assert.ok(antes.length >= 15, String(antes.length));
+    assert.deepEqual([...new Set(antes.map((x) => x.tipo))].sort(), [
+      "falta",
+      "manutencao",
+      "quebrada",
+    ]);
+    assert.deepEqual(await lista("_cam_pendencias"), antes);
+  } finally {
+    await db.exec(`rollback; drop function public.${daqui}(uuid)`);
+  }
 });
 
 test("rodar de novo não muda nada: nem a lista, nem a regra da coluna, nem quem chama cada função", async () => {

@@ -454,13 +454,15 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
   chega ao celular com `fora`: quantas ainda não voltaram. A mesma ferramenta não vai em dois envios abertos.
 - **Voltou:** em uma ou em várias vezes, quantas boas e quantas sem conserto. Todas boas: a pendência fecha como
   `consertou`, com o fornecedor e o número do envio. Alguma sem conserto: continua na lista e pode ir de novo.
-- **Quem encerra o envio é o escritório,** em Chegou ou em Cancelar. Com alguma fora, ou se o último envio dela voltou sem
-  conserto, o BOM da vistoria fica gravado e não fecha a pendência: quem só olha não vê o que o laboratório viu.
-- **O que a equipe avisa não some.** O que ela disse depois do envio aparece nele (`depois` e `boa_em`). Voltaram todas
-  boas, mas ela avisou das que ficaram: a pendência continua aberta e volta para Irregular. Conta como aviso delas a falta
-  dita depois do envio; o defeito dito depois do envio, se ficou alguma no caminhão, se já tinha voltado alguma ou se foi
-  no dia da volta; a falta que estava na lista quando as outras saíram; e tudo o que foi dito depois do dia da volta. Na
-  dúvida, fica na lista: o BOM seguinte ou o Resolver tira.
+- **Quem encerra o envio é o escritório,** em Chegou ou em Cancelar. Com alguma fora, ou com alguma que voltou sem
+  conserto, o BOM da vistoria fica gravado e não fecha a pendência: quem só olha não vê o que o laboratório viu. A que
+  voltou sem conserto sai da lista pelo Resolver, ou quando vão todas de novo e voltam boas.
+- **O que a equipe avisa não some.** O que ela disse depois de a ferramenta sair aparece no envio (`depois` e `boa_em`).
+  Cada aviso está arrumado ou não (`_cam_manutencao_avisos`), e a pendência só fecha na volta se não sobrar nenhum por
+  arrumar. O envio que voltou todo bom arruma o que foi dito até ela sair: se foram todas, tudo; se foi uma parte, um
+  defeito por ferramenta que foi, do último para trás, e nunca a falta. Só o mesmo defeito repetido antes do dia da volta
+  não segura, quando foram todas, voltaram de uma vez e ninguém disse que elas não estavam lá. Na dúvida, fica na lista: o
+  BOM seguinte ou o Resolver tira.
 - **A lista da oficina não decide nada.** Parar, liberar e registrar o conserto continuam em cada defeito, e o envio só
   fecha quando o caminhão volta.
 - **Cancelar** pede o motivo e só vale enquanto nada voltou. Envio não se apaga. O laudo novo, a nota ou a lista

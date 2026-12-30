@@ -168,33 +168,81 @@ returns integer language sql stable security definer set search_path = public as
    where i.pendencia_id = p_pendencia_id and public._cam_manutencao_situacao(i) = 'fora';
 $$;
 
--- A da 0210, com duas diferenças: a que está fora é "manutencao"; e o "precisa de manutenção" dito antes de um envio que
--- voltou todo bom não conta mais, porque já foi arrumado. O que a pessoa disse e a foto continuam os da última vistoria
--- que a encontrou ruim.
+-- O que a equipe disse da ferramenta desde que ela entrou na lista, e se já foi arrumado. Quem arruma é o envio que voltou
+-- todo bom: defeito, e não falta; só o que foi dito até a ferramenta sair; e no máximo um defeito por ferramenta que foi,
+-- do último para trás, porque a equipe diz uma coisa por vez e pode haver outra ruim no caminhão. Quando foram todas,
+-- arruma tudo o que foi dito antes. O escritório pode registrar a saída dias depois: por isso o dia em que ela saiu também
+-- conta. A falta dita entre a saída e o registro é a da própria ferramenta.
+-- Recebe todas de uma vez: perguntar uma por uma, com muita vistoria, deixava a lista várias vezes mais lenta.
+create or replace function public._cam_manutencao_avisos(p_pendencias uuid[])
+returns table (pendencia_id uuid, resposta text, faltam integer, texto text, quantidade integer, por text,
+  quando timestamptz, dia date, vistoria_id uuid, o_que text, arrumado boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, x.* from unnest(p_pendencias) p(id) cross join lateral (
+    with a as (
+      select i.resposta, i.faltam, i.texto, coalesce(i.quantidade, 1) as quantidade, v.feito_por_nome as por, q.quando,
+             (q.quando at time zone 'America/Sao_Paulo')::date as dia, v.id as vistoria_id,
+             coalesce(lower(i.texto), i.resposta) as o_que
+        from public.cam_vistoria_item i join public.cam_vistoria v on v.id = i.vistoria_id
+       cross join lateral (select coalesce(v.fim, v.inicio) as quando) q
+       where i.pendencia_id = p.id
+    ), e as (
+      select k.id, m.em, m.saiu_em, public._cam_dia(k.volta_em) as voltou,
+             k.quantidade >= (select max(a.quantidade) from a) as todas,
+             sum(k.quantidade) over (order by m.em, m.numero) as ate_aqui   -- com as dos envios de antes
+        from public.cam_manutencao_item k join public.cam_manutencao m on m.id = k.manutencao_id
+       where k.pendencia_id = p.id and k.boas = k.quantidade and m.cancelado_em is null
+    ), d as (   -- os defeitos diferentes que a equipe disse até cada envio sair, do último para trás
+      select e.id, a.o_que, count(*) over (partition by e.id order by max(a.quando) desc) as lugar
+        from e join a on a.resposta in ('quebrada','manutencao') and a.quando <= e.em and a.dia <= e.saiu_em
+       group by e.id, a.o_que
+    )
+    select a.*, exists (
+             select 1 from e
+              where a.quando <= e.em and (a.dia <= e.saiu_em or a.resposta = 'falta') and a.dia <= e.voltou
+                and (e.todas or a.resposta <> 'falta' and exists (
+                  select 1 from d where d.id = e.id and d.o_que = a.o_que and d.lugar <= e.ate_aqui)))
+      from a) x;
+$$;
+
+-- Voltou sem conserto, ou reprovada, e ninguém resolveu. Quem só olha não vê o que o laboratório viu, e o banco não sabe
+-- qual das iguais foi de novo: só deixa de contar quando, depois, foram todas.
+create or replace function public._cam_manutencao_reprovada(p_pendencia_id uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.cam_manutencao_item k join public.cam_manutencao m on m.id = k.manutencao_id
+     where k.pendencia_id = p_pendencia_id and k.sem_conserto > 0 and not exists (
+       select 1 from public.cam_manutencao_item z join public.cam_manutencao n on n.id = z.manutencao_id
+        where z.pendencia_id = p_pendencia_id and n.cancelado_em is null and (n.em, n.numero) > (m.em, m.numero)
+          and z.quantidade >= (select max(coalesce(y.quantidade, 1)) from public.cam_vistoria_item y
+                                where y.pendencia_id = p_pendencia_id)));
+$$;
+
+-- A da 0210, com duas diferenças: a que está fora é "manutencao"; e o que já foi arrumado só aparece quando não há outra
+-- coisa. O que a pessoa disse e a foto continuam os da última vistoria que a encontrou ruim.
 create or replace function public._cam_pendencias(p_empresa_id uuid)
 returns table (id uuid, caminhao_id uuid, funcionario_id uuid, de text, ferramenta_id uuid, ferramenta text, foto_ref text,
   tipo text, faltam integer, texto text, por text, em timestamptz, visto_em timestamptz, vistoria_id uuid)
 language sql stable security definer set search_path = public as $$
   select p.id, p.caminhao_id, p.funcionario_id, p.de, f.id, f.nome, f.foto_ref,
          case when u.resposta = 'na_manutencao' or (u.quantidade > 1 and u.pediu_manutencao)
-                or public._cam_pendencia_fora(p.id) > 0 then 'manutencao'
+                or exists (select 1 from public.cam_manutencao_item k
+                            where k.pendencia_id = p.id and public._cam_manutencao_situacao(k) = 'fora') then 'manutencao'
               else u.resposta end, u.faltam,
          case when u.quantidade > 1 and u.pediu_manutencao then coalesce(u.texto, u.da_manutencao) else u.texto end,
          u.feito_por_nome, p.em, u.quando, u.vistoria_id
     from public.cam_pendencia p join public.cam_ferramenta f on f.id = p.ferramenta_id
     left join public.cam_ferramenta_caminhao x on x.ferramenta_id = f.id and x.caminhao_id = p.caminhao_id
-   cross join lateral (
-     select i.resposta, i.faltam, i.texto, i.quantidade, v.feito_por_nome,
-            max(coalesce(v.fim, v.inicio)) over () as quando,
-            bool_or(i.resposta = 'manutencao' and not exists (
-              select 1 from public.cam_manutencao_item k join public.cam_manutencao m on m.id = k.manutencao_id
-               where k.pendencia_id = p.id and k.boas = k.quantidade and m.em > coalesce(v.fim, v.inicio)))
-              over () as pediu_manutencao, v.id as vistoria_id,
-            first_value(i.texto) over (order by i.resposta = 'manutencao' desc, coalesce(v.fim, v.inicio) desc)
-              as da_manutencao
-       from public.cam_vistoria_item i join public.cam_vistoria v on v.id = i.vistoria_id
-      where i.pendencia_id = p.id
-      order by i.resposta = 'na_manutencao', coalesce(v.fim, v.inicio) desc limit 1) u
+    join (
+     select distinct on (a.pendencia_id) a.pendencia_id, a.resposta, a.faltam, a.texto, a.quantidade,
+            a.por as feito_por_nome, a.vistoria_id, max(a.quando) over (partition by a.pendencia_id) as quando,
+            bool_or(a.resposta = 'manutencao' and not a.arrumado) over (partition by a.pendencia_id) as pediu_manutencao,
+            first_value(a.texto) over (partition by a.pendencia_id
+              order by a.resposta = 'manutencao' and not a.arrumado desc, a.quando desc) as da_manutencao
+       from public._cam_manutencao_avisos(array(
+              select z.id from public.cam_pendencia z where z.empresa_id = p_empresa_id
+                 and not exists (select 1 from public.cam_pendencia_baixa b where b.pendencia_id = z.id))) a
+      order by a.pendencia_id, a.resposta = 'na_manutencao', a.arrumado, a.quando desc) u on u.pendencia_id = p.id
    where p.empresa_id = p_empresa_id and f.ativo
      and case p.de when 'caminhao' then f.caminhao and coalesce(x.quantidade, 1) > 0 else f.eletricista end
      and not exists (select 1 from public.cam_pendencia_baixa b where b.pendencia_id = p.id);
@@ -269,8 +317,8 @@ $$;
 -- do envio (a página velha, ou a nova sem sinal) só tem BOM, FALTA e RUIM para dizer:
 --   * BOM, com alguma fora, não fecha a pendência: é das que ficaram no caminhão, e quem encerra o envio é o
 --     escritório. A resposta fica gravada como veio;
---   * BOM da que voltou sem conserto, ou reprovada, também não fecha: a tela disse que ela fica na lista até alguém
---     resolver, e quem só olha não vê o que o laboratório viu. Se foi de novo e voltou boa, o BOM volta a fechar;
+--   * BOM, quando alguma voltou sem conserto ou reprovada, também não fecha: a tela disse que ela fica na lista até
+--     alguém resolver. Se foram todas de novo e voltaram boas, o BOM volta a fechar;
 --   * FALTA, quando saíram todas, é gravada como "ainda não voltou": não é notícia, e o que foi dito antes continua.
 --     Com só uma parte fora, fica como veio: não dá para saber se quem respondeu contou as que saíram.
 -- É aqui, e não na 0210, porque só esta migração sabe quantas estão fora.
@@ -351,11 +399,8 @@ begin
           from public.cam_pendencia p
          where p.id = public._cam_pendencia_achar(f.id, v_de, v_caminhao, v_por.id, v_quando) and p.em < v_quando
            and not exists (select 1 from public.cam_pendencia_baixa b where b.pendencia_id = p.id)
-           -- o último envio dela decide: com alguma fora, ou se voltou sem conserto, só o escritório fecha
-           and coalesce((select public._cam_manutencao_situacao(z)
-                           from public.cam_manutencao_item z join public.cam_manutencao m on m.id = z.manutencao_id
-                          where z.pendencia_id = p.id and m.cancelado_em is null
-                          order by m.em desc limit 1), 'voltou') = 'voltou'
+           -- com alguma fora, ou sem conserto, só o escritório fecha
+           and public._cam_pendencia_fora(p.id) is null and not public._cam_manutencao_reprovada(p.id)
            -- ficou ruim de novo numa vistoria mais nova, que chegou antes desta
            and not exists (select 1 from public.cam_vistoria_item y join public.cam_vistoria x on x.id = y.vistoria_id
                             where y.pendencia_id = p.id and coalesce(x.fim, x.inicio) > v_quando);
@@ -378,7 +423,8 @@ $$;
 -- ----------------------------------------------------------------------------
 -- O envio inteiro, para a tela e para o papel. Em cada ferramenta da vistoria vai o que a equipe disse dela em vistoria
 -- mais nova que o envio: "depois" é o ruim mais novo (falta, defeito ou precisa de manutenção; "ainda não voltou" não
--- conta) e "boa_em", a hora do BOM mais novo. Nas outras linhas, os dois nulos.
+-- conta) e "boa_em", a hora do BOM mais novo. Se a saída foi registrada dias depois, o defeito dito nesses dias também é
+-- de depois. Nas outras linhas, os dois nulos.
 create or replace function public._cam_manutencao_json(p_id uuid)
 returns jsonb language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
@@ -397,8 +443,9 @@ returns jsonb language sql stable security definer set search_path = public as $
                        'depois', (select jsonb_build_object('tipo', y.resposta, 'faltam', y.faltam, 'texto', y.texto,
                                            'por', x.feito_por_nome, 'em', coalesce(x.fim, x.inicio))
                                     from public.cam_vistoria_item y join public.cam_vistoria x on x.id = y.vistoria_id
-                                   where y.pendencia_id = i.pendencia_id and coalesce(x.fim, x.inicio) > m.em
-                                     and y.resposta in ('falta','quebrada','manutencao')
+                                   where y.pendencia_id = i.pendencia_id and y.resposta in ('falta','quebrada','manutencao')
+                                     and (coalesce(x.fim, x.inicio) > m.em or (y.resposta <> 'falta'
+                                       and public._cam_dia(coalesce(x.fim, x.inicio)) > m.saiu_em))
                                    order by coalesce(x.fim, x.inicio) desc limit 1),
                        -- o BOM não aponta para a pendência: casa pela ferramenta e pelo dono, como a vistoria faz
                        'boa_em', (select max(coalesce(x.fim, x.inicio))
@@ -683,28 +730,24 @@ begin
            volta_em = case when v_dia = public._cam_hoje() then now()
                            else (v_dia + time '12:00') at time zone 'America/Sao_Paulo' end
      where x.id = i.id returning * into i;
-    -- Voltaram todas boas: a ferramenta sai da lista. Menos quando a equipe avisou das que ficaram no caminhão: essa
-    -- continua aberta e volta para Irregular. Conta como aviso delas:
-    --   * a falta dita depois do envio;
-    --   * o defeito dito depois do envio, se ficou alguma no caminhão, se já tinha voltado alguma ou se foi no dia da
-    --     volta. Quando foram todas e voltaram de uma vez, o defeito dito nos dias de antes é o mesmo que já foi arrumado:
-    --     elas ainda não tinham saído;
-    --   * a falta dita antes do envio, se foi a última coisa que a equipe disse e se ficou alguma: é das outras;
-    --   * o que foi dito depois do dia da volta, sempre: a saída também pode ter sido registrada depois.
-    -- É pelo dia, porque a hora é a de quando o escritório registra. Quantas o caminhão tem é a maior conta que a equipe
-    -- viu: a lista pode ter mudado com elas fora. Só a linha que volta decide; escrever nela, não.
+    -- Voltaram todas boas: a ferramenta sai da lista, se não ficou reprovada nem aviso sem arrumar. Na dúvida, continua,
+    -- e sai com o BOM da equipe ou com o Resolver. Um aviso de depois do envio não segura: o mesmo defeito, dito de novo
+    -- enquanto a ferramenta ainda não tinha saído. Para ser isso, foram todas, voltaram de uma vez, ele foi dito antes do
+    -- dia da volta, e ninguém tinha dito que ela não estava lá.
+    -- Quantas o caminhão tem é a maior conta que a equipe viu: a lista pode ter mudado com elas fora. Só a linha que volta
+    -- decide; escrever nela, não.
     if v_boas > 0 and i.pendencia_id is not null and i.boas = i.quantidade
+       and not public._cam_manutencao_reprovada(i.pendencia_id)
        and not exists (
-         select 1 from (
-           select y.resposta, max(coalesce(y.quantidade, 1)) over () > i.quantidade as ficou,
-                  coalesce(x.fim, x.inicio) as quando,
-                  row_number() over (order by coalesce(x.fim, x.inicio) desc) = 1 as ultima
-             from public.cam_vistoria_item y join public.cam_vistoria x on x.id = y.vistoria_id
-            where y.pendencia_id = i.pendencia_id and y.resposta in ('falta','quebrada','manutencao')) d
-          where public._cam_dia(d.quando) > v_dia
-             or case when d.quando > m.em then d.resposta = 'falta' or d.ficou or v_ja
-                                               or public._cam_dia(d.quando) = v_dia
-                     else d.resposta = 'falta' and d.ficou and d.ultima end) then
+         with d as (
+           select a.*, max(a.quantidade) over () <= i.quantidade as todas,
+                  bool_or(a.resposta in ('falta','na_manutencao') and (a.quando > m.em or a.dia > m.saiu_em))
+                    over (order by a.quando) as nao_estava
+             from public._cam_manutencao_avisos(array[i.pendencia_id]) a)
+         select 1 from d
+          where d.resposta in ('falta','quebrada','manutencao') and not d.arrumado
+            and not (d.resposta <> 'falta' and d.todas and not v_ja and d.dia < v_dia and not d.nao_estava
+                     and exists (select 1 from d z where z.o_que = d.o_que and z.arrumado))) then
       insert into public.cam_pendencia_baixa (pendencia_id, empresa_id, como, texto, por_nome, por_email)
       values (i.pendencia_id, m.empresa_id, 'consertou',
         public._cam_texto(concat_ws('. ', 'Voltou de ' || m.fornecedor || ', envio ' || m.numero, i.volta_texto)),
@@ -767,12 +810,14 @@ $$;
 -- 4. Quem executa cada função: função nova nasce aberta. As refeitas continuam como estavam.
 -- ----------------------------------------------------------------------------
 revoke all on function public._cam_manutencao_situacao(public.cam_manutencao_item),
-  public._cam_manutencao_aberta(public.cam_manutencao), public._cam_pendencia_fora(uuid), public._cam_manutencao_json(uuid),
+  public._cam_manutencao_aberta(public.cam_manutencao), public._cam_pendencia_fora(uuid),
+  public._cam_manutencao_avisos(uuid[]), public._cam_manutencao_reprovada(uuid), public._cam_manutencao_json(uuid),
   public._cam_manutencao_pegar(uuid), public.cam_manutencoes(uuid), public.cam_manutencao_enviar(uuid, jsonb),
   public.cam_manutencao_voltou(uuid, jsonb), public.cam_manutencao_cancelar(uuid, text),
   public.cam_manutencao_anexar(uuid, text, text) from public, anon, authenticated;
 grant execute on function public._cam_manutencao_situacao(public.cam_manutencao_item),
-  public._cam_manutencao_aberta(public.cam_manutencao), public._cam_pendencia_fora(uuid), public._cam_manutencao_json(uuid),
+  public._cam_manutencao_aberta(public.cam_manutencao), public._cam_pendencia_fora(uuid),
+  public._cam_manutencao_avisos(uuid[]), public._cam_manutencao_reprovada(uuid), public._cam_manutencao_json(uuid),
   public._cam_manutencao_pegar(uuid) to service_role;
 grant execute on function public.cam_manutencoes(uuid), public.cam_manutencao_enviar(uuid, jsonb),
   public.cam_manutencao_voltou(uuid, jsonb), public.cam_manutencao_cancelar(uuid, text),
