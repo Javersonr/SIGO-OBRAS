@@ -160,7 +160,8 @@ export default function Estoque() {
           100
         ),
         sigo.entities.Projeto.filter({ empresa_id: empresaAtiva.id, arquivado: false }),
-        sigo.entities.ReservaMaterial.filter({ empresa_id: empresaAtiva.id }),
+        // a mais nova primeiro: é a que a pessoa acabou de fazer
+        sigo.entities.ReservaMaterial.filter({ empresa_id: empresaAtiva.id }, "-created_at"),
         sigo.entities.NotaFiscalDevolucao.filter({ empresa_id: empresaAtiva.id }).catch(() => []),
       ]);
 
