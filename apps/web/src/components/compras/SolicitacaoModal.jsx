@@ -312,8 +312,14 @@ export default function SolicitacaoModal({
         }
         const key = item.descricao?.toLowerCase();
         if (!key) return;
-        if (itensMap[key]) {
-          itensMap[key].quantidade_original += item.quantidade;
+        const junto = itensMap[key];
+        if (junto) {
+          junto.quantidade_original += item.quantidade;
+          // a linha de uma obra pode estar sem o material, e a da outra não: sem ele a reserva não é descontada
+          if (!junto.material_id && item.material_id) {
+            junto.material_id = item.material_id;
+            junto.material_codigo = item.codigo || "";
+          }
         } else {
           const pedidoItem = todosPedidosItems.find((p) => p.descricao === item.descricao);
           itensMap[key] = {

@@ -260,14 +260,16 @@ describe("criarReserva", () => {
     });
   });
 
-  it("o que não dá para todos os projetos é dito assim, e não como falta de quantidade", async () => {
-    // a janela já vem com 0 nesse caso: nenhuma quantidade serviria
+  it("pouco material para muitos projetos: diz quanto há e o que fazer", async () => {
+    // a janela já vem com 0 nesse caso. Um metro ainda pode ser meio para cada; um poste, não
     const poste = { ...POSTE, quantidade_disponivel: 1 };
     const { recusa } = await reservar(
       { projetos: [PRACA, ESCOLA], itens: [{ saldo: poste, quantidade: 0 }] },
       { saldos: [poste] }
     );
-    expect(recusa).toBe("Só há 1 PC de Poste 9 m: não dá para os 2 projetos.");
+    expect(recusa).toBe(
+      "Só há 1 PC de Poste 9 m para os 2 projetos. Informe quanto vai para cada um ou escolha menos projetos."
+    );
   });
 
   it("a conta com casas decimais não recusa o que cabe", async () => {

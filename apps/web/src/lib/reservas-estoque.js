@@ -103,7 +103,7 @@ function motivoDaRecusa({ projetos, itens, data_necessidade }, saldosAtuais, hoj
     if (pedida <= 0)
       return quantidadePorProjeto(existe / 1000, projetos.length) > 0
         ? `Informe a quantidade de ${material}.`
-        : `${soHa}: não dá para os ${projetos.length} projetos.`;
+        : `${soHa} para os ${projetos.length} projetos. Informe quanto vai para cada um ou escolha menos projetos.`;
     if (pedida * projetos.length <= existe) continue;
     return projetos.length === 1
       ? `${soHa} para reservar.`
