@@ -18,10 +18,11 @@
 -- cancela-se, com o motivo, enquanto nada voltou.
 --
 -- O fornecedor novo entra no cadastro na hora do envio. A migração, sozinha, não muda nenhum dado que já existia.
--- São três as funções que já existiam e são refeitas aqui, inteiras: _cam_pendencias (0210) e _cam_caminhao_json
--- (0199), para o celular e as telas saberem o que está fora; e _cam_receber_vistoria (0210), porque é só aqui que se
--- sabe quantas estão fora na hora em que a vistoria chega. Reaplicou a 0196, a 0199 ou a 0210? Reaplique esta depois:
--- as duas primeiras também fecham para a tela as funções novas, e a 0210 devolve a vistoria ao que era antes do envio.
+-- São quatro as funções que já existiam e são refeitas aqui, inteiras: _cam_pendencias (0210) e _cam_caminhao_json
+-- (0199), para o celular e as telas saberem o que está fora; _cam_receber_vistoria (0210), porque é só aqui que se sabe
+-- quantas estão fora na hora em que a vistoria chega; e cam_ferramenta_resolver (0196), que não vale para a que está
+-- fora. Reaplicou a 0196, a 0199 ou a 0210? Reaplique esta depois: as duas primeiras também fecham para a tela as
+-- funções novas, e a 0210 devolve a vistoria ao que era antes do envio.
 -- ORDEM: depois da 0210 e antes do site novo. Sem ela, o site novo funciona sem os botões de enviar.
 -- Rodar de novo não muda nada.
 -- ============================================================================
@@ -172,7 +173,8 @@ $$;
 -- todo bom: defeito, e não falta; só o que foi dito até a ferramenta sair; e no máximo um defeito por ferramenta que foi,
 -- do último para trás, porque a equipe diz uma coisa por vez e pode haver outra ruim no caminhão. Quando foram todas,
 -- arruma tudo o que foi dito antes. O escritório pode registrar a saída dias depois: por isso o dia em que ela saiu também
--- conta. A falta dita entre a saída e o registro é a da própria ferramenta.
+-- conta. A falta dita entre a saída e o registro é a da própria ferramenta. O conserto não renova laudo: o que venceu só o
+-- laboratório arruma. "Venceu" é o que a tela também entende assim (destinoDe, em manutencao.js).
 -- Recebe todas de uma vez: perguntar uma por uma, com muita vistoria, deixava a lista várias vezes mais lenta.
 create or replace function public._cam_manutencao_avisos(p_pendencias uuid[])
 returns table (pendencia_id uuid, resposta text, faltam integer, texto text, quantidade integer, por text,
@@ -187,7 +189,7 @@ language sql stable security definer set search_path = public as $$
        cross join lateral (select coalesce(v.fim, v.inicio) as quando) q
        where i.pendencia_id = p.id
     ), e as (
-      select k.id, m.em, m.saiu_em, public._cam_dia(k.volta_em) as voltou,
+      select k.id, m.em, m.saiu_em, m.tipo = 'conserto' as conserto, public._cam_dia(k.volta_em) as voltou,
              k.quantidade >= (select max(a.quantidade) from a) as todas,
              sum(k.quantidade) over (order by m.em, m.numero) as ate_aqui   -- com as dos envios de antes
         from public.cam_manutencao_item k join public.cam_manutencao m on m.id = k.manutencao_id
@@ -195,18 +197,21 @@ language sql stable security definer set search_path = public as $$
     ), d as (   -- os defeitos diferentes que a equipe disse até cada envio sair, do último para trás
       select e.id, a.o_que, count(*) over (partition by e.id order by max(a.quando) desc) as lugar
         from e join a on a.resposta in ('quebrada','manutencao') and a.quando <= e.em and a.dia <= e.saiu_em
+                     and not (e.conserto and a.o_que ~ '\mvenc')
        group by e.id, a.o_que
     )
     select a.*, exists (
              select 1 from e
               where a.quando <= e.em and (a.dia <= e.saiu_em or a.resposta = 'falta') and a.dia <= e.voltou
+                and not (e.conserto and a.o_que ~ '\mvenc')
                 and (e.todas or a.resposta <> 'falta' and exists (
                   select 1 from d where d.id = e.id and d.o_que = a.o_que and d.lugar <= e.ate_aqui)))
       from a) x;
 $$;
 
 -- Voltou sem conserto, ou reprovada, e ninguém resolveu. Quem só olha não vê o que o laboratório viu, e o banco não sabe
--- qual das iguais foi de novo: só deixa de contar quando, depois, foram todas.
+-- qual das iguais foi de novo: só deixa de contar quando, depois, foram todas. A que o laboratório reprovou, só quando
+-- foram todas a um laboratório: o conserto arruma, e não aprova.
 create or replace function public._cam_manutencao_reprovada(p_pendencia_id uuid)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
@@ -214,6 +219,7 @@ returns boolean language sql stable security definer set search_path = public as
      where k.pendencia_id = p_pendencia_id and k.sem_conserto > 0 and not exists (
        select 1 from public.cam_manutencao_item z join public.cam_manutencao n on n.id = z.manutencao_id
         where z.pendencia_id = p_pendencia_id and n.cancelado_em is null and (n.em, n.numero) > (m.em, m.numero)
+          and (n.tipo = 'laboratorio' or m.tipo <> 'laboratorio')
           and z.quantidade >= (select max(coalesce(y.quantidade, 1)) from public.cam_vistoria_item y
                                 where y.pendencia_id = p_pendencia_id)));
 $$;
@@ -415,6 +421,38 @@ begin
   end if;
   perform public._cam_arquivos_receber(p_envio, 'vistoria', p_envio.id, v_caminhao);
   return v_caminhao;
+end;
+$$;
+
+-- A da 0196, com a trava da empresa e uma recusa a mais. A tela não mostra o Resolver na ferramenta que está fora, mas
+-- uma tela aberta antes do envio mostra. Resolvida ali, a que voltasse reprovada não estaria mais na lista: quem diz
+-- como ela ficou é o Chegou, ou o Cancelar.
+create or replace function public.cam_ferramenta_resolver(p_pendencia_id uuid, p_como text, p_texto text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  q public.cam_pendencia%rowtype;
+  v record;
+  v_envio integer;
+begin
+  select * into q from public.cam_pendencia where id = p_pendencia_id;
+  perform public.exigir_empresa_do_chamador(q.empresa_id, 'ferramenta');
+  perform public._cam_exigir(q.empresa_id, 'editar');
+  if p_como is null or p_como not in ('chegou_outra','consertou','apareceu','nao_precisa') then
+    raise exception 'Escolha como foi resolvido.';
+  end if;
+  perform public._cam_trava(q.empresa_id);
+  select m.numero into v_envio from public.cam_manutencao_item k join public.cam_manutencao m on m.id = k.manutencao_id
+   where k.pendencia_id = q.id and public._cam_manutencao_situacao(k) = 'fora' limit 1;
+  if found then
+    raise exception 'Esta ferramenta foi para a manutenção no envio %. Atualize a lista.', v_envio;
+  end if;
+  select * into v from public._cam_quem(q.empresa_id);
+  insert into public.cam_pendencia_baixa (pendencia_id, empresa_id, como, texto, por_nome, por_email)
+  values (q.id, q.empresa_id, p_como, public._cam_texto(p_texto), v.nome, v.email)
+  on conflict (pendencia_id) do nothing;
+  if not found then
+    raise exception 'Esta ferramenta já foi resolvida. Atualize a lista.';
+  end if;
 end;
 $$;
 

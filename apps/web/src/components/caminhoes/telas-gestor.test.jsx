@@ -889,7 +889,7 @@ describe("Irregular", () => {
       "Avisaram de novo 2 vezes",
       "Gil Gestor disse por telefone que já consertou. Quem anotou: João Motorista, hoje às 8:10.",
       "Corretiva: Oficina de fora. Decidido por Gil Gestor, hoje às 9:00.",
-      "Caminhão 1 Cones Faltam 3 Ficou na obra Há 3 dias Quem avisou: Ana da Turma, hoje às 7:20 Está escuro Foto do dia Foto cadastrada Resolver",
+      "Caminhão 1 Cones Faltam 3 Ficou na obra Há 3 dias Quem avisou: Ana da Turma Última resposta da equipe: hoje às 7:20 Está escuro Foto do dia Foto cadastrada Resolver",
       "Pneus e porcas: Careca O defeito continua aberto Caminhão 1",
       "Ver o checklist",
       "Defeito Freio: Não segura Caminhão 1 João Motorista, hoje às 7:50",

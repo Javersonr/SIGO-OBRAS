@@ -220,7 +220,7 @@ function CartaoDoEnvio({ envio, painel, hoje, edita, empresa, chegou, recarregar
             titulo={`Cancelar o envio ${envio.numero}?`}
             detalhe={envio.fornecedor}
             pergunta="Por que está cancelando?"
-            resumo={() => "Tudo o que foi nele volta para a lista. O envio continua guardado."}
+            resumo={() => "O que saiu da lista volta para ela. O envio continua guardado."}
             maximo={200}
             gravar={(motivo) => cancelarManutencao(envio.id, motivo)}
             recarregar={recarregar}

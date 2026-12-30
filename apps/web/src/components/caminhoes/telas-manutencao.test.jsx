@@ -687,7 +687,7 @@ describe("Na manutenção", () => {
     );
     expect(botoes(cancelar()).at(-1)).toEqual({ nome: "Cancelar envio", travado: true });
     banco.motivo = "Foi engano";
-    expect(texto(cancelar())).toContain("Tudo o que foi nele volta para a lista.");
+    expect(texto(cancelar())).toContain("O que saiu da lista volta para ela.");
     await tocar(cancelar(), "Cancelar envio", 1); // o primeiro é o do cartão
     expect(gravado).toHaveBeenLastCalledWith("cancelar", "e3", "Foi engano");
     expect(recarregar).toHaveBeenCalledOnce();
@@ -910,9 +910,9 @@ describe("a folha Enviar", () => {
 
   it("no conserto, a que tem mais de uma igual nasce com Quantas em branco; no laboratório, com todas", () => {
     const TESOURAS = ferramenta("f6", "Tesoura", { texto: "Cabo frouxo", quantidade: 20 });
-    const com = (tipo, linhas = {}) => {
+    const com = (tipo, linhas = {}, envios = []) => {
       banco.dados = { fornecedor_id: "x1", linhas };
-      return folha(tipo, { irregular: irregular({ ferramentas: [TESOURAS, LUVA] }) });
+      return folha(tipo, { irregular: irregular({ ferramentas: [TESOURAS, LUVA] }), envios });
     };
     const quantas = (f) => html(f).match(/Quantas<\/span><input[^>]*value="([^"]*)"/)?.[1];
     // quase nunca vão as 20: a pessoa escreve quantas, e até lá o botão espera
@@ -925,6 +925,14 @@ describe("a folha Enviar", () => {
     // ao laboratório vão todas as que venceram
     expect(quantas(com("laboratorio"))).toBe("2");
     expect(texto(com("laboratorio"))).toContain("Para Laboratório Vale: 1 ferramenta, 2 peças.");
+    // uma já voltou reprovada, e pode ir só a outra: se fosse com 2, a reprovada sairia da lista
+    const ruim = { pendencia_id: "f2", sem_conserto: 1, fora: 0, situacao: "sem_conserto" };
+    const reprovada = envio({ aberto: false, itens: [item(ruim)] });
+    expect(quantas(com("laboratorio", {}, [reprovada]))).toBe("");
+    expect(espera(com("laboratorio", {}, [reprovada]))).toEqual([
+      "Escreva quantas vão: Luva isolante.",
+      true,
+    ]);
   });
 
   it("não vai mais do que o caminhão tem: a frase diz quantas são, e o botão espera", () => {
@@ -1202,6 +1210,16 @@ describe("a folha Chegou", () => {
     );
   });
 
+  it("a que foi escrita à mão e voltou reprovada não está na lista: a tela diz onde ela fica", () => {
+    banco.dados = { voltas: { i1: { sem_conserto: 1 } } };
+    const [primeira, ...outras] = tres.itens;
+    const t = texto(folha({ ...tres, itens: [{ ...primeira, pendencia_id: null }, ...outras] }));
+    expect(t).toMatch(
+      /1 reprovada\. Não entra na lista, porque foi escrito à mão: Aterramento\. Fica anotado só neste envio\. Faltam voltar 3 peças\. Gravar$/
+    );
+    expect(t).not.toContain("continua na lista");
+  });
+
   it("mais do que foi não grava", () => {
     banco.dados = { voltas: { i2: { boas: "4" } } };
     expect(texto(folha(tres))).toContain("Voltou mais do que foi: Vara. Gravar");
@@ -1214,7 +1232,9 @@ describe("a folha Chegou", () => {
     expect(t).toMatch(
       /^O caminhão voltou Envio 5: Oficina do Bairro · Caminhão 1 Voltou em Freio Não segura Registrar conserto Revisão do caminhão .*Este aviso fecha sozinho quando o documento ou a data nova entra em Guias\. Abrir laudos e datas Trocar a palheta Feito/
     );
-    expect(t).toContain("O que não foi feito continua na lista, para resolver.");
+    expect(t).toContain(
+      "O envio se encerra. O que não foi feito continua na lista, para resolver. Não entra na lista, porque foi escrito à mão: Trocar a palheta. Fica anotado só neste envio."
+    );
     gravado.mockResolvedValue(OFICINA);
     await tocar(f, "Feito");
     expect(gravado).toHaveBeenLastCalledWith("voltou", "e5", {

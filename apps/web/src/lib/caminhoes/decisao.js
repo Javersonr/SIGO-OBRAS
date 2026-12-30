@@ -483,19 +483,15 @@ export function oQueDisse(f) {
 }
 
 /**
- * Há quanto tempo, de quem é, e quem avisou por último. Na manutenção, quem disse o que ela precisa pode não ser quem
- * respondeu por último que ela não voltou.
+ * Há quanto tempo, de quem é, e quem avisou. A última resposta fica em outra linha: pode ser de outra pessoa, que só
+ * disse que ela não voltou, ou que avisou de uma coisa já arrumada.
  */
-export function linhasDaFerramenta({ tipo, dias, quem, por, visto_em }, hoje) {
-  const manutencao = tipo === "manutencao";
-  const resposta = quando(visto_em, hoje);
-  return [
-    ["Desde hoje", "Desde ontem"][dias] ?? `Há ${dias} dias`,
-    quem && `É do eletricista ${quem}`,
-    `Quem avisou: ${por}${manutencao ? "" : `, ${resposta}`}`,
-    manutencao && `Última resposta da equipe: ${resposta}`,
-  ];
-}
+export const linhasDaFerramenta = ({ dias, quem, por, visto_em }, hoje) => [
+  ["Desde hoje", "Desde ontem"][dias] ?? `Há ${dias} dias`,
+  quem && `É do eletricista ${quem}`,
+  `Quem avisou: ${por}`,
+  `Última resposta da equipe: ${quando(visto_em, hoje)}`,
+];
 
 /** `conferida`: ninguém resolveu na tela, a vistoria seguinte encontrou a ferramenta boa. */
 export function comoResolveu({ como, texto, por, resolvido_em }, hoje) {
@@ -648,17 +644,37 @@ export function faltaVoltar(pecas) {
   return pecas === 1 ? "Falta voltar 1 peça." : `Faltam voltar ${pecas} peças.`;
 }
 
+/** Onde fica o que não ficou pronto. O que foi escrito à mão não está em lista nenhuma: a tela não pode prometer. */
+const ondeFica = (linhas, comoFicou) => {
+  const aMao = linhas.filter((i) => !i.pendencia_id && !i.problema_id).map((i) => i.nome);
+  return [
+    aMao.length < linhas.length && `O que não ${comoFicou} continua na lista, para resolver.`,
+    aMao.length > 0 &&
+      `Não entra na lista, porque foi escrito à mão: ${aMao.join(", ")}. Fica anotado só neste envio.`,
+  ];
+};
+
 /** O que vai acontecer, dito antes de gravar. `itens`: os do itensDaVolta. */
 export function resumoDaVolta(envio, itens) {
   const soma = (lista, campo) => lista.reduce((total, i) => total + i[campo], 0);
   const volta = { boas: soma(itens, "boas"), sem_conserto: soma(itens, "sem_conserto") };
+  const ruins = envio.itens.filter((i) =>
+    itens.some(({ id, sem_conserto }) => id === i.id && sem_conserto > 0)
+  );
   return [
     `${contadasNaVolta(envio.tipo, volta).join(", ")}.`,
-    volta.sem_conserto > 0 && "O que não ficou bom continua na lista, para resolver.",
+    ...ondeFica(ruins, "ficou bom"),
     faltaVoltar(soma(envio.itens, "fora") - volta.boas - volta.sem_conserto),
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+/** O caminhão voltou da oficina: o mesmo, com o que ainda não foi marcado como feito. */
+export function resumoDaOficina({ itens }) {
+  const abertas = itens.filter((i) => i.fora > 0);
+  const onde = abertas.length ? ondeFica(abertas, "foi feito") : ["Está tudo feito."];
+  return ["O envio se encerra.", ...onde].filter(Boolean).join(" ");
 }
 
 const AVISOU = { falta: "falta", quebrada: "quebrada", manutencao: "precisa de manutenção" };

@@ -17,6 +17,7 @@ import {
   outrosParados,
   porQueNao,
   quemDecide,
+  resumoDaOficina,
   resumoDaVolta,
 } from "@/lib/caminhoes/decisao";
 import { soNumeros } from "@/lib/caminhoes/ferramentas";
@@ -277,10 +278,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
     </Campo>
   );
   if (oficina) {
-    const abertos = envio.itens.some((i) => i.fora > 0);
-    const resumo = abertos
-      ? "O envio se encerra. O que não foi feito continua na lista, para resolver."
-      : "O envio se encerra. Está tudo feito.";
+    const resumo = resumoDaOficina(envio);
     return (
       <Folha
         {...folha}

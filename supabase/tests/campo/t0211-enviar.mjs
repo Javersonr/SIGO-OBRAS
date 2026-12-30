@@ -517,9 +517,10 @@ test("foram todas e voltaram em duas vezes: o defeito dito entre uma e outra é 
   await registradoHa(envio, 5);
   const [cinto] = envio.itens;
   await volta(envio.id, [{ id: cinto.id, fora: 2, boas: 1 }], { dia: dia(-3) });
-  await vistoriar({ [CINTO]: SOLTA }, { inicio: haDias(2) });
+  // o mesmo defeito, antes do dia da volta: se tivessem voltado de uma vez, não seguraria
+  await vistoriar({ [CINTO]: VENCEU }, { inicio: haDias(2) });
   await volta(envio.id, [{ id: cinto.id, fora: 1, boas: 1 }]);
-  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Fivela solta"]]);
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Venceu"]]);
 });
 
 test("a lista do caminhão diminuiu com uma fora: o defeito dito da que ficou continua na lista", async () => {
@@ -627,7 +628,7 @@ test("voltou sem conserto, e foram todas de novo e voltaram boas: o BOM fecha ou
   await vistoriar({ [CINTO]: "boa" }, { inicio: haDias(2) });
   assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", "Venceu"]]);
 
-  const dois = await envia(cintos, { tipo: "conserto", saiu_em: dia(-2) });
+  const dois = await envia(cintos, { saiu_em: dia(-2) });
   await registradoHa(dois, 2);
   // voltaram, e no mesmo dia a equipe viu outra coisa
   await vistoriar({ [CINTO]: SOLTA }, { inicio: haDias(1) });
@@ -642,7 +643,7 @@ test("duas voltaram sem conserto e só uma foi de novo: continua na lista até o
   const um = await envia([{ pendencia_id: p.Cones, quantidade: 3 }], { saiu_em: dia(-5) });
   await registradoHa(um, 5);
   await volta(um.id, [{ id: um.itens[0].id, fora: 3, boas: 1, sem_conserto: 2 }], { dia: dia(-4) });
-  const dois = await envia([{ pendencia_id: p.Cones }], { tipo: "conserto", saiu_em: dia(-3) });
+  const dois = await envia([{ pendencia_id: p.Cones }], { saiu_em: dia(-3) });
   await registradoHa(dois, 3);
   await volta(dois.id, [{ id: dois.itens[0].id, fora: 1, boas: 1 }], { dia: dia(-2) });
   assert.deepEqual(await oQueFicou(), [["Cones", "quebrada", "Venceu"]]);
@@ -650,6 +651,71 @@ test("duas voltaram sem conserto e só uma foi de novo: continua na lista até o
   assert.deepEqual(await oQueFicou(), [["Cones", "quebrada", "Venceu"]]);
   await resolver(p.Cones, "chegou_outra");
   assert.deepEqual(await oQueFicou(), []);
+});
+
+test("o conserto não renova o laudo: a que venceu continua na lista, e sai quando o laboratório aprova", async () => {
+  const quebrada = (texto) => ({ resposta: "quebrada", texto });
+  const TRAVA = "Trava convencional solta"; // tem "venc" no meio da palavra, e não é laudo
+  // a equipe diz uma coisa por vez: em uma o vencimento veio antes, na outra veio depois
+  await vistoriar({ [CINTO]: VENCEU, Cones: quebrada("Base rachada") }, { inicio: haDias(4) });
+  const p = await vistoriar(
+    { [CINTO]: SOLTA, Cones: quebrada("Tá vencido"), [ESCADA]: quebrada(TRAVA) },
+    { inicio: haDias(3) }
+  );
+  /** Vai e volta boa: { nome: quantas }. */
+  const vaiEVolta = async (tipo, quantas) => {
+    const nomes = Object.keys(quantas);
+    const { id, itens } = await envia(
+      nomes.map((nome) => ({ pendencia_id: p[nome], quantidade: quantas[nome] })),
+      { tipo }
+    );
+    const voltas = itens.map((i, n) => ({
+      id: i.id,
+      fora: quantas[nomes[n]],
+      boas: quantas[nomes[n]],
+    }));
+    await volta(id, voltas);
+  };
+  await vaiEVolta("conserto", { [CINTO]: 1, Cones: 1, [ESCADA]: 1 });
+  const vencidas = [
+    [CINTO, "quebrada", "Venceu"],
+    ["Cones", "quebrada", "Tá vencido"],
+  ];
+  assert.deepEqual((await oQueFicou()).sort(), vencidas);
+  // o que o conserto arrumou foi a base, mesmo dita antes do vencimento
+  const avisos = await todos(
+    db,
+    "select texto, arrumado from public._cam_manutencao_avisos(array[$1::uuid]) order by quando",
+    [p.Cones]
+  );
+  assert.deepEqual(avisos, [
+    { texto: "Base rachada", arrumado: true },
+    { texto: "Tá vencido", arrumado: false },
+  ]);
+  // nem quando vão todas ao conserto
+  await vaiEVolta("conserto", { [CINTO]: 2 });
+  assert.deepEqual((await oQueFicou()).sort(), vencidas);
+  await vaiEVolta("laboratorio", { [CINTO]: 1, Cones: 1 });
+  assert.deepEqual(await oQueFicou(), []);
+});
+
+test("a que o laboratório reprovou e o conserto arrumou volta ao laboratório: nem o BOM a tira da lista", async () => {
+  const p = await vistoriar({ [CINTO]: PRECISA, [ESCADA]: PRECISA }, { inicio: haDias(3) });
+  const vai = async (nome, tipo, como) => {
+    const { id, itens } = await envia([{ pendencia_id: p[nome], quantidade: 2 }], { tipo }); // vão todas
+    await volta(id, [{ id: itens[0].id, fora: 2, [como]: 2 }]);
+  };
+  const ficou = async () => (await oQueFicou()).map(([nome]) => nome);
+  await vai(CINTO, "laboratorio", "sem_conserto");
+  await vai(CINTO, "conserto", "boas");
+  await vistoriar({ [CINTO]: "boa" }, agoraMesmo());
+  assert.deepEqual((await ficou()).sort(), [CINTO, ESCADA]);
+  await vai(CINTO, "laboratorio", "boas");
+  assert.deepEqual(await ficou(), [ESCADA]);
+  // a que o conserto não arrumou, qualquer um dos dois devolve boa
+  await vai(ESCADA, "conserto", "sem_conserto");
+  await vai(ESCADA, "laboratorio", "boas");
+  assert.deepEqual(await ficou(), []);
 });
 
 test("o precisa de manutenção que já foi arrumado não volta para a lista junto com o aviso das que ficaram", async () => {
@@ -1003,7 +1069,7 @@ test("a que voltou sem conserto fica na lista até o escritório resolver, ou at
 
   await resolver(p.Cones, "chegou_outra");
   assert.deepEqual(await naLista(), [CINTO]);
-  const outro = await envia([{ pendencia_id: p[CINTO], quantidade: 2 }], { tipo: "conserto" });
+  const outro = await envia([{ pendencia_id: p[CINTO], quantidade: 2 }]);
   await volta(outro.id, [{ id: outro.itens[0].id, fora: 2, boas: 2 }]);
   assert.deepEqual(await naLista(), []);
 });
@@ -1143,12 +1209,46 @@ test("o BOM de depois do envio só conta o da mesma ferramenta, no mesmo caminh�
   assert.ok(new Date(dosCones) > new Date(doAlicate), String(dosCones));
 });
 
-test("o Resolver da tela Irregular fecha a pendência, e a linha do envio continua fora até o Chegou ou o Cancelar", async () => {
+test("com a ferramenta fora, o Resolver de uma tela velha não vale: a que volta reprovada tem de estar na lista", async () => {
+  const p = await vistoriar({ Cones: VENCEU, [CINTO]: PRECISA });
+  const envio = await envia([{ pendencia_id: p.Cones, quantidade: 2 }]);
+  const outro = await envia([{ pendencia_id: p[CINTO] }], { tipo: "conserto" });
+  const noEnvio = ({ numero }) =>
+    `Esta ferramenta foi para a manutenção no envio ${numero}. Atualize a lista.`;
+  for (const como of ["chegou_outra", "consertou", "apareceu", "nao_precisa"]) {
+    await diz(resolver(p.Cones, como), noEnvio(envio));
+    await diz(resolver(p[CINTO], como), noEnvio(outro));
+  }
+  // quem não pode mexer continua ouvindo só isso
+  await recusa(
+    rpc(db, c.ver, "cam_ferramenta_resolver", [p.Cones, "consertou", null]),
+    /permissão/
+  );
+  // com uma de volta e a outra ainda lá, também não
+  await volta(envio.id, [{ id: envio.itens[0].id, fora: 2, boas: 1 }]);
+  await diz(resolver(p.Cones, "consertou"), noEnvio(envio));
+  assert.deepEqual((await irregular()).ferramentas_resolvidas, []);
+  // a última voltou reprovada: está na lista, e agora quem resolve é o escritório
+  const r = await volta(envio.id, [{ id: envio.itens[0].id, fora: 1, sem_conserto: 1 }]);
+  assert.deepEqual([r.aberto, ...situacoes(r)], [false, ["sem_conserto", 1, 1, 0]]);
+  assert.deepEqual((await abertas()).map((x) => x.ferramenta).sort(), [CINTO, "Cones"]);
+  await resolver(p.Cones, "chegou_outra");
+  // o envio cancelado devolve a ferramenta para a lista, e o Resolver vale de novo
+  await cancela(outro.id);
+  await resolver(p[CINTO], "consertou");
+  assert.deepEqual(await abertas(), []);
+});
+
+test("a pendência que fechou com a ferramenta fora, enquanto a 0211 esteve desfeita, não atrapalha o Chegou nem o Cancelar", async () => {
   const p = await vistoriar({ Cones: VENCEU, [CINTO]: PRECISA });
   const envio = await envia([{ pendencia_id: p.Cones, quantidade: 2 }]);
   const outro = await envia([{ pendencia_id: p[CINTO] }], { tipo: "conserto" });
   for (const id of [p.Cones, p[CINTO]])
-    await rpc(db, c.sst, "cam_ferramenta_resolver", [id, "chegou_outra", null]);
+    await db.query(
+      `insert into cam_pendencia_baixa (pendencia_id, empresa_id, como, por_nome)
+       values ($1, $2, 'chegou_outra', 'x')`,
+      [id, c.e1]
+    );
   assert.deepEqual(await abertas(), []);
   // as que estão com o fornecedor continuam lá: nenhum dos dois envios se encerra sozinho
   assert.deepEqual(

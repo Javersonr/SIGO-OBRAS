@@ -453,10 +453,14 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
 - **Fora** é a que foi e ainda não voltou. A pendência dela vira `manutencao`, diga o que disser a última vistoria, e
   chega ao celular com `fora`: quantas ainda não voltaram. A mesma ferramenta não vai em dois envios abertos.
 - **Voltou:** em uma ou em várias vezes, quantas boas e quantas sem conserto. Todas boas: a pendência fecha como
-  `consertou`, com o fornecedor e o número do envio. Alguma sem conserto: continua na lista e pode ir de novo.
+  `consertou`, com o fornecedor e o número do envio. Alguma sem conserto: continua na lista e pode ir de novo. O que foi
+  escrito à mão não tem pendência: fica anotado só no envio, e a tela diz isso antes de gravar.
 - **Quem encerra o envio é o escritório,** em Chegou ou em Cancelar. Com alguma fora, ou com alguma que voltou sem
   conserto, o BOM da vistoria fica gravado e não fecha a pendência: quem só olha não vê o que o laboratório viu. A que
-  voltou sem conserto sai da lista pelo Resolver, ou quando vão todas de novo e voltam boas.
+  voltou sem conserto sai da lista pelo Resolver, ou quando vão todas de novo e voltam boas. Com alguma fora, o Resolver
+  também não vale: a que voltasse reprovada não estaria mais na lista.
+- **O conserto não renova laudo.** O que venceu, e o que o laboratório reprovou, só o laboratório arruma: a ferramenta que
+  volta boa do conserto continua na lista por isso.
 - **O que a equipe avisa não some.** O que ela disse depois de a ferramenta sair aparece no envio (`depois` e `boa_em`).
   Cada aviso está arrumado ou não (`_cam_manutencao_avisos`), e a pendência só fecha na volta se não sobrar nenhum por
   arrumar. O envio que voltou todo bom arruma o que foi dito até ela sair: se foram todas, tudo; se foi uma parte, um

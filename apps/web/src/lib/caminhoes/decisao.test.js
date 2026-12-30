@@ -37,6 +37,7 @@ import {
   quemDecide,
   quemViu,
   resumoDaFerramenta,
+  resumoDaOficina,
   resumoDaVolta,
   resumoDe,
   resumoDoAcerto,
@@ -955,10 +956,8 @@ describe("as ferramentas para resolver", () => {
   it("há quantos dias, de quem é e quem avisou", () => {
     const f = { quem: null, por: "Ana da Turma", visto_em: "2026-12-23T07:20:00-03:00" };
     const linhas = (extra) => linhasDaFerramenta({ ...f, ...extra }, HOJE).filter(Boolean);
-    expect(linhas({ dias: 3 })).toEqual(["Há 3 dias", "Quem avisou: Ana da Turma, hoje às 7:20"]);
-    // na manutenção, a Ana avisou há 3 dias; o "não voltou" de hoje pode ser de outra pessoa
-    const manutencao = { tipo: "manutencao", caminhao: "Caminhão 1", dias: 3 };
-    expect(linhas(manutencao)).toEqual([
+    // a Ana avisou há 3 dias; a resposta de hoje pode ser de outra pessoa
+    expect(linhas({ dias: 3 })).toEqual([
       "Há 3 dias",
       "Quem avisou: Ana da Turma",
       "Última resposta da equipe: hoje às 7:20",
@@ -1172,6 +1171,7 @@ describe("enviar para manutenção", () => {
 describe("chegou da manutenção", () => {
   const item = (id, quantidade = 1, extra) => ({
     id,
+    pendencia_id: `p-${id}`,
     nome: id,
     quantidade,
     boas: 0,
@@ -1246,6 +1246,38 @@ describe("chegou da manutenção", () => {
     expect(resumo({ Aterramento: { boas: 1, sem_conserto: 2 } }, "conserto")).toBe(
       "1 boa, 2 sem conserto. O que não ficou bom continua na lista, para resolver. Falta voltar 1 peça."
     );
+  });
+
+  it("o que foi escrito à mão não está na lista, e a tela não promete que continua nela", () => {
+    const daVistoria = item("Vara");
+    const aMao = item("Luva", 1, { pendencia_id: null });
+    const soNoEnvio =
+      "Não entra na lista, porque foi escrito à mão: Luva. Fica anotado só neste envio.";
+    const naLista = "O que não ficou bom continua na lista, para resolver.";
+    const resumo = (voltas) => {
+      const de = envio({ itens: [daVistoria, aMao] });
+      return resumoDaVolta(de, itensDaVolta(de, voltas));
+    };
+    const ruim = { sem_conserto: 1 };
+    const boa = { boas: 1 };
+    expect(resumo({ Vara: boa, Luva: boa })).toBe("2 aprovadas.");
+    expect(resumo({ Vara: boa, Luva: ruim })).toBe(`1 aprovada, 1 reprovada. ${soNoEnvio}`);
+    expect(resumo({ Vara: ruim, Luva: boa })).toBe(`1 aprovada, 1 reprovada. ${naLista}`);
+    expect(resumo({ Vara: ruim, Luva: ruim })).toBe(`2 reprovadas. ${naLista} ${soNoEnvio}`);
+  });
+
+  it("o caminhão voltou da oficina: onde fica o que não foi marcado como feito", () => {
+    const freio = item("Freio", 1, { pendencia_id: null, problema_id: "p1" });
+    const aMao = item("Palheta", 1, { pendencia_id: null, problema_id: null });
+    const feito = (linha) => ({ ...linha, boas: 1, fora: 0, situacao: "voltou" });
+    const resumo = (...itens) => resumoDaOficina({ itens });
+    const naLista = "O que não foi feito continua na lista, para resolver.";
+    const soNoEnvio =
+      "Não entra na lista, porque foi escrito à mão: Palheta. Fica anotado só neste envio.";
+    expect(resumo(feito(freio), feito(aMao))).toBe("O envio se encerra. Está tudo feito.");
+    expect(resumo(freio, feito(aMao))).toBe(`O envio se encerra. ${naLista}`);
+    expect(resumo(feito(freio), aMao)).toBe(`O envio se encerra. ${soNoEnvio}`);
+    expect(resumo(freio, aMao)).toBe(`O envio se encerra. ${naLista} ${soNoEnvio}`);
   });
 
   it("quantas faltam voltar, em palavras", () => {

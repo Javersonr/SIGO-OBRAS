@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/select-busca";
 import { Textarea } from "@/components/ui/textarea";
 import { enviarParaManutencao, lerFornecedores, lerPecasDoCadastro } from "@/lib/caminhoes/dados";
-import { listasDoEnvio, oQueDisse } from "@/lib/caminhoes/decisao";
+import { listasDoEnvio, oQueDisse, voltasRuins } from "@/lib/caminhoes/decisao";
 import { soNumeros } from "@/lib/caminhoes/ferramentas";
 import {
   arrumarCnpj,
@@ -344,8 +344,10 @@ export default function Enviar({
   const noPainel = (id) => painel.caminhoes.find((c) => c.id === id);
   const daFerramenta = (f, mudou) => {
     const todas = f.quantidade ?? 1;
-    // ao conserto quase nunca vão todas as iguais: "Quantas" nasce em branco, e a pessoa escreve
-    const quantidade = mudou?.quantidade ?? (tipo === "conserto" && todas > 1 ? "" : todas);
+    // ao conserto quase nunca vão todas as iguais, e a que já voltou reprovada só sai da lista quando vão todas: nesses
+    // dois, "Quantas" nasce em branco, e a pessoa escreve
+    const escreve = todas > 1 && (tipo === "conserto" || voltasRuins(f, envios).length > 0);
+    const quantidade = mudou?.quantidade ?? (escreve ? "" : todas);
     return {
       ...itemDaFerramenta(
         { ...f, quantidade: Number(quantidade) || todas },
