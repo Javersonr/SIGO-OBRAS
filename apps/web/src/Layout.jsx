@@ -354,7 +354,7 @@ export default function Layout({ children, currentPageName }) {
     };
   }, [empresaAtiva?.id, user?.email, showNotifications, contarNaoLidas]);
 
-  /** true = trocou. Quem chama só segue para a tela da outra empresa se trocou. */
+  /** true = trocou, e a pessoa continua nesta tela. Quem chama só segue para a tela da outra empresa nesse caso. */
   const handleSelectEmpresa = async (empresa, redirectUrl = null) => {
     try {
       // CRÍTICO: Buscar vínculo ANTES de mudar a empresa ativa
@@ -392,7 +392,7 @@ export default function Layout({ children, currentPageName }) {
       // A pessoa abriu outra tela no meio da troca, e essa tela leu a empresa antiga: recarrega já na nova.
       if (!naTelaRef.current) {
         window.location.assign(redirectUrl || createPageUrl("Dashboard"));
-        return true;
+        return;
       }
 
       // Atualizar estado
