@@ -74,7 +74,7 @@ vi.mock("./comum", async (original) => ({
         return false;
       }
     },
-    ocupado: false,
+    ocupado: banco.ocupado ?? false,
     erro: banco.erro ?? null,
   }),
 }));
@@ -481,6 +481,27 @@ describe("Enviar para manutenção, em cada ferramenta", () => {
     expect(cores(tela())).toEqual([...par, ...par, ...par, ...par, ["Resolver", true]]);
     // sem a função no banco não há o que enviar: o Resolver é o único, e continua escuro
     expect(cores(tela({}, [], { envios: undefined }))).toEqual(Array(5).fill(["Resolver", true]));
+  });
+
+  it("a que a equipe escreveu que não está ali fica nas que faltam, mas tem o botão: a frase pode ter sido mal lida", async () => {
+    const ESCADA = ferramenta("f6", "Escada", { texto: "Não está aqui, está com o Davi" });
+    const pagina = tela({ ferramentas: [SERROTE, CONES, ESCADA] });
+    const [, , falta] = grupos(pagina);
+    expect(falta).toMatch(/Cones .* Resolver Escada .* Resolver Enviar para manutenção$/);
+    // nela, o botão escuro continua sendo o Resolver
+    const [, resolver, enviar] = html(pagina).match(
+      /Escada(?:(?!<li).)*<button[^>]*class="([^"]*)"[^>]*>Resolver<(?:(?!<li).)*<button[^>]*class="([^"]*)"[^>]*>Enviar para manutenção</s
+    );
+    expect([resolver, enviar].map((classe) => classe.includes("bg-primary"))).toEqual([
+      true,
+      false,
+    ]);
+    // o botão dela abre o conserto só com ela marcada; o do caminhão não a leva
+    expect(caixas(await depois(pagina, [BOTAO, 1]))).toEqual([
+      "x Escada Não está aqui, está com o Davi",
+      "- Serrote Quebrou",
+    ]);
+    expect(caixas(await depois(pagina, "Enviar para conserto"))).toEqual(["x Serrote Quebrou"]);
   });
 
   it("abre a mesma folha, no destino da ferramenta, só com ela marcada e as outras logo abaixo", async () => {
@@ -1358,13 +1379,32 @@ describe("a folha Chegou", () => {
     expect(aoFechar).toHaveBeenCalledOnce();
   });
 
-  it("quem toca duas vezes para abrir a folha não grava sem querer", async () => {
-    banco.tocouDuas = true;
-    await tocar(folha(tres), "Voltou tudo certo");
-    await tocar(folha(OFICINA), "O caminhão voltou");
-    await tocar(folha(OFICINA), "Feito");
-    expect(gravado).not.toHaveBeenCalled();
+  it("enquanto grava, nada do que está indo para o banco muda: nem as marcas, nem o dia", () => {
+    banco.dados = { voltas: { i1: { sem_conserto: 1 } } };
+    /** Os botões e os campos que ainda aceitam o toque. */
+    const vivos = (f) => {
+      toques.campos = [];
+      const soltos = botoes(f).filter((b) => !b.travado);
+      return [soltos.map((b) => b.nome), toques.campos.filter((c) => !c.disabled).length];
+    };
+    const deUma = ["Aprovada", "Reprovada", "As outras voltaram certas", "Gravar"];
+    expect(vivos(folha(tres))).toEqual([["Voltar", ...deUma], 4]);
+    expect(vivos(folha(OFICINA))[1]).toBe(1);
+    banco.ocupado = true;
+    expect(vivos(folha(tres))).toEqual([["Voltar"], 0]);
+    expect(vivos(folha(OFICINA))[1]).toBe(0);
   });
+
+  it.each([true, "devagar"])(
+    "quem toca duas vezes para abrir a folha não grava sem querer (%s)",
+    async (duas) => {
+      banco.tocouDuas = duas;
+      await tocar(folha(tres), "Voltou tudo certo");
+      await tocar(folha(OFICINA), "O caminhão voltou");
+      await tocar(folha(OFICINA), "Feito");
+      expect(gravado).not.toHaveBeenCalled();
+    }
+  );
 
   it("oficina: depois de Feito, a espera começa de novo, porque o botão seguinte sobe para o lugar dele", async () => {
     const ordem = [];

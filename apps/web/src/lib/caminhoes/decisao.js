@@ -6,7 +6,7 @@ import { numeroBr } from "@/lib/numero-br";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
 import { contadas } from "./ferramentas";
-import { fazNaOficina, separarFerramentas } from "./manutencao";
+import { fazNaOficina, podeIr, separarFerramentas } from "./manutencao";
 import {
   contarItens,
   doSistema,
@@ -526,8 +526,9 @@ export function paraEnviar({ ferramentas, problemas }, envios = []) {
 /** Alguma ferramenta da vistoria ainda dá para mandar. Sem `envios`, o banco não tem a função. */
 export function daParaEnviar({ itens }, irregular, envios) {
   if (!envios || !irregular.posso_editar) return false;
-  const { laudo, conserto } = separarFerramentas(irregular.ferramentas, envios);
-  return [...laudo, ...conserto].some((f) => itens.some((i) => i.pendencia_id === f.id));
+  const { laudo, conserto, falta } = separarFerramentas(irregular.ferramentas, envios);
+  const podem = [...laudo, ...conserto, ...falta.filter(podeIr)];
+  return podem.some((f) => itens.some((i) => i.pendencia_id === f.id));
 }
 
 /** O cartão do caminhão: quantas são em cada linha, e para onde dá para mandar (`tipo`; nulo = não se envia). */
@@ -577,10 +578,12 @@ export function listasDoEnvio(tipo, caminhaoId, irregular, envios, so) {
     ].filter(temItens);
   }
   const parte = tipo === "laboratorio" ? "laudo" : "conserto";
+  // a que a equipe escreveu que não está ali só entra pelo botão dela
+  const daqui = (c) => [...c[parte], ...c.falta.filter((f) => f.id === so)];
   // as outras continuam na ordem em que estavam
   const naFrente = (itens) => [...itens].sort((a, b) => (b.id === so) - (a.id === so));
   return [este, ...caminhoes.filter((c) => c !== este)]
-    .map((c) => ({ nome: c.nome, marcada: c === este, itens: naFrente(c[parte]) }))
+    .map((c) => ({ nome: c.nome, marcada: c === este, itens: naFrente(daqui(c)) }))
     .filter(temItens);
 }
 

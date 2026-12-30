@@ -16,10 +16,9 @@ const CNPJ = /\b[\da-z]{2}\.?[\da-z]{3}\.?[\da-z]{3}\/?[\da-z]{4}-?\d{2}\b/i;
  * fica como foi escrito, em maiúscula.
  */
 export function arrumarCnpj(valor) {
-  const colado = String(valor ?? "")
-    .replace(/cnpj\W*/i, " ")
-    .trim();
-  const escrito = colado.match(CNPJ)?.[0] ?? colado;
+  const colado = String(valor ?? "").trim();
+  const achado = colado.replace(/cnpj\W*/i, " ").match(CNPJ)?.[0];
+  const escrito = achado ?? colado.replace(/^cnpj\W*/i, "");
   return /[a-z]/i.test(escrito) ? escrito.toUpperCase() : formatarCpfCnpj(escrito);
 }
 
@@ -37,20 +36,33 @@ const LUGAR =
 const SUMIU = `(?:nao|n) (?:esta|ta|tava|estava|tem|temos|tinha|veio|achei|achamos|encontrei)|falt(?:a|am|ou|ando)|sumi(?:u|ram)|perd(?:eu|eram|emos)|roubaram|foi (?:perdid|roubad)[oa]|(?:ficou|perdid[oa]) ${LUGAR}`;
 const RESTO = `${LUGAR}|(?:a )?(?:ferramenta|equipe)|(?:o )?caminhao|el[ae]|ess[ae]|est[ae]|ta|em|ja|mais|aqui|aki|ali|la|nenhuma?|nos|nois|hoje|ontem|ainda|acho que`;
 /**
- * O que se escreve em OUTRA COISA quando a ferramenta não está ali: "Não está aqui", "Sumiu na obra". Só se a frase
- * inteira for disso: qualquer outra palavra ("o pino sumiu", "falta a trava", "um sumiu") é um pedaço dela, ou uma das
- * iguais. Na dúvida é conserto, que tem o botão de enviar.
+ * O que se escreve em OUTRA COISA quando a ferramenta não está ali: "Não está aqui", "Sumiu na obra". Vale o começo da
+ * frase, até a pontuação, e só se ele inteiro for disso: qualquer outra palavra ("o pino sumiu", "falta a trava", "um
+ * sumiu") é um pedaço dela, ou uma das iguais.
  */
 const NAO_ESTA_ALI = new RegExp(`^(?:(?:${RESTO}) )*(?:${SUMIU})(?: (?:${RESTO}|${SUMIU}))*$`);
+
+/** Na explicação que vem depois, isto diz que ela foi achada e está ruim: "Ficou na base, quebrada". */
+const DEFEITO = /quebr|estrag|trinc|rach|fur[ao]|rasg|gast|solt|tort|amass|queim|defeit|ruim|ruins/;
+
+/**
+ * O banco só não aceita mandar a FALTA do celular. A frase que diz que ela não está ali não tira o botão: ela escolhe o
+ * grupo, e pode ter sido mal lida.
+ */
+export const podeIr = ({ tipo }) => tipo !== "falta";
 
 /** A ferramenta que veio ruim: "laudo" vai ao laboratório, "conserto" ao conserto e "falta" é para achar ou comprar. */
 export function destinoDe({ tipo, texto }) {
   if (tipo === "falta") return "falta";
   const dito = semAcento(texto);
   if (/\bvenc/.test(dito)) return "laudo";
+  const [comeco = "", ...explicacao] = dito
+    .split(/[.,;!?]/)
+    .map((pedaco) => pedaco.trim())
+    .filter(Boolean);
+  const naoEsta = NAO_ESTA_ALI.test(comeco) && !DEFEITO.test(explicacao.join(" "));
   // quem pediu manutenção, ou tocou em QUEBROU (o texto começa com isso), está com ela na mão
-  const frase = dito.replace(/[\s.,;!?]+/g, " ").trim();
-  return tipo !== "manutencao" && NAO_ESTA_ALI.test(frase) ? "falta" : "conserto";
+  return tipo !== "manutencao" && naoEsta ? "falta" : "conserto";
 }
 
 /** O motivo que sai no papel. Quem não explicou deixa no celular "Não disse o que é", que não ajuda quem conserta. */

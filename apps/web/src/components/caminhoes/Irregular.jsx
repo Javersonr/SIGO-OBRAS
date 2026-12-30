@@ -18,7 +18,7 @@ import {
   seloDe,
   voltasRuins,
 } from "@/lib/caminhoes/decisao";
-import { separarFerramentas } from "@/lib/caminhoes/manutencao";
+import { podeIr, separarFerramentas } from "@/lib/caminhoes/manutencao";
 import {
   nomeDaFoto,
   quando,
@@ -110,7 +110,7 @@ const Cartao = ({ titulo, selo, detalhe, fotos, children }) => (
 
 /**
  * `parte`: laudo, conserto ou falta, o grupo em que ela está. `enviar()`: abre a folha Enviar só com ela marcada. Sem
- * ele o botão não aparece: a que falta não vai. `envios`: para dizer se ela já foi e voltou reprovada.
+ * ele o botão não aparece: a FALTA do celular não vai. `envios`: para dizer se ela já foi e voltou reprovada.
  */
 function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
   // o selo diz o que a parte diz: "Com defeito" na de laudo vencido parecia ferramenta quebrada
@@ -136,8 +136,8 @@ function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
     >
       {edita && (
         <BotaoQuePergunta
-          // onde dá para enviar, o botão escuro é o de enviar: é o que mais se procura
-          variant={enviar ? "outline" : undefined}
+          // onde dá para enviar, o botão escuro é o de enviar: é o que mais se procura. Nas que faltam, é este
+          variant={enviar && parte !== "falta" ? "outline" : undefined}
           rotulo="Resolver"
           titulo="Como foi resolvido?"
           detalhe={`${f.caminhao}: ${f.ferramenta}`}
@@ -149,7 +149,11 @@ function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
         />
       )}
       {enviar && (
-        <BotaoGrande className="flex-1 md:flex-none" onClick={enviar}>
+        <BotaoGrande
+          variant={parte === "falta" ? "outline" : undefined}
+          className="flex-1 md:flex-none"
+          onClick={enviar}
+        >
           Enviar para manutenção
         </BotaoGrande>
       )}
@@ -231,8 +235,8 @@ const FERRAMENTAS = {
   conserto: "Ferramentas quebradas ou para manutenção",
   falta: "Ferramentas que faltam",
 };
-/** Para onde vai a ferramenta de cada parte, pelo botão dela. A que falta não vai. */
-const ENVIO = { laudo: "laboratorio", conserto: "conserto" };
+/** Para onde vai a ferramenta de cada parte, pelo botão dela. */
+const ENVIO = { laudo: "laboratorio", conserto: "conserto", falta: "conserto" };
 
 /** `envios`: os do cam_manutencoes. Sem eles, o banco ainda não tem a função, e a tela não oferece enviar. */
 export default function Irregular({ painel, irregular, envios, empresa, recarregar, irPara }) {
@@ -249,7 +253,7 @@ export default function Irregular({ painel, irregular, envios, empresa, recarreg
   const problema = (p) => <CartaoDoProblema key={p.id} p={p} hoje={hoje} abrir={setAberto} />;
   /** O botão de cada ferramenta: a mesma folha do cartão do caminhão, só com ela marcada. */
   const enviarSo = (parte, caminhao, f) =>
-    envios && edita && ENVIO[parte]
+    envios && edita && podeIr(f)
       ? () => setEnviando({ tipo: ENVIO[parte], caminhao, so: f.id })
       : null;
   const fora = envios?.filter((envio) => envio.aberto) ?? [];

@@ -448,9 +448,11 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
 `cam_manutencao_anexar`). Quem edita envia; quem só vê, vê.
 
 - **Três destinos:** laboratório (laudo vencido) e conserto levam ferramentas; oficina leva os defeitos de um caminhão.
-  Vai também o que for escrito à mão. Ferramenta que falta não vai: é para achar ou comprar. Quem tocou em QUEBROU ou em
-  PRECISA DE MANUTENÇÃO está com ela na mão, e ela pode ir, mesmo que o texto diga que um pedaço sumiu. O que foi escrito
-  em OUTRA COISA só é falta se a frase for essa ("não está aqui"). Na dúvida, tem o botão de enviar.
+  Vai também o que for escrito à mão. A FALTA do celular não vai: é para achar ou comprar.
+- **O que a equipe escreveu só escolhe o grupo, nunca tira o botão.** Quem tocou em QUEBROU ou em PRECISA DE MANUTENÇÃO
+  está com ela na mão: é conserto, mesmo que o texto diga que um pedaço sumiu. Em OUTRA COISA, a frase que começa dizendo
+  que ela não está ali ("não está aqui, está com o João") põe a ferramenta com as que faltam. Ali o botão do caminhão não
+  a leva, mas ela continua com o dela, mais claro: a frase pode ter sido mal lida, e a ferramenta quebrada precisa ir.
 - **O que saiu no papel não muda:** o envio guarda o nome, o telefone e o CNPJ do fornecedor, e o nome e o caminhão de
   cada linha. Fornecedor novo entra no cadastro; se já estiver lá, pelo CNPJ ou pelo nome, vale o de lá.
 - **Cada linha diz de quem é.** Dois eletricistas têm a mesma luva: a folha Chegou e o cartão do envio dizem o nome do
@@ -468,8 +470,9 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
   também não vale: a que voltasse reprovada não estaria mais na lista.
 - **A volta anotada não se desfaz, e a folha não deixa anotar sem querer.** O que a pessoa marca vale para o envio que
   ela viu ao abrir. Se ele mudar com a folha aberta, só resta fechar e conferir. Se a internet caiu na resposta e a volta
-  já está no banco, a folha diz que gravou; o que o banco recusou, ou o que a pessoa trocou depois, não. Zero escrito
-  também é resposta: "0 aprovadas" não vira "Voltou tudo certo".
+  já está no banco, a folha diz que gravou; o que o banco recusou, ou o que a pessoa trocou depois, não. Enquanto grava,
+  as marcas, os números e o dia ficam parados: o que mudasse ali não iria, e a folha diria que gravou. Zero escrito também
+  é resposta: "0 aprovadas" não vira "Voltou tudo certo".
 - **Dois toques seguidos são um só.** O segundo não grava, não desmarca, e não vale para o que apareceu debaixo do dedo
   porque a tela mudou: a folha que abriu, o botão que sumiu, a lista que subiu. Ninguém lê e decide em menos de um
   segundo (`criarCalma` e `criarDedo`, em `voltar.js`). Se a pessoa rolou a lista, vale na hora: foi ela que trouxe.

@@ -129,6 +129,11 @@ describe("para onde vai cada uma", () => {
     "Foi perdida",
     "Ficou na obra",
     "Não veio",
+    // depois da pontuação vem a explicação
+    "Não está aqui, está com o Davi",
+    "Não tem, precisa comprar",
+    "Sumiu! Já avisei o encarregado",
+    "não está aqui, está na manutenção",
   ])("%s: a ferramenta não está ali, e o que falta não vai para lugar nenhum", (texto) => {
     expect(destinoDe({ tipo: "quebrada", texto })).toBe("falta");
   });
@@ -379,6 +384,7 @@ describe("o CNPJ do fornecedor", () => {
     expect(arrumarCnpj(" 44ABC66601DE99 ")).toBe("44ABC66601DE99");
     expect(arrumarCnpj("CNPJ nº 44.abc.666/01de-99")).toBe("44.ABC.666/01DE-99");
     expect(arrumarCnpj("isento")).toBe("ISENTO");
+    expect(arrumarCnpj("Isento de CNPJ")).toBe("ISENTO DE CNPJ");
   });
 
   it("só de números, ganha os pontos, como antes; em branco, fica em branco", () => {
@@ -386,6 +392,8 @@ describe("o CNPJ do fornecedor", () => {
     expect(arrumarCnpj(" 44.555.666/0001-99 ")).toBe("44.555.666/0001-99");
     expect(arrumarCnpj("11122233344")).toBe("111.222.333-44");
     expect(arrumarCnpj("4455")).toBe("4455");
+    expect(arrumarCnpj("445556660001991234")).toBe("445556660001991234");
+    expect(arrumarCnpj("123444555666000199")).toBe("123444555666000199");
     expect(["", "cnpj:", null, undefined].map(arrumarCnpj)).toEqual(["", "", "", ""]);
   });
 
@@ -396,6 +404,7 @@ describe("o CNPJ do fornecedor", () => {
     "CNPJ nº 44.555.666/0001-99 - Matriz",
     "44.555.666/0001-99 IE 0011223344",
     "Laboratório Vale Ltda, CNPJ/MF 44555666000199",
+    "Laboratório Vale CNPJ44555666000199",
   ])("%s: colado com mais coisa junto, fica só o CNPJ", (colado) => {
     expect(arrumarCnpj(colado)).toBe("44.555.666/0001-99");
   });

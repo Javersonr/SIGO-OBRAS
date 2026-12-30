@@ -133,7 +133,7 @@ function quantasSao({ quantidade, fora }) {
 }
 
 /** Uma só: dois botões. Mais de uma: quantas voltaram de cada jeito. */
-function Ferramenta({ item, palavras, volta, mudar }) {
+function Ferramenta({ item, palavras, volta, ocupado, mudar }) {
   const uma = item.fora === 1;
   // de várias com o mesmo nome, qual é esta: a reprovada não pode ficar na conta da pessoa errada
   const qual = [deQuem(item), item.serie && `Nº de série: ${item.serie}`]
@@ -160,6 +160,7 @@ function Ferramenta({ item, palavras, volta, mudar }) {
               key={como}
               cor={como === "boas" ? "verde" : "vermelha"}
               marcada={Number(volta[como]) > 0}
+              disabled={ocupado}
               onClick={() => tocar(como, Number(volta[como]) > 0)}
             >
               {sozinha}
@@ -169,6 +170,7 @@ function Ferramenta({ item, palavras, volta, mudar }) {
               <Input
                 inputMode="numeric"
                 className="h-12 text-base"
+                disabled={ocupado}
                 value={volta[como] ?? ""}
                 onChange={(e) => mudar({ ...volta, [como]: soNumeros(e.target.value, 3) })}
               />
@@ -181,6 +183,7 @@ function Ferramenta({ item, palavras, volta, mudar }) {
           <Input
             className="h-12 text-base"
             maxLength={500}
+            disabled={ocupado}
             value={volta.texto ?? ""}
             onChange={(e) => mudar({ ...volta, texto: e.target.value })}
           />
@@ -228,7 +231,7 @@ function Servico({ item, p, decide, ocupado, consertar, feito, abrirGuias }) {
 /**
  * `envio`: o da lista, que se atualiza a cada volta registrada. O que a pessoa marca nas ferramentas vale para o envio que
  * ela viu ao abrir a folha: se ele mudar, "Gravar" não pode virar "Voltou tudo certo" debaixo do dedo, nem somar de novo
- * a mesma reprovada.
+ * a mesma reprovada. Enquanto grava, nada se marca: a folha diria "Pronto" pelo que foi, e não pelo que está na tela.
  */
 export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar }) {
   const { hoje, problemas } = irregular;
@@ -322,6 +325,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
         className="h-12 text-base"
         min={envio.saiu_em}
         max={hoje}
+        disabled={ocupado}
         value={dia}
         onChange={(e) => mudar({ dia: e.target.value })}
       />
@@ -384,6 +388,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
             <BotaoGrande
               variant="outline"
               className="w-full"
+              disabled={ocupado}
               onClick={() => mudar({ voltas: certas })}
             >
               As outras voltaram certas
@@ -413,6 +418,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
             item={item}
             palavras={COMO_VOLTA[envio.tipo]}
             volta={voltas[item.id] ?? {}}
+            ocupado={ocupado}
             mudar={(volta) => mudar({ voltas: { ...voltas, [item.id]: volta } })}
           />
         ))}

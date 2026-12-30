@@ -1086,6 +1086,9 @@ describe("enviar para manutenção", () => {
     expect(da("vara", [], { ...edita, posso_editar: false })).toBe(false);
     // o banco ainda não tem a função
     expect(da("vara", null)).toBe(false);
+    // a frase que diz que ela não está ali não tira a ferramenta de quem quer enviar: só a FALTA do celular
+    const sumiu = { ...edita, ferramentas: [ferramenta("escada", "Não está aqui")] };
+    expect(da("escada", [], sumiu)).toBe(true);
   });
 
   it("as linhas do cartão: quantas são e o botão de cada destino", () => {
@@ -1151,6 +1154,19 @@ describe("enviar para manutenção", () => {
     expect(so("luva")).toEqual(so());
     // a que já foi num envio, ou a de outro destino, não entra na lista por ser a do botão
     expect(so("serrote")).toEqual(so());
+  });
+
+  it("a que a equipe escreveu que não está ali só entra pelo botão dela, e não com as do caminhão", () => {
+    const escada = ferramenta("escada", "Não está aqui", no10);
+    const de = { ...irregular, ferramentas: [...irregular.ferramentas, escada] };
+    const listas = (id) => listasDoEnvio("conserto", "c10", de, [], id).map((l) => ids(l.itens));
+    expect(listas()).toEqual([["serrote"], ["bomba"]]);
+    expect(listas("escada")).toEqual([["escada", "serrote"], ["bomba"]]);
+    const foi = vai({ pendencia_id: "escada" });
+    expect(listasDoEnvio("conserto", "c10", de, [foi], "escada").map((l) => ids(l.itens))).toEqual([
+      ["serrote"],
+      ["bomba"],
+    ]);
   });
 
   it("na oficina: os defeitos marcados, e revisão e laudo em Fazer também, só deste caminhão", () => {
