@@ -135,6 +135,15 @@ export default function Layout({ children, currentPageName }) {
   const [grupoAtivo, setGrupoAtivo] = useState(null);
   const [empresasDoGrupo, setEmpresasDoGrupo] = useState([]);
 
+  // Cada tela tem o próprio Layout: vira false quando a pessoa abre outra.
+  const naTelaRef = useRef(true);
+  useEffect(() => {
+    naTelaRef.current = true;
+    return () => {
+      naTelaRef.current = false;
+    };
+  }, []);
+
   // Páginas de fornecedor e outras páginas públicas: NÃO requerem autenticação do
   // sistema principal. A lista mora em lib/paginas-publicas.js porque o sigoClient
   // também a usa (não leva portal nem página pública ao login quando o servidor
@@ -379,6 +388,12 @@ export default function Layout({ children, currentPageName }) {
       authData.perfil = vinculoEmpresa.perfil;
       sessionStorage.setItem("custom_auth", JSON.stringify(authData));
       sessionStorage.setItem("empresa_ativa", empresa.id);
+
+      // A pessoa abriu outra tela no meio da troca, e essa tela leu a empresa antiga: recarrega já na nova.
+      if (!naTelaRef.current) {
+        window.location.assign(redirectUrl || createPageUrl("Dashboard"));
+        return true;
+      }
 
       // Atualizar estado
       setEmpresaAtiva(empresa);
