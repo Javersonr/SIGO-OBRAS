@@ -74,11 +74,12 @@ export function trazerDoSigo({ caminhoes = [], kits = [] }, atuais = []) {
   return [...novas.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
 
-/** "Do caminhão: 2 por caminhão. Do eletricista: 1 por pessoa." */
+/** "Do caminhão: 2 por caminhão. Do eletricista: 1 por pessoa. Tem laudo." */
 export const deQuem = (f) =>
   Object.keys(MARCAS)
     .filter((marca) => f[marca])
     .map((marca) => `${MARCAS[marca].nome}: ${f[MARCAS[marca].campo]} ${MARCAS[marca].cada}.`)
+    .concat(f.laudo ? "Tem laudo." : [])
     .join(" ") || "Sem dono.";
 
 /** "2 por caminhão e 1 por pessoa" */
@@ -103,12 +104,17 @@ export const FILTROS = {
   todas: { nome: "Todas", passa: (f) => f.ativo },
   caminhao: { nome: "Do caminhão", passa: (f) => f.ativo && f.caminhao },
   eletricista: { nome: "Do eletricista", passa: (f) => f.ativo && f.eletricista },
+  // não é dono: põe a ferramenta na vistoria dos laudos, sozinha ou com as outras marcas
+  laudo: { nome: "Tem laudo", passa: (f) => f.ativo && f.laudo },
   // sem dono não vai ao celular, e a foto não faz falta: a mesma conta da _cam_faltas (0196)
   sem_foto: { nome: "Sem foto", passa: (f) => f.ativo && temDono(f) && !f.foto_ref },
-  sem_dono: { nome: "Sem dono", passa: (f) => f.ativo && !temDono(f) },
+  // a que só tem laudo está certa: é a que só entra na vistoria dos laudos
+  sem_dono: { nome: "Sem dono", passa: (f) => f.ativo && !temDono(f) && !f.laudo },
   fora: { nome: "Fora da lista", passa: (f) => !f.ativo },
 };
 export const quantas = (itens, filtro) => itens.filter(FILTROS[filtro].passa).length;
+/** O banco sem a 0207 não traz `laudo` nas ferramentas, nem guarda a marca: a tela não oferece o que se perderia. */
+export const guardaLaudo = (itens) => itens.every((f) => f.laudo !== undefined);
 /** Os ids do que aparece na lista. */
 export const quaisAparecem = (itens, filtro, busca) =>
   new Set(
@@ -136,6 +142,7 @@ export const paraGravar = (f) => ({
   nome: f.nome.trim(),
   caminhao: f.caminhao,
   eletricista: f.eletricista,
+  laudo: f.laudo,
   quantidade: Number(f.quantidade) || 1,
   quantidade_eletricista: Number(f.quantidade_eletricista) || 1,
   foto_ref: f.foto_ref,

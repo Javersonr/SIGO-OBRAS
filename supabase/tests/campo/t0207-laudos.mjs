@@ -1,8 +1,10 @@
 // 0207, a vistoria dos laudos: uma ferramenta por registro, no caminhão ou no estoque, o tacógrafo do caminhão, e a
-// etiqueta lida no escritório.
+// etiqueta lida no escritório. Os ajustes da 0208 (as contas das lidas e das vencidas, a unidade que não existe, a
+// ferramenta refeita, o pedido sem login, quem anotou sem nome e duas pessoas na mesma): t0208-laudos-ajustes.
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import {
+  aUnidade,
   agora,
   cenario,
   enviar,
@@ -147,6 +149,10 @@ test("caminhão: três do mesmo, cada um com a sua foto e a sua etiqueta", async
     ruins: 1,
     sem_etiqueta: 1,
     lidas: 0,
+    // as três contas do que o escritório leu, da 0208
+    vencidas: 0,
+    perto: 0,
+    sem_data: 0,
   });
 
   const inteira = await ver(v);
@@ -224,7 +230,11 @@ test("tacógrafo: um por caminhão, e no estoque não existe", async () => {
     itens.map((i) => [i.chave, i.nome, i.foto_ref, i.unidades.length, i.unidades[0].tem_etiqueta]),
     [["tacografo", "Tacógrafo", null, 1, true]]
   );
-  const lida = await rpc(db, c.sst, "cam_laudo_anotar", [r.id, 1, "123", "2027-05-10"]);
+  const lida = aUnidade(
+    await rpc(db, c.sst, "cam_laudo_anotar", [r.id, 1, "123", "2027-05-10"]),
+    r.id,
+    1
+  );
   assert.equal(lida.vence_em, "2027-05-10");
   // com ferramentas na mesma vistoria, ele fica no fim da lista
   await enviar(db, c.cel, laudo(v, c.c1, f["Luva isolante"], ["boa"], { nome: "Luva isolante" }));
@@ -306,18 +316,18 @@ test("a etiqueta lida no escritório: vale a última, e só quem edita escreve",
   const anotar = (n, numero, vence, quem = c.sst) =>
     rpc(db, quem, "cam_laudo_anotar", [r.id, n, numero, vence]);
 
-  const lida = await anotar(1, "  10562 / 24 ", "2026-12-30");
+  const lida = aUnidade(await anotar(1, "  TESTE-1 / 24 ", "2026-12-30"), r.id, 1);
   assert.deepEqual(
     [lida.n, lida.numero, lida.vence_em, lida.lida, lida.lida_por],
-    [1, "10562 / 24", "2026-12-30", true, "Rita da Segurança"]
+    [1, "TESTE-1 / 24", "2026-12-30", true, "Rita da Segurança"]
   );
-  await anotar(1, "10563", "2027-01-02"); // corrigiu
+  await anotar(1, "TESTE-2", "2027-01-02"); // corrigiu
   await anotar(2, null, null); // não dá para ler
   const { unidades } = (await ver(v)).itens[0];
   assert.deepEqual(
     unidades.map((u) => [u.numero, u.vence_em, u.lida]),
     [
-      ["10563", "2027-01-02", true],
+      ["TESTE-2", "2027-01-02", true],
       [null, null, true],
     ]
   );
@@ -383,8 +393,10 @@ test("o número da vistoria nasce no celular: repetido por outra empresa, cada u
   assert.equal(JSON.stringify(outra).includes(meu.id), false);
   const [feita] = (await rpc(db, c.admin2, "cam_laudos", [c.e2])).feitas;
   assert.deepEqual([feita.ferramentas, feita.pecas, feita.ruins, feita.terminou], [2, 4, 4, false]);
-  // anotar a etiqueta devolve a unidade da empresa de quem anota
-  const lida = await rpc(db, c.sst, "cam_laudo_anotar", [meu.id, 2, "77", "2027-03-01"]);
+  // anotar a etiqueta devolve a vistoria da empresa de quem anota
+  const depois = await rpc(db, c.sst, "cam_laudo_anotar", [meu.id, 2, "77", "2027-03-01"]);
+  assert.deepEqual(depois, { ...(await ver(v, c.sst)), gravou: true });
+  const lida = aUnidade(depois, meu.id, 2);
   assert.deepEqual([lida.n, lida.resposta, lida.numero], [2, "ruim", "77"]);
   await recusa(rpc(db, c.admin2, "cam_laudo_anotar", [meu.id, 1, "x", null]), /./);
 });

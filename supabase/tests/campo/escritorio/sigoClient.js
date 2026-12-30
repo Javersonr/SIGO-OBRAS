@@ -4,13 +4,28 @@ export const trocarPessoa = (nova) => {
   quem = nova;
 };
 
-async function mandar(endereco, corpo) {
-  const r = await fetch(endereco, { method: "POST", body: JSON.stringify(corpo) });
+async function mandar(endereco, corpo, signal) {
+  const r = await fetch(endereco, { method: "POST", body: JSON.stringify(corpo), signal });
   if (!r.ok) throw new Error(`O servidor de teste respondeu ${r.status}: ${await r.text()}`);
   return r.json();
 }
 
-export const supabase = { rpc: (nome, args) => mandar("/rpc", { quem, nome, args }) };
+// como o cliente de verdade: o que falha no caminho volta como erro na resposta, e a tela diz "Sem internet"; e o pedido
+// aceita o sinal de quem desiste de esperar (a leitura das etiquetas, depois de 20 segundos)
+export const supabase = {
+  rpc: (nome, args) => {
+    const corte = new AbortController();
+    const pedido = mandar("/rpc", { quem, nome, args }, corte.signal).catch((e) => ({
+      data: null,
+      error: { message: `${e.name}: ${e.message}` },
+    }));
+    pedido.abortSignal = (sinal) => {
+      sinal.addEventListener("abort", () => corte.abort());
+      return pedido;
+    };
+    return pedido;
+  },
+};
 
 export const resolveStorageUrl = async (ref) => {
   if (!ref || /^(https?:|data:|blob:)/i.test(ref)) return ref || null;
@@ -42,7 +57,7 @@ const tabela = {
   create: soNoSite,
   update: soNoSite,
 };
-// as duas que o servidor de teste também tem
+// menos estas duas, que o servidor de teste também tem: os fornecedores e as peças do Ferramental
 const lidas = Object.fromEntries(
   ["Fornecedor", "Ferramenta"].map((nome) => [
     nome,

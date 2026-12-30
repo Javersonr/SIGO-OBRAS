@@ -5,6 +5,7 @@
 //   Caminhão 2: sem munck, com o guia feito; dos dois Não Conformes, um já foi consertado. A revisão e o óleo venceram, e
 //     a vistoria das ferramentas achou muita coisa
 //   Caminhão 3: licenciamento vencido, parado pelo Sistema
+// À parte, para o servidor.mjs: a vistoria dos laudos nos dois primeiros e no estoque, e as peças do Ferramental.
 import { jsPDF } from "jspdf";
 import {
   agora,
@@ -57,12 +58,12 @@ function laudo(titulo, linhas) {
 }
 
 /** No lugar da foto, um desenho que diz o que ela mostraria. */
-const foto = (texto) =>
+const foto = (texto, embaixo = "Foto de mentira, só para teste") =>
   Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600">
     <rect width="800" height="600" fill="#475569"/><rect x="60" y="60" width="680" height="480" rx="24" fill="#cbd5e1"/>
     <g font-family="sans-serif" text-anchor="middle" fill="#1e293b">
       <text x="400" y="290" font-size="44" font-weight="700">${texto}</text>
-      <text x="400" y="350" font-size="26">Foto de mentira, só para teste</text></g></svg>`);
+      <text x="400" y="350" font-size="26">${embaixo}</text></g></svg>`);
 
 async function pessoas(db, c) {
   for (const [chave, n, nome, , funcao] of DA_EMPRESA) {
@@ -398,6 +399,11 @@ export async function ferramentasEEnvios(db, c, guardar) {
   );
 }
 
+async function tudoEntrou(db) {
+  const separados = await todos(db, "select erro from public.cam_envio where separado is not null");
+  if (separados.length) throw new Error(`não entrou: ${separados[0].erro}`);
+}
+
 /** O guia do Caminhão 2: João respondeu, com o técnico ao lado, uma semana antes ou no começo do mês. */
 async function guiaFeito(db, c, guardar) {
   const passaram = Math.min(8, Number(dia().slice(8)) - 1);
@@ -443,8 +449,7 @@ async function guiaFeito(db, c, guardar) {
     return { registro, arquivo, bytes: foto(mostra) };
   });
   await enviar(db, c.cel, [...defeitos.map((d) => d.registro), g]);
-  const separados = await todos(db, "select erro from public.cam_envio where separado is not null");
-  if (separados.length) throw new Error(`o guia não entrou: ${separados[0].erro}`);
+  await tudoEntrou(db);
   for (const { arquivo, bytes } of defeitos) {
     const ref = guardar("campo-arquivos", `${arquivo.id}.svg`, bytes, "image/svg+xml");
     const chegou = [arquivo.id, ref, "image/jpeg", bytes.length, arquivo.sha256];
@@ -494,4 +499,146 @@ export async function empresaDeMentira(db, guardar) {
   await fornecedores(db, c);
   daEmpresa("inspecoes", "cones.jpg", foto("Cones"), "image/svg+xml"); // a foto que ferramentas() cadastra
   return c;
+}
+
+const COM_LAUDO = [
+  { nome: "Vara de manobra", caminhao: true, quantidade: 2 },
+  { nome: "Detector de tensão", caminhao: true },
+  { nome: "Luva isolante de alta tensão", eletricista: true },
+  { nome: "Vara telescópica", caminhao: true },
+  { nome: "Bastão pega-tudo" }, // não é do caminhão nem do eletricista: só na vistoria dos laudos
+].map((f, i) => ({ ...f, laudo: true, ordem: i + 1 }));
+
+/** As ferramentas com laudo e três vistorias delas: a do estoque já lida, a do Caminhão 1 por ler e a do 2 pela metade. */
+export async function laudosDasFerramentas(db, c, guardar) {
+  // a que já está na lista, porque ferramentasEEnvios a pôs, ganha a marca do laudo e entra também no Caminhão 1
+  const { itens: antes } = await rpc(db, c.sst, "cam_ferramentas", [c.e1]);
+  const lista = COM_LAUDO.map((f) => {
+    const id = antes.find((a) => a.nome === f.nome)?.id;
+    return id ? { id, laudo: true, ordem: f.ordem, por_caminhao: { [c.c3]: 0 } } : f;
+  });
+  const { itens } = await rpc(db, c.sst, "cam_ferramentas_salvar", [c.e1, lista]);
+  const ids = Object.fromEntries(itens.map((i) => [i.nome, i.id]));
+
+  // De cada unidade, `numero` e `vence` (em dias) são o que a foto da etiqueta mostra: sem eles, ela ainda não chegou.
+  const olhar = async (vez, nome, unidades, quantas = unidades.length) => {
+    const id = novoId();
+    const chave = ids[nome] ?? "tacografo";
+    const fotos = unidades
+      .flatMap(({ numero, vence, motivo }, i) => [
+        { n: i + 1, ponto: chave, desenho: foto(nome) },
+        {
+          n: i + 1,
+          ponto: `laudo:${chave}`,
+          motivo,
+          desenho: numero && foto(`Nº ${numero}`, `Vence em ${br(dia(vence))}`),
+        },
+      ])
+      .map((f) => ({
+        ...f,
+        id: novoId(),
+        sha256: f.motivo ? null : sha(novoId()),
+        tirada_em: vez.fim,
+      }));
+    const dados = {
+      ...vez,
+      chave,
+      nome,
+      quantas,
+      unidades: unidades.map(({ texto }, i) => ({
+        n: i + 1,
+        resposta: texto ? "ruim" : "boa",
+        texto,
+      })),
+      arquivos: fotos.map(({ desenho, ...f }) => f),
+    };
+    await enviar(db, c.cel, { id, tipo: "laudo", dados });
+    for (const { id: arquivo, desenho, sha256 } of fotos.filter((f) => f.desenho)) {
+      const ref = guardar(`campo-arquivos/${c.e1}/${arquivo}.svg`, desenho, "image/svg+xml");
+      await srv(db, "cam_arquivo_chegou", [arquivo, ref, "image/jpeg", desenho.length, sha256]);
+    }
+    for (const [i, u] of unidades.entries())
+      if (u.lida) await rpc(db, c.sst, "cam_laudo_anotar", [id, i + 1, u.numero, dia(u.vence)]);
+  };
+  const vez = (caminhao_id, chave, nome, inicio) => ({
+    vistoria_id: novoId(),
+    caminhao_id,
+    feito_por: { id: c[chave], nome, cpf: c.cpf[chave] },
+    inicio,
+    fim: new Date(Date.parse(inicio) + 26 * 60e3).toISOString(),
+  });
+  const SEM = { motivo: "Não tem etiqueta" };
+  const LUVA = "Luva isolante de alta tensão";
+
+  const estoque = vez("estoque", "almir", "Almir Costa", haDias(2, 14));
+  await olhar(estoque, "Vara de manobra", [
+    { numero: "90180", vence: -8, lida: true },
+    { numero: "90184", vence: 75, lida: true },
+  ]);
+  await olhar(estoque, "Detector de tensão", []);
+  await olhar(estoque, LUVA, [
+    { numero: "LV-2207", vence: 19, lida: true, texto: "Furada na ponta do dedo" },
+  ]);
+  await olhar(estoque, "Vara telescópica", [SEM]);
+  await olhar({ ...estoque, terminou: true }, "Bastão pega-tudo", [
+    { numero: "BP 0031", vence: 140, lida: true },
+  ]);
+
+  const primeiro = vez(c.c1, "joao", "João Motorista", haDias(1, 7));
+  await olhar(primeiro, "Vara de manobra", [
+    { numero: "90181", vence: 12 },
+    { numero: "90182", vence: -40, texto: "Quebrou a ponta, e o engate está frouxo" },
+    SEM,
+  ]);
+  await olhar(primeiro, "Detector de tensão", [{}]);
+  await olhar(primeiro, LUVA, [
+    { numero: "LV-2201", vence: 190, lida: true },
+    { numero: "LV-2202", vence: 190 },
+  ]);
+  await olhar(primeiro, "Vara telescópica", []);
+  await olhar({ ...primeiro, terminou: true }, "Tacógrafo", [
+    { numero: "7.411.902-5", vence: 310 },
+  ]);
+
+  const segundo = vez(c.c2, "tiago", "Tiago Campos", agora(45));
+  await olhar(segundo, "Vara de manobra", [{ numero: "90190", vence: 88 }], 2);
+  await tudoEntrou(db);
+}
+
+/** O cadastro do Ferramental. A tabela `ferramenta` não existe neste banco: o servidor.mjs é que entrega as peças à tela. */
+export function pecasDoFerramental(c) {
+  const peca = (descricao, numero_laudo, vence, resto) => ({
+    id: novoId(),
+    descricao,
+    ativo: true,
+    laudo_obrigatorio: true,
+    numero_laudo,
+    data_vencimento_laudo: vence === null ? null : dia(vence),
+    localizacao: null,
+    funcionario_id: null,
+    ...resto,
+  });
+  const em = (localizacao) => ({ localizacao });
+  const com = (chave, funcionario_nome) => ({ funcionario_id: c[chave], funcionario_nome });
+  const VARA = "BASTÃO DE MANOBRA COM 6 ELEMENTOS 8,15 M";
+  const LUVA = "LUVA DE BORRACHA ISOLANTE 17 KV CLASSE 2";
+  const GATO =
+    "DISPOSITIVO PARA IÇAMENTO DE POSTE DT E CC COM LAUDO DE CAPACIDADE DE CARGA (TIPO GATO)";
+  return [
+    peca(VARA, "90180", -8),
+    peca(VARA, "90184", 75),
+    peca(VARA, "90181", 12, em("AAA-1A11")),
+    peca(VARA, "90182", -40, em("AAA-1A11")),
+    peca(VARA, "90190", 88, em("BBB2B22")),
+    peca(GATO, "9999-0001/ART-EX-2025", 0, em("AAA-1A11")),
+    peca(GATO, null, null, em("BBB2B22")),
+    peca("DETECTOR DE MT 1 A 69 KV", "D-0417", -95, em("AAA-1A11")),
+    peca("DETECTOR DE MT 1 A 69 KV", "D-0418", 210, em("EEE4E44")),
+    peca(LUVA, "LV-2201", 190, com("joao", "João Motorista")),
+    peca(LUVA, "LV-2202", 190, com("joao", "João Motorista")),
+    peca(LUVA, "LV-2207", 19),
+    peca(LUVA, null, 30, com("ana", "Ana da Turma")),
+    peca("BASTÃO PEGA-TUDO", "BP 0031", 140),
+    peca("BASTÃO DE MANOBRA OU VARA TELESCÓPICA", null, null),
+  ];
 }

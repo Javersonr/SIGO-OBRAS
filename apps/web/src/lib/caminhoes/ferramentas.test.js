@@ -6,6 +6,7 @@ import {
   excecoes,
   faltaNaFerramenta,
   gravarNaHora,
+  guardaLaudo,
   nomeCurto,
   paraGravar,
   paraGravarPorEquipe,
@@ -117,6 +118,30 @@ describe("a lista", () => {
     expect(contagens.map((filtro) => quantas(itens, filtro))).toEqual([4, 2, 2, 2, 1, 1]);
   });
 
+  it("tem laudo é uma marca à parte: não diz de quem é, e vale sozinha ou com as outras", () => {
+    const comLaudo = itens.map((f) => ({ ...f, laudo: f.id !== "2" }));
+    expect(quantas(comLaudo, "laudo")).toBe(3);
+    expect(quantas(itens, "laudo")).toBe(0); // banco sem a 0207
+    expect(deQuem(comLaudo[0])).toBe("Do eletricista: 1 por pessoa. Tem laudo.");
+    expect(deQuem(comLaudo[3])).toBe("Tem laudo.");
+    expect(faltaNaFerramenta(comLaudo[3])).toBeNull();
+  });
+
+  it("a que só tem laudo não está sem dono: é a que só entra na vistoria dos laudos", () => {
+    const lencol = (laudo) => itens.map((f) => (f.id === "4" ? { ...f, laudo } : f));
+    expect(quantas(lencol(true), "sem_dono")).toBe(0);
+    expect([...quaisAparecem(lencol(true), "sem_dono", "")]).toEqual([]);
+    // sem nenhuma das três marcas, continua sem dono; e também no banco sem a 0207, que não traz a marca
+    expect(quantas(lencol(false), "sem_dono")).toBe(1);
+    expect([...quaisAparecem(itens, "sem_dono", "")]).toEqual(["4"]);
+  });
+
+  it("a lista diz se o banco guarda a marca de laudo: sem a 0207, a ferramenta nova não a oferece", () => {
+    expect(guardaLaudo(itens)).toBe(false);
+    expect(guardaLaudo(itens.map((f) => ({ ...f, laudo: false })))).toBe(true);
+    expect(guardaLaudo([])).toBe(true); // a lista vazia não diz nada: vale o banco de agora
+  });
+
   it("a busca não liga para acento e vale dentro do filtro", () => {
     expect([...quaisAparecem(itens, "todas", "LENCOL iso")]).toEqual(["4"]);
     expect([...quaisAparecem(itens, "caminhao", "ci")]).toEqual(["3"]);
@@ -219,6 +244,10 @@ describe("a folha de edição", () => {
     expect(soOQueMudou({ ...f, por_caminhao: { c1: "", c2: 0 } }, f)).toEqual({
       id: "1",
       por_caminhao: { c2: 0 },
+    });
+    expect(soOQueMudou({ ...f, laudo: true }, { ...f, laudo: false })).toEqual({
+      id: "1",
+      laudo: true,
     });
     const comFoto = { ...f, foto_ref: "inspecoes/e1/cones.jpg" };
     expect(soOQueMudou({ ...comFoto, foto_ref: null }, comFoto)).toEqual({

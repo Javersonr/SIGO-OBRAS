@@ -24,7 +24,8 @@ import {
  * Visualizador de anexos em JANELA FLUTUANTE: não bloqueia a tela, arrasta
  * pelo título, redimensiona pelo canto e pode ser destacada numa janela
  * própria do navegador (para levar a outro monitor). Mesma API do antigo
- * diálogo: <AnexoViewer anexo open onOpenChange />.
+ * diálogo: <AnexoViewer anexo open onOpenChange />. Onde o anexo muda com a
+ * janela aberta, `semJanelaPropria`: a do navegador ficaria parada no anterior.
  *
  * Esc fecha só a janela: o Sheet/Dialog Radix aberto por baixo ignora esse Esc
  * (marca `fechouJanelaFlutuante`, ver ui/janela-flutuante.js) e o formulário
@@ -141,7 +142,7 @@ function BotaoAcao({ onClick, children }) {
   );
 }
 
-export default function AnexoViewer({ anexo, open, onOpenChange }) {
+export default function AnexoViewer({ anexo, open, onOpenChange, semJanelaPropria }) {
   const [geo, setGeo] = useState(null);
   const [maximizada, setMaximizada] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -427,13 +428,15 @@ export default function AnexoViewer({ anexo, open, onOpenChange }) {
           <Botao titulo="Baixar" onClick={baixar} disabled={!fileUrl}>
             <Download className="w-4 h-4" />
           </Botao>
-          <Botao
-            titulo="Destacar em janela própria (arraste para outro monitor)"
-            onClick={destacar}
-            disabled={!fileUrl}
-          >
-            <ExternalLink className="w-4 h-4" />
-          </Botao>
+          {!semJanelaPropria && (
+            <Botao
+              titulo="Destacar em janela própria (arraste para outro monitor)"
+              onClick={destacar}
+              disabled={!fileUrl}
+            >
+              <ExternalLink className="w-4 h-4" />
+            </Botao>
+          )}
           <Botao
             titulo={maximizada ? "Restaurar" : "Maximizar"}
             onClick={() => setMaximizada((m) => !m)}

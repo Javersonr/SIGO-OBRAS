@@ -1,5 +1,5 @@
-// A única porta da aba Caminhões para o banco: as funções cam_ das migrações 0196 e 0199. Nenhuma tabela cam_ é lida
-// direto.
+// A única porta da aba Caminhões para o banco: as funções cam_ das migrações 0196, 0199 e 0207. Nenhuma tabela cam_ é
+// lida direto.
 import { supabase } from "@/api/sigoClient";
 import { sigo } from "@/api/sigoClient"; // só para os dois cadastros que não são das cam_
 import { lugarComPlaca } from "@/lib/ferramental-peca";
@@ -10,9 +10,11 @@ const traduzir = (erro) =>
     ? new Error("Sem internet. Confira e tente de novo.")
     : erro;
 
-async function rpc(nome, args) {
+/** `sinal`: o de quem pode desistir de esperar (comPrazo, lá embaixo). */
+async function rpc(nome, args, sinal) {
   if (!supabase) throw new Error("Sem conexão com o servidor.");
-  const { data, error } = await supabase.rpc(nome, args);
+  const pedido = supabase.rpc(nome, args);
+  const { data, error } = await (sinal ? pedido.abortSignal(sinal) : pedido);
   if (error) throw traduzir(error);
   return data;
 }
@@ -151,3 +153,41 @@ export const salvarEquipe = (empresaId, pessoas) =>
   rpc("cam_equipe_salvar", { p_empresa_id: empresaId, p_pessoas: pessoas });
 export const ligarGuias = (empresaId, sim) =>
   rpc("cam_guias_ligar", { p_empresa_id: empresaId, p_ligar: sim });
+
+/** As vistorias dos laudos, em números, da mais nova para a mais velha: { posso_editar, feitas }. */
+export const lerLaudos = (empresaId) => rpc("cam_laudos", { p_empresa_id: empresaId });
+/** Uma vistoria inteira, com cada unidade e as fotos. */
+export const verLaudo = (id) => rpc("cam_laudo_ver", { p_vistoria_id: id });
+const PRAZO_MS = 20_000;
+/**
+ * O que está escrito na etiqueta; os dois vazios = não dá para ler. Corrigir é gravar de novo: o banco só acrescenta, e
+ * vale a última leitura. `leitura`: o número desta, feito na tela. `conhecidas`: as leituras desta peça que a pessoa já
+ * viu, e as que a tela já mandou. Se a última não é uma delas, outra pessoa leu nesse meio tempo, e o banco não grava.
+ * Devolve a vistoria como ficou, e `gravou`.
+ *
+ * A internet lenta que não cai deixaria a tela esperando sem fim: passado o prazo, para de esperar e corta o pedido. Ele
+ * pode já ter chegado: a frase não diz que não gravou.
+ */
+export function anotarLaudo({ laudo_id, n }, { numero, vence_em }, leitura, conhecidas) {
+  const corte = new AbortController();
+  let relogio;
+  const demorou = new Promise((_, recusar) => {
+    relogio = setTimeout(() => {
+      corte.abort();
+      recusar(new Error("A internet está lenta. Não deu para saber se gravou. Grave de novo."));
+    }, PRAZO_MS);
+  });
+  const pedido = rpc(
+    "cam_laudo_anotar",
+    {
+      p_laudo_id: laudo_id,
+      p_n: n,
+      p_numero: numero,
+      p_vence_em: vence_em,
+      p_id: leitura,
+      p_conhecidas: conhecidas,
+    },
+    corte.signal
+  );
+  return Promise.race([pedido, demorou]).finally(() => clearTimeout(relogio));
+}

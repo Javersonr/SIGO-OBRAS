@@ -1,4 +1,5 @@
-// A aba "Caminhões" da Segurança do Trabalho: o dia, o que o gestor decide, os guias, o cadastro e o mês.
+// A aba "Caminhões" da Segurança do Trabalho: o dia, o que o gestor decide, os laudos das ferramentas, os guias, o cadastro
+// e o mês.
 import React, { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,11 +11,13 @@ import { BotaoGrande, Carregando, Faixa, useDados } from "./comum";
 import Guias from "./Guias";
 import Hoje from "./Hoje";
 import Irregular from "./Irregular";
+import LaudosDasFerramentas from "./LaudosDasFerramentas";
 import Mes from "./Mes";
 
 const PARTES = [
   ["hoje", "Hoje"],
   ["irregular", "Irregular"],
+  ["laudos", "Laudos"],
   ["guias", "Guias"],
   ["cadastro", "Cadastro"],
   ["mes", "Mês"],
@@ -40,7 +43,8 @@ export default function Caminhoes({
   // `alvo`: o problema que a parte Irregular manda resolver em Guias
   const [{ parte, alvo }, setOnde] = useState({ parte: parteDe(ver) });
   const irPara = (parte, alvo) => setOnde({ parte, alvo });
-  const [pedidos, setPedidos] = useState(0); // o botão "Atualizar" relê também os Guias, o Cadastro e o Mês
+  const [pedidos, setPedidos] = useState(0); // o botão "Atualizar" relê também as outras partes
+  const [voltas, setVoltas] = useState(0); // quantas vezes a pessoa voltou para a aba do navegador
   useEffect(() => irPara(parteDe(ver)), [ver]);
 
   const { dados, erro, carregando, recarregar } = useDados(async () => {
@@ -56,9 +60,14 @@ export default function Caminhoes({
     return { painel, irregular, envios: manutencoes?.envios };
   }, [empresaId, versao]);
 
-  // quem deixa a aba aberta o dia todo vê o que chegou ao voltar para ela
+  // quem deixa a aba aberta o dia todo vê o que chegou ao voltar para ela: o dia, o que há para decidir e, na parte
+  // Laudos, a vistoria que a equipe acabou de mandar. As outras partes não são lidas de novo: perderiam o que está aberto.
   useEffect(() => {
-    const voltou = () => !document.hidden && recarregar();
+    const voltou = () => {
+      if (document.hidden) return;
+      setVoltas((n) => n + 1);
+      recarregar();
+    };
     document.addEventListener("visibilitychange", voltou);
     return () => document.removeEventListener("visibilitychange", voltou);
   }, [recarregar]);
@@ -150,6 +159,14 @@ export default function Caminhoes({
           empresa={empresaAtiva}
           recarregar={recarregar}
           irPara={irPara}
+        />
+      )}
+      {parte === "laudos" && (
+        <LaudosDasFerramentas
+          key={empresaId}
+          empresaAtiva={empresaAtiva}
+          painel={painel}
+          versao={`${pedidos}/${voltas}`}
         />
       )}
       {parte === "guias" && (

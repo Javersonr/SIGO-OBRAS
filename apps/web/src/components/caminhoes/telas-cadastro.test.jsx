@@ -737,6 +737,38 @@ describe("Ferramentas", () => {
     expect(nomes(linha(FORA_DA_LISTA))).toEqual(["Foice", "Pôr de volta na lista"]);
   });
 
+  it("tem laudo é a terceira marca, ligada sozinha ou com as outras; o banco sem a 0207 não a mostra", () => {
+    const marcas = (f) => nomes(linha(f)).slice(1);
+    expect(marcas(FERRAMENTA)).toEqual(["Do caminhão", "Do eletricista"]);
+    expect(marcas({ ...FERRAMENTA, laudo: false })).toContain("Tem laudo");
+    expect(marcados(linha({ ...FERRAMENTA, laudo: true }))).toEqual(["Do caminhão", "Tem laudo"]);
+    const soLaudo = linha({ ...SEM_DONO, laudo: true });
+    expect(marcados(soLaudo)).toEqual(["Tem laudo"]);
+    // sem dono ela não entra na vistoria de caminhão nenhum: só na do estoque
+    expect(texto(soLaudo)).toContain("Cavadeira Só na vistoria dos laudos do estoque.");
+    expect(texto(soLaudo)).not.toContain("Sem dono");
+  });
+
+  it("o filtro Tem laudo só aparece quando há alguma marcada", () => {
+    expect(texto(ver(ferramentas(), "todas"))).not.toContain("Tem laudo");
+    const itens = [FERRAMENTA, { ...LUVA, laudo: true }, { ...SEM_DONO, laudo: false }];
+    const html = ver(ferramentas({ itens }), "laudo");
+    expect(nomes(html)).toContain("Tem laudo 1");
+    expect(queAparecem(html)).toEqual(["Luva isolante"]);
+  });
+
+  it("a que só tem laudo está certa: não entra no aviso nem no filtro das sem dono", () => {
+    const itens = [FERRAMENTA, LUVA, { ...SEM_DONO, laudo: true }];
+    const html = ver(ferramentas({ itens }), "sem_dono");
+    expect(texto(html)).toContain("1 sem foto");
+    expect(texto(html)).not.toMatch(/\d sem dono/);
+    expect(nomes(html)).toEqual(expect.arrayContaining(["Tem laudo 1", "Sem dono 0"]));
+    expect(queAparecem(html)).toEqual([]);
+    // sem nenhuma das três marcas, o aviso continua
+    const semNada = ver(ferramentas({ itens: [FERRAMENTA, { ...SEM_DONO, laudo: false }] }));
+    expect(texto(semNada)).toContain("1 sem dono");
+  });
+
   it("escolhendo várias, a linha vira uma caixa de marcar com o nome da ferramenta", () => {
     expect(linha(FERRAMENTA)).not.toContain('role="checkbox"');
     for (const escolhida of [true, false]) {
@@ -796,7 +828,20 @@ describe("Ferramentas", () => {
     expect(texto(html)).toContain("Escreva o nome da ferramenta.");
     expect(botao(html, "Salvar").travado).toBe(true);
     expect(nomes(html)).not.toContain("Tirar da lista");
+    // o banco sem a 0207 não guardaria a marca: a folha só oferece "Tem laudo" a quem veio com ela
+    expect(nomes(html)).not.toContain("Tem laudo");
+    expect(nomes(editar({ ...nova, laudo: false }))).toContain("Tem laudo");
     expect(texto(editar(SEM_DONO))).toContain("Sem dono, ela não aparece no celular.");
+    // com laudo ela aparece, mesmo sem dono
+    const comLaudo = editar({ ...SEM_DONO, laudo: true });
+    expect(marcados(comLaudo)).toEqual(["Tem laudo"]);
+    expect(texto(comLaudo)).toContain("Entra só na vistoria dos laudos do estoque");
+    expect(texto(comLaudo)).not.toContain("não aparece no celular");
+    // com dono, entra também na do caminhão
+    const doCaminhao = texto(editar({ ...FERRAMENTA, laudo: true }));
+    expect(doCaminhao).toContain("Entra na vistoria dos laudos: a equipe tira a foto dela");
+    expect(doCaminhao).not.toContain("do estoque");
+    expect(botao(comLaudo, "Salvar").travado).toBe(false);
   });
 
   it("a que saiu da lista volta pela edição", () => {
@@ -1018,7 +1063,12 @@ it("nenhuma palavra que a pessoa não entende", () => {
       <Ferramentas empresaId="e1" filtro="todas" abrir={nada} aoFechar={nada} aoGravar={nada} />
     ),
     renderToStaticMarkup(
-      <Edicao f={FERRAMENTA} caminhoes={OS_DOIS} salvar={nada} aoFechar={nada} />
+      <Edicao
+        f={{ ...FERRAMENTA, laudo: true }}
+        caminhoes={OS_DOIS}
+        salvar={nada}
+        aoFechar={nada}
+      />
     ),
     renderToStaticMarkup(<RegraDaFoto empresaId="e1" foto="dez" />),
     renderToStaticMarkup(<Varias escolhidas={[FERRAMENTA]} aparecem={3} />),

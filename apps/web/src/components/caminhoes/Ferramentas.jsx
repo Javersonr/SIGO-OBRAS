@@ -24,6 +24,7 @@ import {
   faltaNaFerramenta,
   FILTROS,
   gravarNaHora,
+  guardaLaudo,
   MARCAS,
   quaisAparecem,
   quantas,
@@ -124,8 +125,8 @@ function Foto({ f, trocar, className }) {
   );
 }
 
-/** Uma das duas marcas: liga e desliga com um toque, e grava na hora. */
-function Marca({ f, marca, gravar }) {
+/** Do caminhão, do eletricista ou tem laudo: liga e desliga com um toque, e grava na hora. */
+function Marca({ f, marca, gravar, className }) {
   const { fazer, ocupado } = useAcao();
   const ligada = f[marca];
   return (
@@ -133,10 +134,11 @@ function Marca({ f, marca, gravar }) {
       cor="verde"
       marcada={ligada}
       disabled={ocupado}
+      className={className}
       onClick={() => fazer(() => gravar(f, { [marca]: !ligada }))}
     >
       {!ligada && <Square className="text-slate-400" />}
-      {MARCAS[marca].nome}
+      {FILTROS[marca].nome}
     </Opcao>
   );
 }
@@ -187,8 +189,13 @@ export const Linha = memo(function Linha({
                       <span className="font-medium text-slate-900 underline">Mudar</span>
                     </span>
                   ) : (
-                    <span className="block text-sm text-amber-800">
-                      Sem dono: não aparece no celular.
+                    <span
+                      className={cn("block text-sm", f.laudo ? "text-slate-600" : "text-amber-800")}
+                    >
+                      {/* sem dono ela não entra na vistoria de caminhão nenhum: no celular, só na do estoque */}
+                      {f.laudo
+                        ? "Só na vistoria dos laudos do estoque."
+                        : "Sem dono: não aparece no celular."}
                     </span>
                   ))}
               </span>
@@ -210,6 +217,10 @@ export const Linha = memo(function Linha({
             {Object.keys(MARCAS).map((marca) => (
               <Marca key={marca} f={f} marca={marca} gravar={gravar} />
             ))}
+            {/* o banco sem a 0207 não traz a marca */}
+            {f.laudo !== undefined && (
+              <Marca f={f} marca="laudo" gravar={gravar} className="col-span-2 min-h-11" />
+            )}
           </div>
         ) : (
           <BotaoGrande variant="outline" onClick={() => gravar(f, { ativo: true })}>
@@ -286,6 +297,7 @@ const NOVA = {
   nome: "",
   caminhao: false,
   eletricista: false,
+  laudo: false,
   quantidade: 1,
   quantidade_eletricista: 1,
   foto_ref: null,
@@ -316,7 +328,12 @@ export function Edicao({ f, caminhoes, salvar, aoFechar }) {
       rodape={
         <Gravar
           falta={faltaNaFerramenta(form)}
-          resumo={!form.caminhao && !form.eletricista && "Sem dono, ela não aparece no celular."}
+          resumo={
+            !form.caminhao &&
+            !form.eletricista &&
+            !form.laudo &&
+            "Sem dono, ela não aparece no celular."
+          }
           erro={erro}
           ocupado={ocupado || foto.ocupado}
           onClick={() => gravar(soOQueMudou(form, f))}
@@ -389,6 +406,24 @@ export function Edicao({ f, caminhoes, salvar, aoFechar }) {
             </div>
           ))}
         </div>
+        {form.laudo !== undefined && (
+          <div className="space-y-2">
+            <Opcao
+              cor="verde"
+              marcada={form.laudo}
+              className="w-full"
+              onClick={() => mudar({ laudo: !form.laudo })}
+            >
+              {!form.laudo && <Square className="text-slate-400" />}
+              {FILTROS.laudo.nome}
+            </Opcao>
+            <p className="text-sm text-slate-600">
+              {form.caminhao || form.eletricista
+                ? "Entra na vistoria dos laudos: a equipe tira a foto dela e a da etiqueta."
+                : "Entra só na vistoria dos laudos do estoque: a equipe tira a foto dela e a da etiqueta."}
+            </p>
+          </div>
+        )}
         {form.caminhao && pergunta && (
           <div className="space-y-2">
             <h3 className="font-medium">Algum caminhão é diferente?</h3>
@@ -641,7 +676,11 @@ export function Lista({ empresaId, dados, itens, setItens, filtro: primeiro, aoF
         <div className="space-y-3">
           {edita && (
             <div className="grid grid-cols-3 gap-2">
-              <Button {...noAlto} variant="outline" onClick={() => setAberta(NOVA)}>
+              <Button
+                {...noAlto}
+                variant="outline"
+                onClick={() => setAberta(guardaLaudo(itens) ? NOVA : { ...NOVA, laudo: undefined })}
+              >
                 Nova ferramenta
               </Button>
               <Button
@@ -671,7 +710,7 @@ export function Lista({ empresaId, dados, itens, setItens, filtro: primeiro, aoF
               <div role="group" aria-label="Mostrar" className="grid grid-cols-3 gap-2">
                 {Object.entries(FILTROS).map(([qual, { nome }]) => {
                   const n = quantas(itens, qual);
-                  if (qual === "fora" && !n && filtro !== "fora") return null;
+                  if (["laudo", "fora"].includes(qual) && !n && filtro !== qual) return null;
                   return (
                     <Button
                       key={qual}

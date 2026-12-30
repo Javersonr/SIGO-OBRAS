@@ -13,7 +13,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { comPontos, linkDe, novoBanco, novoId, rpc, todos } from "./banco.mjs";
-import { EMPRESA, empresaDeMentira, ferramentasEEnvios, turmas } from "./escritorio/empresa.mjs";
+import {
+  EMPRESA,
+  empresaDeMentira,
+  ferramentasEEnvios,
+  laudosDasFerramentas,
+  pecasDoFerramental,
+  turmas,
+} from "./escritorio/empresa.mjs";
 import { chamar, portalLocal, vezes } from "./portal-local.mjs";
 
 const MONTADA = "http://localhost:4180"; // o endereço que foi na montagem; em outra porta, troca ao servir
@@ -42,7 +49,7 @@ const guardar = (ref, bytes, mime) => {
 };
 const c = await empresaDeMentira(db, guardar);
 const BALDES = ["inspecoes", "laudos"]; // para onde o escritório manda arquivo
-let pecas = []; // o cadastro antigo de ferramentas, com o número de série
+const pecas = pecasDoFerramental(c); // o cadastro antigo de ferramentas, com o número de série e a validade do laudo
 if (process.argv[4]) {
   const lista = JSON.parse(fs.readFileSync(process.argv[4], "utf8")).map(({ foto, ...f }) => {
     if (!foto) return f;
@@ -50,7 +57,10 @@ if (process.argv[4]) {
     return { ...f, foto_ref: guardar(`inspecoes/${c.e1}/${foto}`, bytes, "image/jpeg") };
   });
   await rpc(db, c.sst, "cam_ferramentas_salvar", [c.e1, lista]);
-} else pecas = await ferramentasEEnvios(db, c, guardar);
+} else {
+  pecas.push(...(await ferramentasEEnvios(db, c, guardar)));
+  await laudosDasFerramentas(db, c, guardar);
+}
 const avisos = [];
 let semSinal = false; // /teste/sinal?fora=1 derruba tudo, até a página: só o que o celular guardou responde
 const portal = portalLocal(db, {
@@ -238,6 +248,7 @@ async function paginaDeTeste(erro) {
     <div class="rola"><table><tr><th>Nome<th>CPF<th>O que faz<th>O que vê no celular<th>Placa${linhas.join("")}</table></div>
     <h2>O escritório</h2>
     <p><a href="/escritorio/?ver=guias">Guias, laudos e datas</a>, como a Rita, que lança e imprime.</p>
+    <p><a href="/escritorio/?ver=laudos">Laudos das ferramentas</a>, como a Rita, que lê as etiquetas.</p>
     <p><a href="/escritorio/?quem=gestor&ver=irregular">O que está irregular</a>, como o Gil, o gestor, que decide.</p>
     <p><small><a href="/teste/estado">O que chegou no banco</a> (para quem programa)</small></p>${COMECAR_LIMPO}</html>`;
 }
