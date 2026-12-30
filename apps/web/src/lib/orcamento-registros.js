@@ -161,14 +161,17 @@ export function temGravacaoPendente(ref) {
 
 /**
  * Cancela as gravações por campo ainda pendentes (debounce de 1,5 s do
- * handleUpdateItem, que regrava a LINHA INTEIRA). Chamar antes de importar ou
- * aplicar o desconto, senão a linha antiga volta por cima. Devolve quantas havia.
+ * handleUpdateItem, que regrava a LINHA INTEIRA). Chamar antes de importar, de
+ * aplicar o desconto ou de escolher o material de uma linha (itemId: só as
+ * dela), senão a linha antiga volta por cima. Devolve quantas havia.
  */
-export function cancelarGravacoesPendentes(ref) {
+export function cancelarGravacoesPendentes(ref, itemId) {
   const pendentes = ref?.current;
   if (!pendentes || typeof pendentes !== "object") return 0;
-  const timers = Object.values(pendentes);
-  timers.forEach((t) => clearTimeout(t));
-  ref.current = {};
-  return timers.length;
+  const chaves = Object.keys(pendentes).filter((c) => !itemId || c.startsWith(`${itemId}-`));
+  for (const chave of chaves) {
+    clearTimeout(pendentes[chave]);
+    delete pendentes[chave];
+  }
+  return chaves.length;
 }

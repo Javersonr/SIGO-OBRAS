@@ -6,7 +6,7 @@ import { safeParseJSON } from "@/lib/json-utils";
 import { safeUrl } from "@/lib/safe-url";
 import { analisarAtende } from "@/lib/edital-ia";
 import { camposDoMaterial, subtotaisEtapas, totalLinhaLegado } from "@/lib/orcamento-desconto";
-import { rotuloItem } from "@/lib/orcamento-registros";
+import { cancelarGravacoesPendentes, rotuloItem } from "@/lib/orcamento-registros";
 import { baixarAnexo } from "@/lib/baixar-anexo";
 import { refDoUpload } from "@/lib/anexo-ref";
 import { LIMITE_ANEXO_OPORTUNIDADE } from "@/lib/envio-arquivos";
@@ -1403,19 +1403,24 @@ export default function OportunidadeDetalhe({
                                                         className="w-full text-left px-3 py-2 text-xs border-b hover:bg-slate-100"
                                                         onMouseDown={async (e) => {
                                                           e.preventDefault();
-                                                          const campos = camposDoMaterial(item, m);
+                                                          cancelarGravacoesPendentes(
+                                                            updateTimeoutRef,
+                                                            item.id
+                                                          );
+                                                          const linha = {
+                                                            ...item,
+                                                            ...camposDoMaterial(item, m),
+                                                          };
                                                           setOrcamentoItens((prev) =>
                                                             prev.map((i) =>
-                                                              i.id === item.id
-                                                                ? { ...i, ...campos }
-                                                                : i
+                                                              i.id === item.id ? linha : i
                                                             )
                                                           );
                                                           setShowSuggestions(false);
-                                                          setEditingItemId(null);
+                                                          setEditingValues(linha);
                                                           await sigo.entities.OrcamentoItem.update(
                                                             item.id,
-                                                            campos
+                                                            linha
                                                           );
                                                         }}
                                                       >

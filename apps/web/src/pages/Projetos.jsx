@@ -1790,14 +1790,17 @@ export default function Projetos() {
         empresaAtiva={empresaAtiva}
         nomeInicial={novoMaterialForm.nome}
         onMaterialCriado={async (novoMat) => {
-          if (editingItemId) {
-            const item = orcamentoItens.find((i) => i.id === editingItemId);
-            if (item) {
-              await sigo.entities.OrcamentoItem.update(item.id, camposDoMaterial(item, novoMat));
-            }
-          }
-          await loadOrcamentoData(selectedProj.id);
+          setMateriais((prev) => [
+            ...prev,
+            { ...novoMat, tipo: "Material", nome_item: novoMat.nome },
+          ]);
           setNovoMaterialForm({ nome: "", codigo: "", unidade: "UN", preco_referencia: 0 });
+          const item = orcamentoItens.find((i) => i.id === editingItemId);
+          if (!item) return;
+          // sem recarregar a tabela: a recarga apagaria da tela o que a pessoa já digitou na linha
+          const linha = { ...item, ...camposDoMaterial(item, novoMat) };
+          setOrcamentoItens((prev) => prev.map((i) => (i.id === item.id ? linha : i)));
+          await sigo.entities.OrcamentoItem.update(item.id, linha);
         }}
       />
 
