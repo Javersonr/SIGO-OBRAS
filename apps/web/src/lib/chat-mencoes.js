@@ -1,10 +1,10 @@
 import { normalizarTexto } from "@/lib/busca";
 
 /**
- * Menção no chat: "@" mais o começo do e-mail da pessoa ("@maria.souza"). O "@" no meio de uma palavra é endereço de
- * e-mail, não menção.
+ * Menção no chat: "@" mais o começo do e-mail da pessoa ("@maria.souza"), ou ele inteiro. O "@" colado numa palavra é
+ * endereço de e-mail, não menção.
  */
-const MENCAO = /(^|[^\w.@-])(@[^\s@,;:!?()]+(?:@[^\s@,;:!?()]+)?)/g;
+const MENCAO = /(^|[^\w@])(@[\p{L}\p{N}._%+'-]+(?:@[\p{L}\p{N}.-]+)?)/gu;
 
 /** O texto em pedaços, para a tela destacar as menções. */
 export function separarMencoes(texto) {
@@ -12,7 +12,7 @@ export function separarMencoes(texto) {
   let fim = 0;
   for (const achado of texto.matchAll(MENCAO)) {
     const inicio = achado.index + achado[1].length;
-    const mencao = achado[2].replace(/[.'"-]+$/, ""); // a pontuação do fim é da frase
+    const mencao = achado[2].replace(/[.'-]+$/, ""); // a pontuação do fim é da frase
     if (mencao === "@") continue;
     if (inicio > fim) pedacos.push({ texto: texto.slice(fim, inicio), mencao: false });
     pedacos.push({ texto: mencao, mencao: true });
@@ -41,8 +41,18 @@ export function quemFoiMencionado(texto, pessoas) {
   return [...new Set(achadas)];
 }
 
-/** Como a sugestão escreve a pessoa: o começo do e-mail, ou ele inteiro se outra pessoa tem o mesmo começo. */
-export function escreverMencao(pessoa, pessoas) {
+/**
+ * O texto com a pessoa escolhida na lista: o começo do e-mail dela, ou ele inteiro se outra pessoa tem o mesmo começo.
+ * Sai o que foi digitado para procurar (do "@" até o cursor); o que já estava escrito depois fica.
+ *
+ * @param {{ texto: string, inicio: number, cursor?: number, pessoa: object, pessoas: object[] }} dados
+ *   inicio: a posição logo depois do "@"
+ */
+export function escreverMencao({ texto, inicio, cursor, pessoa, pessoas }) {
+  const antes = texto.slice(0, inicio - 1).replace(/[^\s(]$/, "$& ");
+  const [digitado] = texto.slice(inicio, cursor).match(/^\S*/);
+  const depois = texto.slice(inicio + digitado.length).replace(/^ /, "");
   const comeco = pessoa.usuario_email.split("@")[0];
-  return `@${deQuemE(comeco, pessoas) === pessoa ? comeco : pessoa.usuario_email}`;
+  const nome = deQuemE(comeco, pessoas) === pessoa ? comeco : pessoa.usuario_email;
+  return `${antes}@${nome} ${depois}`;
 }
