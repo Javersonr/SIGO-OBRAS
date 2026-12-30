@@ -241,7 +241,7 @@ test("clique duplo: o mesmo envio de novo devolve o que já existe; o número de
 });
 
 test("dois ao mesmo tempo: cada um espera a vez antes de conferir, e a mesma ferramenta só vai em um envio", async () => {
-  const p = await vistoriar({ Cones: VENCEU });
+  const p = await vistoriar({ Cones: VENCEU, [CINTO]: SOLTA });
   // Aqui há uma conexão só: a trava de mentira faz o que o outro fez enquanto este esperava a vez.
   const { trava } = await um(
     db,
@@ -294,6 +294,7 @@ test("dois ao mesmo tempo: cada um espera a vez antes de conferir, e a mesma fer
     () => anexa(e.id),
     () => volta(e.id, [{ id: e.itens[0].id, fora: 1, sem_conserto: 1 }]),
     async () => cancela((await lista()).envios[0].id),
+    () => resolver(p[CINTO], "consertou"),
   ]) {
     await db.exec("begin");
     await chamada();
@@ -656,10 +657,11 @@ test("duas voltaram sem conserto e só uma foi de novo: continua na lista até o
 test("o conserto não renova o laudo: a que venceu continua na lista, e sai quando o laboratório aprova", async () => {
   const quebrada = (texto) => ({ resposta: "quebrada", texto });
   const TRAVA = "Trava convencional solta"; // tem "venc" no meio da palavra, e não é laudo
+  const VENCIDO = "Tá VENÇIDO"; // escrito à mão: a tela entende, com o acento que for
   // a equipe diz uma coisa por vez: em uma o vencimento veio antes, na outra veio depois
   await vistoriar({ [CINTO]: VENCEU, Cones: quebrada("Base rachada") }, { inicio: haDias(4) });
   const p = await vistoriar(
-    { [CINTO]: SOLTA, Cones: quebrada("Tá vencido"), [ESCADA]: quebrada(TRAVA) },
+    { [CINTO]: SOLTA, Cones: quebrada(VENCIDO), [ESCADA]: quebrada(TRAVA) },
     { inicio: haDias(3) }
   );
   /** Vai e volta boa: { nome: quantas }. */
@@ -679,7 +681,7 @@ test("o conserto não renova o laudo: a que venceu continua na lista, e sai quan
   await vaiEVolta("conserto", { [CINTO]: 1, Cones: 1, [ESCADA]: 1 });
   const vencidas = [
     [CINTO, "quebrada", "Venceu"],
-    ["Cones", "quebrada", "Tá vencido"],
+    ["Cones", "quebrada", VENCIDO],
   ];
   assert.deepEqual((await oQueFicou()).sort(), vencidas);
   // o que o conserto arrumou foi a base, mesmo dita antes do vencimento
@@ -690,13 +692,34 @@ test("o conserto não renova o laudo: a que venceu continua na lista, e sai quan
   );
   assert.deepEqual(avisos, [
     { texto: "Base rachada", arrumado: true },
-    { texto: "Tá vencido", arrumado: false },
+    { texto: VENCIDO, arrumado: false },
   ]);
   // nem quando vão todas ao conserto
-  await vaiEVolta("conserto", { [CINTO]: 2 });
+  await vaiEVolta("conserto", { [CINTO]: 2, Cones: 20 });
   assert.deepEqual((await oQueFicou()).sort(), vencidas);
   await vaiEVolta("laboratorio", { [CINTO]: 1, Cones: 1 });
   assert.deepEqual(await oQueFicou(), []);
+});
+
+test("o laboratório já aprovou uma, e a outra venceu: vão as duas ao conserto, e a que venceu continua na lista", async () => {
+  const VENCIDA = { resposta: "quebrada", texto: "Tá vençida" };
+  await vistoriar({ [CINTO]: VENCIDA }, { inicio: haDias(9) });
+  const um = (await abertas())[0].id;
+  const laboratorio = await envia([{ pendencia_id: um }], { saiu_em: dia(-9) }); // 1 dos 2 do caminhão
+  await registradoHa(laboratorio, 9);
+  await vistoriar({ [CINTO]: VENCIDA }, { inicio: haDias(7) });
+  await volta(laboratorio.id, [{ id: laboratorio.itens[0].id, fora: 1, boas: 1 }], {
+    dia: dia(-6),
+  });
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", VENCIDA.texto]]);
+  await vistoriar({ [CINTO]: SOLTA }, { inicio: haDias(5) });
+  const conserto = await envia([{ pendencia_id: um, quantidade: 2 }], {
+    tipo: "conserto",
+    saiu_em: dia(-5),
+  });
+  await registradoHa(conserto, 5);
+  await volta(conserto.id, [{ id: conserto.itens[0].id, fora: 2, boas: 2 }]);
+  assert.deepEqual(await oQueFicou(), [[CINTO, "quebrada", VENCIDA.texto]]);
 });
 
 test("a que o laboratório reprovou e o conserto arrumou volta ao laboratório: nem o BOM a tira da lista", async () => {
@@ -715,6 +738,10 @@ test("a que o laboratório reprovou e o conserto arrumou volta ao laboratório: 
   // a que o conserto não arrumou, qualquer um dos dois devolve boa
   await vai(ESCADA, "conserto", "sem_conserto");
   await vai(ESCADA, "laboratorio", "boas");
+  assert.deepEqual(await ficou(), []);
+  p[ESCADA] = (await vistoriar({ [ESCADA]: PRECISA }, agoraMesmo()))[ESCADA];
+  await vai(ESCADA, "conserto", "sem_conserto");
+  await vai(ESCADA, "conserto", "boas");
   assert.deepEqual(await ficou(), []);
 });
 

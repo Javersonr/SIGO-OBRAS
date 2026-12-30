@@ -960,7 +960,7 @@ describe("as ferramentas para resolver", () => {
     expect(linhas({ dias: 3 })).toEqual([
       "Há 3 dias",
       "Quem avisou: Ana da Turma",
-      "Última resposta da equipe: hoje às 7:20",
+      "Último aviso da equipe: hoje às 7:20",
     ]);
     expect(linhas({ dias: 0 })[0]).toBe("Desde hoje");
     expect(linhas({ dias: 1, quem: "Davi" }).slice(0, 2)).toEqual([
@@ -1213,6 +1213,12 @@ describe("chegou da manutenção", () => {
       Vara: marcada,
       Aterramento: { boas: 3 },
     });
+    // das 3 iguais, só disse quantas reprovaram: as outras são as que faltam da mesma linha
+    const aterramento = (volta) => asOutrasCertas(envio(), { Aterramento: volta }).Aterramento;
+    expect(aterramento(marcada)).toEqual({ ...marcada, boas: 2 });
+    // disse quantas voltaram boas, ou escreveu mais do que foi: fica como a pessoa disse
+    for (const volta of [{ boas: "2" }, { boas: "1", sem_conserto: "1" }, { sem_conserto: "4" }])
+      expect(aterramento(volta)).toEqual(volta);
   });
 
   it("antes de gravar: o dia, quantas foram e se marcou alguma", () => {
@@ -1245,6 +1251,14 @@ describe("chegou da manutenção", () => {
     expect(resumo({ Vara: { boas: 1 } }, "conserto")).toBe("1 boa. Faltam voltar 3 peças.");
     expect(resumo({ Aterramento: { boas: 1, sem_conserto: 2 } }, "conserto")).toBe(
       "1 boa, 2 sem conserto. O que não ficou bom continua na lista, para resolver. Falta voltar 1 peça."
+    );
+    // com alguma das iguais ainda lá, a que não ficou boa não está na lista: a tela diz quando ela entra
+    const quando = "Só entra na lista quando as outras iguais chegarem: Aterramento.";
+    expect(resumo({ Aterramento: { sem_conserto: 1 } })).toBe(
+      `1 reprovada. ${quando} Faltam voltar 3 peças.`
+    );
+    expect(resumo({ Vara: { sem_conserto: 1 }, Aterramento: { boas: 1, sem_conserto: 1 } })).toBe(
+      `1 aprovada, 2 reprovadas. O que não ficou bom continua na lista, para resolver. ${quando} Falta voltar 1 peça.`
     );
   });
 

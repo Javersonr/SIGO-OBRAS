@@ -121,4 +121,15 @@ describe("quem toca duas vezes", () => {
     agora += 400;
     expect(calma.passou()).toBe(true);
   });
+
+  it("para gravar, espera mais: a folha entrou agora, e a pessoa ainda não leu", () => {
+    let agora = 1000;
+    const calma = criarCalma(() => agora);
+    expect(calma.podeGravar()).toBe(true);
+    calma.mudou();
+    agora += 700;
+    expect([calma.passou(), calma.podeGravar()]).toEqual([true, false]);
+    agora += 400;
+    expect(calma.podeGravar()).toBe(true);
+  });
 });

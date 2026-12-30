@@ -14,6 +14,8 @@ import {
   comoVoltou,
   conferirVolta,
   itensDaVolta,
+  jaGravou,
+  mudouDesde,
   outrosParados,
   porQueNao,
   quemDecide,
@@ -24,6 +26,7 @@ import { soNumeros } from "@/lib/caminhoes/ferramentas";
 import { conferirArquivo, tiposDeArquivo } from "@/lib/caminhoes/guias";
 import { linhasDoEnvio, nomeDoCaminhao } from "@/lib/caminhoes/manutencao";
 import { doSistema, maiuscula } from "@/lib/caminhoes/semaforo";
+import { criarCalma } from "@/lib/caminhoes/voltar";
 import { cn } from "@/lib/utils";
 import { BotaoGrande, Campo, Faixa, Folha, Gravar, Opcao, Selo, useAcao } from "./comum";
 import Conserto from "./Conserto";
@@ -120,6 +123,13 @@ function quantasSao({ quantidade, fora }) {
 /** Uma só: dois botões. Mais de uma: quantas voltaram de cada jeito. */
 function Ferramenta({ item, palavras, volta, mudar }) {
   const uma = item.fora === 1;
+  const [calma] = useState(() => criarCalma());
+  // tocar de novo desmarca: ela ainda não voltou. O segundo toque de quem toca duas vezes não desmarca
+  const tocar = (como, marcada) => {
+    if (marcada) return calma.passou() && mudar({});
+    calma.mudou();
+    mudar({ [como]: 1 });
+  };
   return (
     <li className="space-y-2 py-3">
       {item.faixa && <h3 className="font-semibold">{item.faixa}</h3>}
@@ -133,8 +143,7 @@ function Ferramenta({ item, palavras, volta, mudar }) {
               key={como}
               cor={como === "boas" ? "verde" : "vermelha"}
               marcada={Number(volta[como]) > 0}
-              // tocar de novo desmarca: ela ainda não voltou
-              onClick={() => mudar(Number(volta[como]) > 0 ? {} : { [como]: 1 })}
+              onClick={() => tocar(como, Number(volta[como]) > 0)}
             >
               {sozinha}
             </Opcao>
@@ -199,13 +208,19 @@ function Servico({ item, p, decide, ocupado, consertar, feito, abrirGuias }) {
   );
 }
 
-/** `envio`: o da lista, que se atualiza a cada volta registrada. */
+/**
+ * `envio`: o da lista, que se atualiza a cada volta registrada. O que a pessoa marca nas ferramentas vale para o envio que
+ * ela viu ao abrir a folha: se ele mudar, "Gravar" não pode virar "Voltou tudo certo" debaixo do dedo, nem somar de novo
+ * a mesma reprovada.
+ */
 export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar }) {
   const { hoje, problemas } = irregular;
   const oficina = envio.tipo === "oficina";
   const [dados, setDados] = useState({ dia: hoje, voltas: {} });
+  const [visto] = useState(envio);
   const [conserto, setConserto] = useState(null); // o defeito que está sendo registrado
-  const [dito, setDito] = useState(""); // o que acabou de ser gravado
+  const [dito, setDito] = useState(""); // o conserto que acabou de ser gravado
+  const [mandou, setMandou] = useState({}); // a volta mandada, com a frase dela em `resumo`
   const [acabou, setAcabou] = useState(false);
   const { fazer, ocupado, erro } = useAcao();
   const mudar = (novo) => setDados((antes) => ({ ...antes, ...novo }));
@@ -221,9 +236,8 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
       }
     });
   const gravarEFechar = async (volta, resumo) => {
-    if (!(await gravar(volta))) return;
-    setDito(resumo);
-    setAcabou(true);
+    setMandou({ ...volta, resumo });
+    if (await gravar(volta)) setAcabou(true);
   };
 
   const folha = {
@@ -236,11 +250,11 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
       .join(" · "),
     voltar: aoFechar,
   };
-  if (acabou)
+  if (acabou || (mandou.resumo && jaGravou(visto, mandou, envio)))
     return (
       <Folha {...folha}>
         <Faixa tom="certo" className="text-base">
-          Pronto. {dito}
+          Pronto. {mandou.resumo}
         </Faixa>
         <Anexos arquivos={envio.arquivos} />
         <div className="grid gap-2">
@@ -318,21 +332,35 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
     );
   }
 
+  if (mudouDesde(visto, envio))
+    return (
+      <Folha {...folha}>
+        <Faixa className="text-base">
+          Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que
+          falta.
+        </Faixa>
+        <BotaoGrande className="w-full" onClick={aoFechar}>
+          Fechar
+        </BotaoGrande>
+      </Folha>
+    );
+
   const fora = envio.itens.filter((i) => i.fora > 0);
   const marcadas = itensDaVolta(envio, voltas);
   const marcou = marcadas.length > 0;
-  const itens = marcou ? marcadas : itensDaVolta(envio, asOutrasCertas(envio));
+  const certas = asOutrasCertas(envio, voltas);
+  const itens = marcou ? marcadas : itensDaVolta(envio, certas);
   const resumo = resumoDaVolta(envio, itens);
   return (
     <Folha
       {...folha}
       rodape={
         <>
-          {marcou && marcadas.length < fora.length && (
+          {marcou && fora.some(({ id }) => certas[id] !== voltas[id]) && (
             <BotaoGrande
               variant="outline"
               className="w-full"
-              onClick={() => mudar({ voltas: asOutrasCertas(envio, voltas) })}
+              onClick={() => mudar({ voltas: certas })}
             >
               As outras voltaram certas
             </BotaoGrande>

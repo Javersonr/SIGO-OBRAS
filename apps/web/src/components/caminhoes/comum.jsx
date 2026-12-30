@@ -298,8 +298,11 @@ export const Opcao = ({ marcada, cor = "escura", className, children, ...resto }
   </Button>
 );
 
-/** O que falta, ou o que vai acontecer; e o botão que grava. */
-export const Gravar = ({ falta, resumo, erro, ocupado, children, ...resto }) => (
+/**
+ * O que falta, ou o que vai acontecer; e o botão que grava. O segundo toque de quem tocou duas vezes para abrir a folha
+ * cai aqui, e não vale.
+ */
+export const Gravar = ({ falta, resumo, erro, ocupado, onClick, children, ...resto }) => (
   <div className="space-y-3">
     {falta ? (
       <p className="text-slate-600">{falta}</p>
@@ -307,7 +310,12 @@ export const Gravar = ({ falta, resumo, erro, ocupado, children, ...resto }) => 
       <Faixa className="text-base">{resumo}</Faixa>
     )}
     <Faixa tom="erro">{erro}</Faixa>
-    <BotaoGrande className="w-full" disabled={ocupado || Boolean(falta)} {...resto}>
+    <BotaoGrande
+      className="w-full"
+      disabled={ocupado || Boolean(falta)}
+      onClick={() => calma.podeGravar() && onClick()}
+      {...resto}
+    >
       {children}
     </BotaoGrande>
   </div>

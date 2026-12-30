@@ -32,16 +32,20 @@ export function criarPilha(janela) {
 }
 
 const TOQUE_DUPLO_MS = 500;
+const PARA_GRAVAR_MS = 1000;
 /**
  * Quem toca duas vezes: o segundo toque cai do lado de fora da folha que ainda está entrando, ou na seta da folha que ficou
- * embaixo, e fecharia o que a pessoa não quis fechar. `passou` diz se já dá para valer.
+ * embaixo, e fecharia o que a pessoa não quis fechar. `passou` diz se já dá para valer. Ou cai no botão que grava, e para
+ * esse a espera é maior: a folha leva meio segundo para entrar, e ninguém lê e decide em menos de um.
  */
 export function criarCalma(agora = () => performance.now()) {
   let quando = -Infinity;
+  const passaram = (ms) => agora() - quando > ms;
   return {
     mudou: () => {
       quando = agora();
     },
-    passou: () => agora() - quando > TOQUE_DUPLO_MS,
+    passou: () => passaram(TOQUE_DUPLO_MS),
+    podeGravar: () => passaram(PARA_GRAVAR_MS),
   };
 }

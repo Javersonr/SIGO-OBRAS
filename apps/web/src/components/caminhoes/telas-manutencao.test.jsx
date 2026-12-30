@@ -38,6 +38,15 @@ vi.mock("@/lib/caminhoes/dados", async (original) => ({
   cancelarManutencao: async (...args) => gravado("cancelar", ...args),
   anexarNaManutencao: async (...args) => gravado("anexar", ...args),
 }));
+// `banco.tocouDuas`: o segundo toque de quem tocou duas vezes
+vi.mock("@/lib/caminhoes/voltar", async (original) => ({
+  ...(await original()),
+  criarCalma: () => ({
+    mudou: () => {},
+    passou: () => !banco.tocouDuas,
+    podeGravar: () => !banco.tocouDuas,
+  }),
+}));
 // a primeira leitura da casca é guardada, para o teste ver o que ela junta
 vi.mock("./comum", async (original) => ({
   ...(await original()),
@@ -53,11 +62,16 @@ vi.mock("./comum", async (original) => ({
     const dados = espera ? (banco.casca ?? null) : banco.leu;
     return { dados, erro: null, carregando: false, recarregar };
   },
-  // a de verdade guarda o erro; aqui ele sobe até o teste
+  // a de verdade guarda o erro; aqui ele sobe até o teste, menos com `banco.guarda`
   useAcao: () => ({
     fazer: async (acao) => {
-      await acao();
-      return true;
+      try {
+        await acao();
+        return true;
+      } catch (erro) {
+        if (!banco.guarda) throw erro;
+        return false;
+      }
     },
     ocupado: false,
     erro: banco.erro ?? null,
@@ -90,6 +104,8 @@ vi.mock("react", async (original) => {
     const n = toques.estados++;
     const tocado = toques.mudou?.has(n);
     const [valor, mudar] = react.useState(tocado ? toques.mudou.get(n) : comeco(inicio));
+    // o envio de quando a folha Chegou abriu, para o teste poder mudar a lista com ela aberta
+    if (toques.mudou && !tocado && Object(valor).itens) toques.mudou.set(n, valor);
     const guardar = (novo) => {
       const { mudou } = toques;
       const antes = mudou?.has(n) ? mudou.get(n) : valor;
@@ -1285,6 +1301,25 @@ describe("a folha Chegou", () => {
     expect(botao(desfez, "Voltou tudo certo").travado).toBe(false);
   });
 
+  it("de várias iguais, disse só quantas reprovaram: As outras voltaram certas completa a linha", async () => {
+    const [, varas] = tres.itens;
+    const soVaras = { ...tres, itens: [varas] };
+    banco.dados = { voltas: { i2: { sem_conserto: "1", texto: "Trincada" } } };
+    expect(texto(folha(soVaras))).toMatch(
+      /As outras voltaram certas 1 reprovada\. Só entra na lista quando as outras iguais chegarem: Vara\. Faltam voltar 2 peças\. Gravar$/
+    );
+    for (const e of [soVaras, tres]) {
+      const certas = await depois(folha(e), "As outras voltaram certas");
+      expect(texto(certas)).toMatch(
+        /[23] aprovadas, 1 reprovada\. O que não ficou bom continua na lista, para resolver\. Gravar$/
+      );
+      expect(nomes(certas)).not.toContain("As outras voltaram certas");
+    }
+    // quem já disse quantas voltaram boas não vê o botão: a outra ainda está lá
+    banco.dados = { voltas: { i2: { boas: "2" } } };
+    expect(nomes(folha(soVaras))).not.toContain("As outras voltaram certas");
+  });
+
   it("gravou: a folha diz o que ficou registrado e ainda deixa anexar o laudo; Fechar fecha", async () => {
     gravado.mockResolvedValue(tres);
     const aoFechar = vi.fn();
@@ -1295,6 +1330,107 @@ describe("a folha Chegou", () => {
     );
     expect(gravado).toHaveBeenCalledOnce();
     expect(aoFechar).toHaveBeenCalledOnce();
+  });
+
+  it("quem toca duas vezes para abrir a folha não grava sem querer", async () => {
+    banco.tocouDuas = true;
+    await tocar(folha(tres), "Voltou tudo certo");
+    await tocar(folha(OFICINA), "O caminhão voltou");
+    expect(gravado).not.toHaveBeenCalled();
+  });
+
+  it("quem toca duas vezes em Reprovada não desmarca sem querer", async () => {
+    banco.tocouDuas = true;
+    const t = await depois(folha(tres), "Reprovada", "Reprovada");
+    expect(texto(t)).toMatch(/As outras voltaram certas 1 reprovada\. .*Gravar$/);
+    // mudar de uma para a outra vale na hora
+    expect(texto(await depois(folha(tres), "Reprovada", "Aprovada"))).toMatch(
+      / 1 aprovada\. .*Gravar$/
+    );
+  });
+
+  describe("a lista muda com a folha aberta", () => {
+    const [aterramento, vara, bastao] = tres.itens;
+    const reprovado = { ...aterramento, fora: 0, sem_conserto: 1, situacao: "sem_conserto" };
+    const SEM_INTERNET = "Sem internet. Confira e tente de novo.";
+    /** A folha dentro da casca: `recarregar` traz `agora`, e o desenho seguinte já recebe a lista nova. */
+    const relida = (antes, agora) => {
+      let atual = antes;
+      const recarregar = () => {
+        atual = agora;
+      };
+      const Casca = () => folha(atual, {}, { recarregar });
+      return <Casca />;
+    };
+    const naoDeu = (erro) => {
+      banco.guarda = true;
+      gravado.mockRejectedValue(new Error(erro));
+    };
+
+    it("a resposta se perdeu, e o banco gravou: diz o que gravou, e não sobra botão para gravar de novo", async () => {
+      naoDeu(SEM_INTERNET);
+      const f = relida(tres, { ...tres, itens: [reprovado, vara, bastao] });
+      expect(texto(await depois(f, "Reprovada", "Gravar"))).toBe(
+        "Chegou Envio 3: Laboratório Vale Pronto. 1 reprovada. O que não ficou bom continua na lista, para resolver. Faltam voltar 3 peças. Anexar laudo ou nota Fechar"
+      );
+      const todas = { ...tres, aberto: false, itens: [] };
+      todas.itens = tres.itens.map((i) => ({ ...i, fora: 0, boas: i.quantidade }));
+      expect(texto(await depois(relida(tres, todas), "Voltou tudo certo"))).toContain(
+        "Pronto. 4 aprovadas."
+      );
+    });
+
+    it("de várias iguais, a mesma reprovada não é gravada duas vezes", async () => {
+      naoDeu(SEM_INTERNET);
+      banco.dados = { voltas: { i2: { sem_conserto: "1" } } };
+      const gravou = { ...vara, fora: 2, sem_conserto: 1 };
+      const f = relida(tres, { ...tres, itens: [aterramento, gravou, bastao] });
+      const t = await depois(f, "Gravar");
+      expect(texto(t)).toMatch(/Pronto\. 1 reprovada\. .* Anexar laudo ou nota Fechar$/);
+      expect(nomes(t)).not.toContain("Gravar");
+    });
+
+    it("não gravou, e a lista é a mesma: o que foi marcado continua, e dá para tentar de novo", async () => {
+      naoDeu(SEM_INTERNET);
+      const t = await depois(relida(tres, { ...tres }), "Reprovada", "Gravar");
+      expect(texto(t)).toMatch(/As outras voltaram certas 1 reprovada\. .*Gravar$/);
+    });
+
+    it("outra pessoa mexeu antes: o que está marcado não vale mais, e só resta fechar", async () => {
+      naoDeu("Esta lista já mudou. Atualize e confira.");
+      const aprovado = { ...aterramento, fora: 0, boas: 1, situacao: "voltou" };
+      const cancelado = { ...tres, aberto: false, cancelado_em: as("09:00") };
+      for (const agora of [{ ...tres, itens: [aprovado, vara, bastao] }, cancelado]) {
+        const t = await depois(relida(tres, agora), "Reprovada", "Gravar");
+        expect(texto(t)).toBe(
+          "Chegou Envio 3: Laboratório Vale Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que falta. Fechar"
+        );
+      }
+    });
+
+    it("mudou por trás, sem a pessoa tocar em nada: também fecha, e Fechar fecha", async () => {
+      const aoFechar = vi.fn();
+      let atual = tres;
+      const Casca = () => folha(atual, {}, { aoFechar });
+      toques.mudou = new Map(); // a folha guarda o envio de quando abriu
+      try {
+        expect(nomes(<Casca />)).toContain("Voltou tudo certo");
+        atual = { ...tres, itens: [reprovado, vara, bastao] };
+        expect(nomes(<Casca />)).toEqual(["Voltar", "Fechar"]);
+        tocar(<Casca />, "Fechar");
+      } finally {
+        toques.mudou = null;
+      }
+      expect(aoFechar).toHaveBeenCalledOnce();
+    });
+
+    it("oficina: a resposta se perdeu, e o caminhão já está como de volta", async () => {
+      naoDeu(SEM_INTERNET);
+      const f = relida(OFICINA, { ...OFICINA, aberto: false, voltou_em: HOJE });
+      expect(texto(await depois(f, "O caminhão voltou"))).toMatch(
+        /^O caminhão voltou Envio 5: .* Pronto\. O envio se encerra\. .* Anexar laudo ou nota Fechar$/
+      );
+    });
   });
 
   it("o dia da volta fora do envio não grava, nem nas ferramentas nem no caminhão", () => {

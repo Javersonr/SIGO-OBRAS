@@ -490,7 +490,7 @@ export const linhasDaFerramenta = ({ dias, quem, por, visto_em }, hoje) => [
   ["Desde hoje", "Desde ontem"][dias] ?? `Há ${dias} dias`,
   quem && `É do eletricista ${quem}`,
   `Quem avisou: ${por}`,
-  `Última resposta da equipe: ${quando(visto_em, hoje)}`,
+  `Último aviso da equipe: ${quando(visto_em, hoje)}`,
 ];
 
 /** `conferida`: ninguém resolveu na tela, a vistoria seguinte encontrou a ferramenta boa. */
@@ -620,13 +620,40 @@ export const itensDaVolta = ({ itens }, voltas) =>
     })
     .filter((i) => i.boas + i.sem_conserto > 0);
 
-/** Voltou tudo certo. O que a pessoa já marcou fica como ela disse. */
+/**
+ * Voltou tudo certo. O que a pessoa já marcou fica como ela disse; de várias iguais, se ela só disse quantas não ficaram
+ * boas, as outras da mesma linha também voltaram certas.
+ */
 export function asOutrasCertas(envio, voltas = {}) {
-  const marcadas = new Set(itensDaVolta(envio, voltas).map(({ id }) => id));
-  const fora = envio.itens.filter((i) => i.fora > 0);
-  return Object.fromEntries(
-    fora.map((i) => [i.id, marcadas.has(i.id) ? voltas[i.id] : { boas: i.fora }])
-  );
+  const marcadas = new Map(itensDaVolta(envio, voltas).map((i) => [i.id, i]));
+  const certa = ({ id, fora }) => {
+    const { boas = 0, sem_conserto = 0 } = marcadas.get(id) ?? {};
+    const respondida = boas > 0 || sem_conserto >= fora;
+    return respondida ? voltas[id] : { ...voltas[id], boas: fora - sem_conserto };
+  };
+  return Object.fromEntries(envio.itens.filter((i) => i.fora > 0).map((i) => [i.id, certa(i)]));
+}
+
+const linhaDe = ({ itens }, id) => itens.find((i) => i.id === id);
+
+/** O envio mudou de `antes` para `agora`: voltou mais alguma, ou ele acabou. */
+export const mudouDesde = (antes, agora) =>
+  antes.aberto !== agora.aberto ||
+  agora.itens.some(({ id, fora }) => linhaDe(antes, id)?.fora !== fora);
+
+/**
+ * A volta mandada já está no banco? A resposta pode se perder no caminho com a volta gravada: quem diz é a lista relida.
+ * `antes`: o envio que a pessoa via quando mandou.
+ */
+export function jaGravou(antes, { itens, encerrar }, agora) {
+  if (encerrar) return Boolean(agora.voltou_em);
+  return itens.every(({ id, boas, sem_conserto }) => {
+    const era = linhaDe(antes, id);
+    const ficou = linhaDe(agora, id);
+    return (
+      ficou?.boas === era.boas + boas && ficou.sem_conserto === era.sem_conserto + sem_conserto
+    );
+  });
 }
 
 /** A frase do que falta para gravar a volta, ou null. `itens`: os do itensDaVolta; na oficina, só o dia. */
@@ -644,13 +671,20 @@ export function faltaVoltar(pecas) {
   return pecas === 1 ? "Falta voltar 1 peça." : `Faltam voltar ${pecas} peças.`;
 }
 
-/** Onde fica o que não ficou pronto. O que foi escrito à mão não está em lista nenhuma: a tela não pode prometer. */
-const ondeFica = (linhas, comoFicou) => {
-  const aMao = linhas.filter((i) => !i.pendencia_id && !i.problema_id).map((i) => i.nome);
+/**
+ * Onde fica o que não ficou pronto. A tela não pode prometer: o que foi escrito à mão não está em lista nenhuma, e com
+ * alguma das iguais ainda lá (`incompleta`) a ferramenta só entra na lista quando as outras chegarem.
+ */
+const ondeFica = (linhas, comoFicou, incompleta = () => false) => {
+  const nomes = (lista) => lista.map((i) => i.nome).join(", ");
+  const daLista = linhas.filter((i) => i.pendencia_id || i.problema_id);
+  const aMao = linhas.filter((i) => !daLista.includes(i));
+  const depois = daLista.filter(incompleta);
   return [
-    aMao.length < linhas.length && `O que não ${comoFicou} continua na lista, para resolver.`,
+    depois.length < daLista.length && `O que não ${comoFicou} continua na lista, para resolver.`,
+    depois.length > 0 && `Só entra na lista quando as outras iguais chegarem: ${nomes(depois)}.`,
     aMao.length > 0 &&
-      `Não entra na lista, porque foi escrito à mão: ${aMao.join(", ")}. Fica anotado só neste envio.`,
+      `Não entra na lista, porque foi escrito à mão: ${nomes(aMao)}. Fica anotado só neste envio.`,
   ];
 };
 
@@ -658,12 +692,12 @@ const ondeFica = (linhas, comoFicou) => {
 export function resumoDaVolta(envio, itens) {
   const soma = (lista, campo) => lista.reduce((total, i) => total + i[campo], 0);
   const volta = { boas: soma(itens, "boas"), sem_conserto: soma(itens, "sem_conserto") };
-  const ruins = envio.itens.filter((i) =>
-    itens.some(({ id, sem_conserto }) => id === i.id && sem_conserto > 0)
-  );
+  const veio = new Map(itens.map((i) => [i.id, i]));
+  const ruins = envio.itens.filter((i) => veio.get(i.id)?.sem_conserto > 0);
+  const incompleta = ({ id, fora }) => fora > veio.get(id).boas + veio.get(id).sem_conserto;
   return [
     `${contadasNaVolta(envio.tipo, volta).join(", ")}.`,
-    ...ondeFica(ruins, "ficou bom"),
+    ...ondeFica(ruins, "ficou bom", incompleta),
     faltaVoltar(soma(envio.itens, "fora") - volta.boas - volta.sem_conserto),
   ]
     .filter(Boolean)

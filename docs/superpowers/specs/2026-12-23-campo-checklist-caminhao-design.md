@@ -419,11 +419,12 @@ Aba **"Caminhões"** da Segurança do Trabalho; a chave da permissão é "Inspe�
    (`cam_abastecimento_acertar`), com o comprovante ao lado.
 2. **Irregular: o gestor decide** (`cam_irregular`, `cam_problema_ver`, `cam_decidir`, `cam_registrar_conserto`,
    `cam_envio_decidir`, `cam_ferramenta_resolver`): para decidir, liberado por telefone (confirmar ou "não liberei"), em
-   conserto, programadas (amanhã e vencidas em destaque), ferramentas para manutenção, ferramentas que faltam ou
-   quebraram, trocado na hora, registros separados e resolvidos nos últimos 7 dias. Corretiva pergunta quem conserta;
-   programada oferece 7, 15 e 30 dias; "não é defeito" pede o motivo; o conserto pede o que foi feito, peças, quem fez,
-   dia, foto ou nota e se pode voltar a usar. Quem não é gestor nem substituto vê tudo e não decide; a tela diz quem
-   decide. Ferramenta quem resolve é quem edita: chegou outra, consertou, apareceu ou não precisa.
+   conserto, programadas (amanhã e vencidas em destaque), ferramentas com laudo vencido, quebradas ou para manutenção e
+   que faltam (com o botão de enviar, em 9.1), trocado na hora, registros separados e resolvidos nos últimos 7 dias.
+   Corretiva pergunta quem conserta; programada oferece 7, 15 e 30 dias; "não é defeito" pede o motivo; o conserto pede
+   o que foi feito, peças, quem fez, dia, foto ou nota e se pode voltar a usar. Quem não é gestor nem substituto vê tudo
+   e não decide; a tela diz quem decide. Ferramenta quem resolve é quem edita: chegou outra, consertou, apareceu ou não
+   precisa.
 3. **Cadastro** (`cam_cadastro`, `cam_salvar_ficha`, `cam_salvar_pessoas`, `cam_salvar_gestores`, `cam_ferramentas`,
    `cam_ferramentas_salvar`, `cam_ferramentas_regra`, `cam_ferramentas_do_sigo`, `cam_link_trocar`,
    `cam_cancelar_aparelho`, `cam_marcar_dia`, `cam_ligar`, `cam_testar_aviso`): o que falta para ligar (também caminhão
@@ -453,14 +454,18 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
 - **Fora** é a que foi e ainda não voltou. A pendência dela vira `manutencao`, diga o que disser a última vistoria, e
   chega ao celular com `fora`: quantas ainda não voltaram. A mesma ferramenta não vai em dois envios abertos.
 - **Voltou:** em uma ou em várias vezes, quantas boas e quantas sem conserto. Todas boas: a pendência fecha como
-  `consertou`, com o fornecedor e o número do envio. Alguma sem conserto: continua na lista e pode ir de novo. O que foi
-  escrito à mão não tem pendência: fica anotado só no envio, e a tela diz isso antes de gravar.
+  `consertou`, com o fornecedor e o número do envio. Alguma sem conserto: continua na lista, assim que chegarem as outras
+  iguais, e pode ir de novo. O que foi escrito à mão não tem pendência: fica anotado só no envio. A tela diz onde cada
+  uma fica antes de gravar.
 - **Quem encerra o envio é o escritório,** em Chegou ou em Cancelar. Com alguma fora, ou com alguma que voltou sem
   conserto, o BOM da vistoria fica gravado e não fecha a pendência: quem só olha não vê o que o laboratório viu. A que
   voltou sem conserto sai da lista pelo Resolver, ou quando vão todas de novo e voltam boas. Com alguma fora, o Resolver
   também não vale: a que voltasse reprovada não estaria mais na lista.
+- **A volta anotada não se desfaz, e a folha não deixa anotar sem querer.** O que a pessoa marca vale para o envio que
+  ela viu ao abrir. Se ele mudar com a folha aberta, só resta fechar e conferir; se a internet caiu na resposta e a volta
+  já está no banco, a folha diz que gravou. O segundo toque de quem toca duas vezes não grava nem desmarca.
 - **O conserto não renova laudo.** O que venceu, e o que o laboratório reprovou, só o laboratório arruma: a ferramenta que
-  volta boa do conserto continua na lista por isso.
+  volta boa do conserto continua na lista por isso, também quando o "venceu" foi dito de novo antes do dia da volta.
 - **O que a equipe avisa não some.** O que ela disse depois de a ferramenta sair aparece no envio (`depois` e `boa_em`).
   Cada aviso está arrumado ou não (`_cam_manutencao_avisos`), e a pendência só fecha na volta se não sobrar nenhum por
   arrumar. O envio que voltou todo bom arruma o que foi dito até ela sair: se foram todas, tudo; se foi uma parte, um

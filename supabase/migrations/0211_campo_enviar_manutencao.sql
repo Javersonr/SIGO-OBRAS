@@ -197,13 +197,13 @@ language sql stable security definer set search_path = public as $$
     ), d as (   -- os defeitos diferentes que a equipe disse até cada envio sair, do último para trás
       select e.id, a.o_que, count(*) over (partition by e.id order by max(a.quando) desc) as lugar
         from e join a on a.resposta in ('quebrada','manutencao') and a.quando <= e.em and a.dia <= e.saiu_em
-                     and not (e.conserto and a.o_que ~ '\mvenc')
+                     and not (e.conserto and public.sem_acento(a.o_que) ~ '\mvenc')
        group by e.id, a.o_que
     )
     select a.*, exists (
              select 1 from e
               where a.quando <= e.em and (a.dia <= e.saiu_em or a.resposta = 'falta') and a.dia <= e.voltou
-                and not (e.conserto and a.o_que ~ '\mvenc')
+                and not (e.conserto and public.sem_acento(a.o_que) ~ '\mvenc')
                 and (e.todas or a.resposta <> 'falta' and exists (
                   select 1 from d where d.id = e.id and d.o_que = a.o_que and d.lugar <= e.ate_aqui)))
       from a) x;
@@ -771,7 +771,8 @@ begin
     -- Voltaram todas boas: a ferramenta sai da lista, se não ficou reprovada nem aviso sem arrumar. Na dúvida, continua,
     -- e sai com o BOM da equipe ou com o Resolver. Um aviso de depois do envio não segura: o mesmo defeito, dito de novo
     -- enquanto a ferramenta ainda não tinha saído. Para ser isso, foram todas, voltaram de uma vez, ele foi dito antes do
-    -- dia da volta, e ninguém tinha dito que ela não estava lá.
+    -- dia da volta, e ninguém tinha dito que ela não estava lá. O vencimento que volta do conserto segura sempre: o que
+    -- já foi arrumado é o de outra, que passou pelo laboratório.
     -- Quantas o caminhão tem é a maior conta que a equipe viu: a lista pode ter mudado com elas fora. Só a linha que volta
     -- decide; escrever nela, não.
     if v_boas > 0 and i.pendencia_id is not null and i.boas = i.quantidade
@@ -785,6 +786,7 @@ begin
          select 1 from d
           where d.resposta in ('falta','quebrada','manutencao') and not d.arrumado
             and not (d.resposta <> 'falta' and d.todas and not v_ja and d.dia < v_dia and not d.nao_estava
+                     and not (m.tipo = 'conserto' and public.sem_acento(d.o_que) ~ '\mvenc')
                      and exists (select 1 from d z where z.o_que = d.o_que and z.arrumado))) then
       insert into public.cam_pendencia_baixa (pendencia_id, empresa_id, como, texto, por_nome, por_email)
       values (i.pendencia_id, m.empresa_id, 'consertou',
