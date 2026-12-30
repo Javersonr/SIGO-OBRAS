@@ -291,6 +291,18 @@ describe("cancelarGravacoesPendentes", () => {
     expect(ref.current).toEqual({});
   });
 
+  it("com a linha, cancela só as dela: as outras gravam", () => {
+    vi.useFakeTimers();
+    const gravar = vi.fn();
+    const ref = { current: {} };
+    for (const chave of ["i1-quantidade", "i1-descricao", "i2-quantidade"])
+      ref.current[chave] = setTimeout(() => gravar(chave), 1500);
+    expect(cancelarGravacoesPendentes(ref, "i1")).toBe(2);
+    expect(Object.keys(ref.current)).toEqual(["i2-quantidade"]);
+    vi.advanceTimersByTime(2000);
+    expect(gravar.mock.calls).toEqual([["i2-quantidade"]]);
+  });
+
   it("ref ausente ou vazio não lança", () => {
     expect(cancelarGravacoesPendentes(undefined)).toBe(0);
     expect(cancelarGravacoesPendentes({ current: null })).toBe(0);

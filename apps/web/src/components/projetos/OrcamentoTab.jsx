@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { sigo } from "@/api/sigoClient";
 import { safeParseJSON } from "@/lib/json-utils";
 import { camposDoMaterial, subtotaisEtapas, totalLinhaLegado } from "@/lib/orcamento-desconto";
-import { rotuloItem, semEtapas } from "@/lib/orcamento-registros";
+import { cancelarGravacoesPendentes, rotuloItem, semEtapas } from "@/lib/orcamento-registros";
 import { montarRegistroTemplate } from "@/lib/orcamento-template";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -831,22 +831,20 @@ export default function OrcamentoTab({
                                           className="w-full text-left px-3 py-2 text-xs border-b hover:bg-slate-100"
                                           onMouseDown={async (e) => {
                                             e.preventDefault();
-                                            // senão o texto digitado, que grava com atraso, desfaz a escolha
-                                            clearTimeout(
-                                              updateTimeoutRef.current[`${item.id}-descricao`]
-                                            );
-                                            const campos = camposDoMaterial(item, m);
+                                            cancelarGravacoesPendentes(updateTimeoutRef, item.id);
+                                            const linha = {
+                                              ...item,
+                                              ...camposDoMaterial(item, m),
+                                            };
                                             setOrcamentoItens((prev) =>
-                                              prev.map((i) =>
-                                                i.id === item.id ? { ...i, ...campos } : i
-                                              )
+                                              prev.map((i) => (i.id === item.id ? linha : i))
                                             );
                                             setItemSearchTerm("");
                                             setShowSuggestions(false);
                                             setEditingItemId(null);
                                             await sigo.entities.OrcamentoItem.update(
                                               item.id,
-                                              campos
+                                              linha
                                             );
                                           }}
                                         >
