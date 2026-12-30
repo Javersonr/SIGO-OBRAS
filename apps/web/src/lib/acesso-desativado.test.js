@@ -228,24 +228,28 @@ describe("criarFetchComGuarda (o pedido que o banco recusa)", () => {
 describe("criarTravaDeTroca", () => {
   afterEach(() => vi.useRealTimers());
 
-  /** A parte do navigator.locks que o site usa: quem espera (exclusivo) só entra sem ninguém dentro. */
+  /** A parte do navigator.locks que o site usa: um de cada vez, na ordem de chegada; o sinal só vale para quem espera. */
   function travas() {
-    const dentro = new Set();
+    let ultimo = Promise.resolve();
     return {
-      async request(_nome, { mode = "exclusive" }, fazer) {
-        if (mode === "exclusive") await Promise.all(dentro);
-        const vez = Promise.resolve(fazer());
-        dentro.add(vez);
-        return vez.finally(() => dentro.delete(vez));
+      request(_nome, { signal }, fazer) {
+        const anterior = ultimo;
+        const vez = new Promise((ok, falhar) => {
+          signal.addEventListener("abort", () => falhar(signal.reason));
+          anterior.then(() => signal.aborted || ok());
+        }).then(fazer);
+        ultimo = Promise.allSettled([anterior, vez]);
+        return vez;
       },
     };
   }
+  const demora = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
   it("quem espera só segue quando a troca termina; a troca devolve o resultado dela", async () => {
     const { trocando, semTrocaEmAndamento } = criarTravaDeTroca(travas());
     const passos = [];
     const troca = trocando(async () => {
-      await new Promise((ok) => setTimeout(ok, 20));
+      await demora(20);
       passos.push("trocou");
       return "sessão nova";
     });
@@ -255,19 +259,62 @@ describe("criarTravaDeTroca", () => {
     expect(passos).toEqual(["trocou", "seguiu"]);
   });
 
-  it("navegador sem a trava, ou troca que não termina: segue mesmo assim", async () => {
-    const sem = criarTravaDeTroca(undefined);
-    await sem.semTrocaEmAndamento();
-    expect(await sem.trocando(async () => 1)).toBe(1);
+  it("clique duplo: a segunda troca só começa quando a primeira termina, mesmo que ela falhe", async () => {
+    const { trocando } = criarTravaDeTroca(travas());
+    const passos = [];
+    const trocar = (qual, fim) =>
+      trocando(async () => {
+        passos.push(`${qual} começou`);
+        await demora(20);
+        passos.push(`${qual} terminou`);
+        return fim();
+      });
+    const primeira = trocar("primeira", () => Promise.reject(new Error("recusada")));
+    const segunda = trocar("segunda", () => "sessão nova");
+    await expect(primeira).rejects.toThrow("recusada");
+    expect(await segunda).toBe("sessão nova");
+    expect(passos).toEqual([
+      "primeira começou",
+      "primeira terminou",
+      "segunda começou",
+      "segunda terminou",
+    ]);
+  });
 
+  it("troca que não termina: quem espera segue depois de 15 segundos, e a troca nova é feita uma vez só", async () => {
     vi.useFakeTimers();
-    const presa = criarTravaDeTroca({
-      request: (_nome, { signal }) =>
-        new Promise((_ok, falhar) => signal.addEventListener("abort", () => falhar(signal.reason))),
-    });
-    const espera = presa.semTrocaEmAndamento();
-    await vi.advanceTimersByTimeAsync(15_000);
-    await espera;
+    const { trocando, semTrocaEmAndamento } = criarTravaDeTroca(travas());
+    trocando(() => new Promise(() => {}));
+    const seguiu = vi.fn();
+    const trocar = vi.fn(async () => "sessão nova");
+    semTrocaEmAndamento().then(seguiu);
+    const segunda = trocando(trocar);
+    await vi.advanceTimersByTimeAsync(14_900);
+    expect(seguiu).not.toHaveBeenCalled();
+    expect(trocar).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(seguiu).toHaveBeenCalledOnce();
+    expect(await segunda).toBe("sessão nova");
+    expect(trocar).toHaveBeenCalledOnce();
+  });
+
+  it("troca que passa dos 15 segundos e responde: vale o resultado dela, sem refazer", async () => {
+    vi.useFakeTimers();
+    const { trocando } = criarTravaDeTroca(travas());
+    const trocar = vi.fn(() => demora(20_000).then(() => "sessão nova"));
+    const troca = trocando(trocar);
+    await vi.advanceTimersByTimeAsync(20_100);
+    expect(await troca).toBe("sessão nova");
+    expect(trocar).toHaveBeenCalledOnce();
+  });
+
+  it("navegador sem a trava, ou que a recusa: segue sem ela", async () => {
+    const recusa = { request: () => Promise.reject(new Error("SecurityError")) };
+    for (const travas of [undefined, recusa]) {
+      const { trocando, semTrocaEmAndamento } = criarTravaDeTroca(travas);
+      await semTrocaEmAndamento();
+      expect(await trocando(async () => 1)).toBe(1);
+    }
   });
 });
 
