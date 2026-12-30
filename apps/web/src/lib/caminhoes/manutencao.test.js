@@ -174,6 +174,13 @@ describe("para onde vai cada uma", () => {
     expect(destinoDe({ tipo: "manutencao", texto: "Não tem mais" })).toBe("conserto");
   });
 
+  it("a frase comprida e repetida não trava a tela", () => {
+    const texto = "em caminhao ".repeat(25).trim(); // o celular aceita 300 letras
+    const comeco = performance.now();
+    expect(destinoDe({ tipo: "quebrada", texto })).toBe("conserto");
+    expect(performance.now() - comeco).toBeLessThan(500);
+  });
+
   it("a que o celular disse que falta é falta, diga o que disser", () => {
     expect(destinoDe({ tipo: "falta", texto: null })).toBe("falta");
     expect(destinoDe({ tipo: "falta", texto: "Venceu" })).toBe("falta");
@@ -185,6 +192,11 @@ describe("para onde vai cada uma", () => {
     // o celular escreve "Não disse o que é" quando a pessoa não diz nada: no papel não serve
     for (const texto of [null, "", "Não disse o que é", "Não disse o que precisa"])
       expect(motivoDe(ferramenta({ tipo: "manutencao", texto }))).toBe("Precisa de manutenção");
+    // quem conserta não entende só isso: a frase vai, dizendo de quem é
+    for (const tipo of ["quebrada", "manutencao"])
+      expect(motivoDe(ferramenta({ tipo, texto: "Não está aqui, está com o João" }))).toBe(
+        "Precisa de manutenção. A equipe escreveu: Não está aqui, está com o João"
+      );
     // com várias iguais, o que falta é das outras: no papel do fornecedor vai o que a que precisa de manutenção tem
     const cones = ferramenta({ tipo: "manutencao", texto: "Cabo frouxo", faltam: 3 });
     expect(motivoDe(cones)).toBe("Cabo frouxo");

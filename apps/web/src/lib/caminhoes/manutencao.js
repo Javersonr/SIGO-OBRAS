@@ -51,25 +51,31 @@ const DEFEITO = /quebr|estrag|trinc|rach|fur[ao]|rasg|gast|solt|tort|amass|queim
  */
 export const podeIr = ({ tipo }) => tipo !== "falta";
 
-/** A ferramenta que veio ruim: "laudo" vai ao laboratório, "conserto" ao conserto e "falta" é para achar ou comprar. */
-export function destinoDe({ tipo, texto }) {
-  if (tipo === "falta") return "falta";
-  const dito = semAcento(texto);
-  if (/\bvenc/.test(dito)) return "laudo";
-  const [comeco = "", ...explicacao] = dito
+/** A frase só diz que a ferramenta não está ali. Comprida, nunca é só isso, e cada "em caminhão" repetido dobraria a conta. */
+function soNaoEsta(texto) {
+  const [comeco = "", ...explicacao] = semAcento(texto)
     .split(/[.,;!?]/)
     .map((pedaco) => pedaco.trim())
     .filter(Boolean);
-  const naoEsta = NAO_ESTA_ALI.test(comeco) && !DEFEITO.test(explicacao.join(" "));
+  return comeco.length < 120 && NAO_ESTA_ALI.test(comeco) && !DEFEITO.test(explicacao.join(" "));
+}
+
+/** A ferramenta que veio ruim: "laudo" vai ao laboratório, "conserto" ao conserto e "falta" é para achar ou comprar. */
+export function destinoDe({ tipo, texto }) {
+  if (tipo === "falta") return "falta";
+  if (/\bvenc/.test(semAcento(texto))) return "laudo";
   // quem pediu manutenção, ou tocou em QUEBROU (o texto começa com isso), está com ela na mão
-  return tipo !== "manutencao" && naoEsta ? "falta" : "conserto";
+  return tipo !== "manutencao" && soNaoEsta(texto) ? "falta" : "conserto";
 }
 
 /** O motivo que sai no papel. Quem não explicou deixa no celular "Não disse o que é", que não ajuda quem conserta. */
 export function motivoDe(f) {
   if (destinoDe(f) === "laudo") return "Laudo vencido";
   const calado = /^(avisou e )?nao disse/.test(semAcento(f.texto));
-  return (!calado && f.texto?.trim()) || "Precisa de manutenção";
+  const dito = !calado && f.texto?.trim();
+  if (!dito) return "Precisa de manutenção";
+  // "Não está aqui, está com o João", sozinho no papel, não diz a quem conserta o que fazer
+  return soNaoEsta(dito) ? `Precisa de manutenção. A equipe escreveu: ${dito}` : dito;
 }
 
 /**

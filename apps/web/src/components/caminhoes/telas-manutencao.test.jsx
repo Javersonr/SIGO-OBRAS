@@ -1392,7 +1392,7 @@ describe("a folha Chegou", () => {
     expect(vivos(folha(OFICINA))[1]).toBe(1);
     banco.ocupado = true;
     expect(vivos(folha(tres))).toEqual([["Voltar"], 0]);
-    expect(vivos(folha(OFICINA))[1]).toBe(0);
+    expect(vivos(folha(OFICINA))).toEqual([["Voltar"], 0]); // nem Registrar conserto, nem Abrir laudos e datas
   });
 
   it.each([true, "devagar"])(

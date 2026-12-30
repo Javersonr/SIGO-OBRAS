@@ -212,14 +212,14 @@ function Servico({ item, p, decide, ocupado, consertar, feito, abrirGuias }) {
         </BotaoGrande>
       )}
       {item.fora > 0 && p && !doSistema(p) && decide && (
-        <BotaoGrande className={botao} onClick={consertar}>
+        <BotaoGrande className={botao} disabled={ocupado} onClick={consertar}>
           Registrar conserto
         </BotaoGrande>
       )}
       {item.fora > 0 && p && doSistema(p) && (
         <>
           <p className="text-sm text-slate-600">{porQueNao(p)}</p>
-          <BotaoGrande variant="outline" className={botao} onClick={abrirGuias}>
+          <BotaoGrande variant="outline" className={botao} disabled={ocupado} onClick={abrirGuias}>
             Abrir laudos e datas
           </BotaoGrande>
         </>
