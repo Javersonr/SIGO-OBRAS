@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   avisosDe,
   avisosDoAbastecimento,
+  contarItens,
   corDaResposta,
   depoisDoMotorista,
   doMotorista,
   doMunck,
   dosEletricistas,
+  ferramentaRuim,
   fotosDaFerramenta,
   mediaEscrita,
   munckDoDia,
@@ -487,6 +489,51 @@ describe("as vistorias das ferramentas", () => {
     );
   });
 
+  it("a manutenção entra no resultado; o banco antigo não manda esse número", () => {
+    const selo = (extra) => Object.values(seloDaVistoria(vistoria(extra))).join(": ");
+    expect(selo({ manutencao: undefined })).toBe("verde: Tudo certo");
+    expect(selo({ manutencao: 0 })).toBe("verde: Tudo certo");
+    expect(selo({ manutencao: 1 })).toBe("amarelo: 1 para manutenção");
+    expect(selo({ faltando: 2, quebradas: 1, manutencao: 3 })).toBe(
+      "amarelo: Faltam 2, 1 com defeito, 3 para manutenção"
+    );
+    expect(selo({ terminado: false, sem_resposta: 68, manutencao: 1 })).toBe(
+      "amarelo: Não terminou: Conferiu 12 de 80, 1 para manutenção"
+    );
+  });
+
+  it("das que a equipe disse que não voltaram, o resultado diz que estão na manutenção, e não que precisam", () => {
+    const selo = (extra) => Object.values(seloDaVistoria(vistoria(extra))).join(": ");
+    // `manutencao` soma as duas respostas; `na_manutencao` diz quantas são só o "ainda não voltou"
+    expect(selo({ manutencao: 20, na_manutencao: 19 })).toBe(
+      "amarelo: 1 para manutenção, 19 na manutenção"
+    );
+    expect(selo({ manutencao: 2, na_manutencao: 2 })).toBe("amarelo: 2 na manutenção");
+    expect(selo({ faltando: 1, quebradas: 1, manutencao: 3, na_manutencao: 1 })).toBe(
+      "amarelo: Falta 1, 1 com defeito, 2 para manutenção, 1 na manutenção"
+    );
+    expect(selo({ terminado: false, sem_resposta: 68, manutencao: 3, na_manutencao: 1 })).toBe(
+      "amarelo: Não terminou: Conferiu 12 de 80, 2 para manutenção, 1 na manutenção"
+    );
+    // o banco antigo não manda o número: vale zero, e nada muda
+    expect(selo({ manutencao: 20, na_manutencao: undefined })).toBe("amarelo: 20 para manutenção");
+    expect(selo({ manutencao: 20, na_manutencao: null })).toBe("amarelo: 20 para manutenção");
+  });
+
+  it("a vistoria aberta conta item a item; a que não voltou da manutenção continua ruim", () => {
+    const respostas = ["boa", "falta", "quebrada", "manutencao", "na_manutencao", "sem_resposta"];
+    const itens = [...respostas.map((resposta) => ({ resposta })), null];
+    expect(contarItens(itens)).toEqual({
+      total: 7,
+      faltando: 1,
+      quebradas: 1,
+      manutencao: 2,
+      na_manutencao: 1,
+      sem_resposta: 1,
+    });
+    expect(itens.filter(ferramentaRuim).map((i) => i.resposta)).toEqual(respostas.slice(1, 5));
+  });
+
   it("cada ferramenta, com quantas faltam", () => {
     const resposta = (r) => Object.values(respostaDaFerramenta(r)).join(": ");
     expect(resposta({ resposta: "boa", quantidade: 20 })).toBe("verde: Boa");
@@ -499,6 +546,8 @@ describe("as vistorias das ferramentas", () => {
       "vermelho: Falta 1 de 2"
     );
     expect(resposta({ resposta: "falta", faltam: 3 })).toBe("vermelho: Faltam 3");
+    expect(resposta({ resposta: "manutencao" })).toBe("vermelho: Precisa de manutenção");
+    expect(resposta({ resposta: "na_manutencao" })).toBe("vermelho: Ainda na manutenção");
     expect(resposta({ resposta: "sem_resposta" })).toBe("amarelo: Sem resposta");
   });
 

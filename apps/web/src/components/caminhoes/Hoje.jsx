@@ -3,7 +3,7 @@ import React, { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { lerPainel } from "@/lib/caminhoes/dados";
-import { seloDe } from "@/lib/caminhoes/decisao";
+import { ferramentasParaResolver, seloDe } from "@/lib/caminhoes/decisao";
 import {
   antesDeLigar,
   avisosDe,
@@ -195,7 +195,7 @@ function Celulas({ c, painel, esperando, abrir }) {
   );
 }
 
-function Caminhao({ c, painel, problemas, abrir, aoAcertar, irPara }) {
+function Caminhao({ c, painel, problemas, ferramentas, envios, abrir, aoAcertar, irPara }) {
   const { dia, hoje } = painel;
   const eHoje = dia === hoje;
   const selo = seloDoDia(c, painel, problemas);
@@ -204,7 +204,7 @@ function Caminhao({ c, painel, problemas, abrir, aoAcertar, irPara }) {
   // antes de ligar, o motivo é um só, e está no alto
   const motivo = cinza && (chegou || !antesDeLigar(painel)) && porQueCinza(c, painel);
   const pendentes = eHoje ? pendentesDe(c, problemas) : [];
-  const ruins = eHoje ? c.ferramentas.abertas : 0;
+  const ruins = eHoje && ferramentasParaResolver(c, ferramentas, envios);
   return (
     <li className="space-y-3 rounded-xl border bg-white p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -230,7 +230,7 @@ function Caminhao({ c, painel, problemas, abrir, aoAcertar, irPara }) {
           aoAcertar={aoAcertar}
         />
       ))}
-      {(pendentes.length > 0 || ruins > 0) && (
+      {(pendentes.length > 0 || ruins.texto) && (
         <div className="space-y-3 rounded-lg border p-3">
           {pendentes.map((p) => {
             const { cor, palavra } = seloDe(p, hoje);
@@ -241,12 +241,10 @@ function Caminhao({ c, painel, problemas, abrir, aoAcertar, irPara }) {
               </p>
             );
           })}
-          {ruins > 0 && (
+          {ruins.texto && (
             <p className="flex flex-wrap items-center gap-2 text-sm">
-              <Selo cor="amarelo">Falta resolver</Selo>
-              {ruins === 1
-                ? "1 ferramenta que falta ou está com defeito"
-                : `${ruins} ferramentas que faltam ou estão com defeito`}
+              {ruins.falta && <Selo cor="amarelo">Falta resolver</Selo>}
+              {ruins.texto}
             </p>
           )}
           <BotaoGrande className="w-full md:w-auto" onClick={() => irPara("irregular")}>
@@ -258,8 +256,8 @@ function Caminhao({ c, painel, problemas, abrir, aoAcertar, irPara }) {
   );
 }
 
-/** `problemas`: os abertos agora. Em dia que já passou, eles não entram. */
-export function Dia({ painel, problemas, abrir, aoAcertar, irPara }) {
+/** `problemas`, `ferramentas` e `envios`: o que está aberto agora em Irregular. Em dia que já passou, não entram. */
+export function Dia({ painel, problemas, ferramentas, envios, abrir, aoAcertar, irPara }) {
   if (!painel.caminhoes.length)
     return (
       <div className="space-y-3">
@@ -281,6 +279,8 @@ export function Dia({ painel, problemas, abrir, aoAcertar, irPara }) {
             c={{ ...c, munck_nome: nomeDoMunck(c.munck_nome) }}
             painel={painel}
             problemas={problemas}
+            ferramentas={ferramentas}
+            envios={envios}
             abrir={abrir}
             aoAcertar={aoAcertar}
             irPara={irPara}
@@ -291,7 +291,7 @@ export function Dia({ painel, problemas, abrir, aoAcertar, irPara }) {
   );
 }
 
-export default function Hoje({ empresaId, painel, irregular, irPara }) {
+export default function Hoje({ empresaId, painel, irregular, envios, irPara }) {
   const [atras, setAtras] = useState(0);
   const [aberto, setAberto] = useState(null);
   const acertou = useRef(false);
@@ -343,6 +343,8 @@ export default function Hoje({ empresaId, painel, irregular, irPara }) {
         <Dia
           painel={lido}
           problemas={irregular.problemas}
+          ferramentas={irregular.ferramentas}
+          envios={envios}
           abrir={setAberto}
           aoAcertar={aoAcertar}
           irPara={irPara}
@@ -350,7 +352,16 @@ export default function Hoje({ empresaId, painel, irregular, irPara }) {
       ) : (
         !falhou && <Carregando />
       )}
-      {aberto?.vistoria && <VistoriaDetalhe id={aberto.vistoria} hoje={hoje} aoFechar={fechar} />}
+      {aberto?.vistoria && (
+        <VistoriaDetalhe
+          id={aberto.vistoria}
+          hoje={hoje}
+          irregular={irregular}
+          envios={envios}
+          irPara={irPara}
+          aoFechar={fechar}
+        />
+      )}
       {aberto?.checklist && (
         <ChecklistDetalhe
           id={aberto.checklist}

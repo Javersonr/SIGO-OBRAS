@@ -27,7 +27,13 @@ const mudar = (problemas, id, novo) => problemas.map((p) => (p.id === id ? { ...
 
 const mesmoMes = (a, b) => a?.slice(0, 7) === b.slice(0, 7);
 
-const RUINS = ["falta", "quebrada"];
+/** A resposta que deixa a ferramenta na lista do gestor, e como ela aparece lá. */
+const RUIM = {
+  falta: "falta",
+  quebrada: "quebrada",
+  manutencao: "manutencao",
+  na_manutencao: "manutencao",
+};
 
 /** As ferramentas: o que apareceu ruim entra na lista do gestor, e o que apareceu bom sai dela. */
 function aplicarVistoria(caminhao, { id, dados: d }, hoje) {
@@ -38,9 +44,13 @@ function aplicarVistoria(caminhao, { id, dados: d }, hoje) {
     p.de === d.de && (d.de === "caminhao" || p.funcionario_id === funcionario_id);
   const antes = caminhao.pendencias ?? [];
   const abertas = new Map(antes.filter(desta).map((p) => [p.ferramenta_id, p]));
-  for (const { ferramenta_id, resposta } of d.itens) {
+  for (const { ferramenta_id, resposta, quantidade } of d.itens) {
     if (resposta === "boa") abertas.delete(ferramenta_id);
-    if (RUINS.includes(resposta))
+    if (RUIM[resposta]) {
+      const aberta = abertas.get(ferramenta_id);
+      // O banco faz igual. A que está fora é da manutenção, diga o que disser a vistoria (0211). Com várias iguais, a
+      // da manutenção é uma e o RUIM de agora pode ser de outra: continua da manutenção até fechar (0210).
+      const daManutencao = aberta?.fora || (quantidade > 1 && aberta?.tipo === "manutencao");
       abertas.set(ferramenta_id, {
         id: `${id}/${ferramenta_id}`,
         de: d.de,
@@ -48,9 +58,10 @@ function aplicarVistoria(caminhao, { id, dados: d }, hoje) {
         funcionario_id,
         por: pessoa?.nome ?? null,
         em,
-        ...abertas.get(ferramenta_id),
-        tipo: resposta,
+        ...aberta,
+        tipo: daManutencao ? "manutencao" : RUIM[resposta],
       });
+    }
   }
   const pendencias = [...antes.filter((p) => !desta(p)), ...abertas.values()];
   if (!d.terminado || diaBrasilia(d.inicio) !== hoje) return { ...caminhao, pendencias };

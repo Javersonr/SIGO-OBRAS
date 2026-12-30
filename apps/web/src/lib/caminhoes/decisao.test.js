@@ -1,20 +1,34 @@
 import { describe, expect, it } from "vitest";
 import {
+  asOutrasCertas,
+  avisoDaEquipe,
   botoesDe,
   COMO_RESOLVEU,
   comoEsta,
   comoResolveu,
+  comoVoltou,
   conferirAcerto,
   conferirConserto,
   conferirDecisao,
+  conferirVolta,
+  daParaEnviar,
   datasDe,
   descreverSeparado,
+  faltaDasOutras,
+  faltaVoltar,
+  ferramentasParaResolver,
   gruposDe,
+  itensDaVolta,
   lerAcerto,
   linhaDoHistorico,
   linhasDaFerramenta,
+  linhasParaEnviar,
+  listasDoEnvio,
   marcasDe,
+  opcoesDaFerramenta,
+  oQueDisse,
   outrosParados,
+  paraEnviar,
   perguntaDoMotivo,
   porCaminhao,
   porQueNao,
@@ -23,13 +37,16 @@ import {
   quemDecide,
   quemViu,
   resumoDaFerramenta,
+  resumoDaVolta,
   resumoDe,
   resumoDoAcerto,
   seloDe,
+  voltasRuins,
 } from "./decisao";
 import { resolveEmGuias, soComDocumento } from "./semaforo";
 
 const HOJE = "2026-12-23";
+const CEDO = `${HOJE}T07:20:00-03:00`;
 const GESTOR = "gestor@um.test";
 const problema = (extra) => ({
   id: "p1",
@@ -746,6 +763,13 @@ describe("histórico e registros separados em palavras", () => {
     expect(frase("vistoria", { terminado: true, itens })).toBe(
       "Vistoria das ferramentas | Falta 1, 1 com defeito: Cones, Alicate"
     );
+    const manutencao = [
+      { nome: "Motosserra", resposta: "manutencao", texto: "Corrente frouxa" },
+      { nome: "Furadeira", resposta: "na_manutencao" },
+    ];
+    expect(frase("vistoria", { terminado: true, itens: [...itens, ...manutencao] })).toBe(
+      "Vistoria das ferramentas | Falta 1, 1 com defeito, 1 para manutenção, 1 na manutenção: Cones, Alicate, Motosserra, Furadeira"
+    );
     expect(frase("vistoria", { terminado: true, itens: [itens[2]] })).toBe(
       "Vistoria das ferramentas | Tudo certo"
     );
@@ -787,7 +811,7 @@ describe("histórico e registros separados em palavras", () => {
   });
 });
 
-describe("as ferramentas que faltam ou estão com defeito", () => {
+describe("as ferramentas para resolver", () => {
   it("juntas por caminhão, o 2 antes do 10", () => {
     const f = (id, n) => ({ id, caminhao_id: `c${n}`, caminhao: `Caminhão ${n}` });
     const grupos = porCaminhao([f("a", 10), f("b", 2), f("c", 10)]);
@@ -797,10 +821,148 @@ describe("as ferramentas que faltam ou estão com defeito", () => {
     ]);
   });
 
+  it("as de um caminhão, contadas para o Hoje", () => {
+    const deOutro = { caminhao_id: "c9", tipo: "manutencao" };
+    const conta = (...tipos) =>
+      ferramentasParaResolver({ id: "c1" }, [
+        ...tipos.map((tipo) => ({ caminhao_id: "c1", tipo })),
+        deOutro,
+      ]).texto;
+    expect(conta()).toBe("");
+    expect(conta("falta")).toBe("1 ferramenta que falta ou está com defeito");
+    expect(conta("falta", "quebrada")).toBe("2 ferramentas que faltam ou estão com defeito");
+    expect(conta("manutencao")).toBe("1 ferramenta para manutenção");
+    expect(conta("manutencao", "manutencao")).toBe("2 ferramentas para manutenção");
+    expect(conta("quebrada", "manutencao")).toBe(
+      "1 ferramenta que falta ou está com defeito, 1 para manutenção"
+    );
+    expect(conta("falta", "manutencao", "quebrada", "manutencao")).toBe(
+      "2 ferramentas que faltam ou estão com defeito, 2 para manutenção"
+    );
+  });
+
+  it("a que já foi num envio não falta resolver: só é contada à parte", () => {
+    // o banco devolve a que está fora como "manutencao"
+    const lista = ["a", "b", "c"].map((id) => ({ id, caminhao_id: "c1", tipo: "manutencao" }));
+    const envio = (...ids) => ({
+      itens: ids.map((pendencia_id) => ({ pendencia_id, situacao: "fora" })),
+    });
+    const conta = (...envios) => ferramentasParaResolver({ id: "c1" }, lista, envios);
+    expect(conta()).toEqual({ falta: true, texto: "3 ferramentas para manutenção" });
+    expect(conta(envio("a"), envio("b"))).toEqual({
+      falta: true,
+      texto: "1 ferramenta para manutenção, 2 na manutenção",
+    });
+    expect(conta(envio("a", "b", "c"))).toEqual({
+      falta: false,
+      texto: "3 ferramentas na manutenção",
+    });
+  });
+
+  it("a equipe avisou de novo de uma que está fora: volta a faltar resolver, e a conta diz", () => {
+    const lista = ["a", "b"].map((id) => ({ id, caminhao_id: "c1", tipo: "manutencao" }));
+    const depois = { tipo: "falta", faltam: 1, texto: null, por: "Ana da Turma", em: CEDO };
+    const linha = (pendencia_id, extra) => ({ pendencia_id, situacao: "fora", ...extra });
+    const conta = (...itens) => ferramentasParaResolver({ id: "c1" }, lista, [{ itens }]);
+    expect(conta(linha("a", { depois }), linha("b"))).toEqual({
+      falta: true,
+      texto: "2 ferramentas na manutenção, 1 com aviso depois do envio",
+    });
+    // o BOM não é pendência, e o banco antigo manda a chave vazia ou nem manda
+    const nada = { falta: false, texto: "2 ferramentas na manutenção" };
+    expect(conta(linha("a", { depois: null, boa_em: CEDO }), linha("b"))).toEqual(nada);
+    // a linha que já voltou não avisa mais: a ferramenta está de novo na lista, com o que a equipe disse
+    expect(conta(linha("a", { depois, situacao: "voltou" }), linha("b"))).toEqual({
+      falta: true,
+      texto: "1 ferramenta para manutenção, 1 na manutenção",
+    });
+    // o aviso da ferramenta de outro caminhão não conta neste
+    const deOutro = { id: "z", caminhao_id: "c9", tipo: "manutencao" };
+    expect(
+      ferramentasParaResolver(
+        { id: "c1" },
+        [...lista, deOutro],
+        [{ itens: [linha("a"), linha("b"), linha("z", { depois })] }]
+      )
+    ).toEqual(nada);
+  });
+
+  it("o que a equipe disse da que está fora, depois do envio", () => {
+    const depois = { tipo: "falta", faltam: 1, texto: null, por: "Ana da Turma", em: CEDO };
+    const aviso = (extra) => avisoDaEquipe({ situacao: "fora", ...extra }, HOJE);
+    const disse = (extra) => aviso({ depois: { ...depois, ...extra } });
+    expect(disse()).toEqual({
+      cor: "vermelho",
+      texto: "A equipe avisou depois do envio: falta 1. Ana da Turma, hoje às 7:20",
+    });
+    expect(disse({ faltam: 3 }).texto).toContain("depois do envio: faltam 3. Ana");
+    expect(disse({ faltam: null, texto: "Ficou na obra" }).texto).toContain(
+      "depois do envio: falta: Ficou na obra. Ana"
+    );
+    expect(disse({ tipo: "quebrada", faltam: null, texto: "Cabo solto" }).texto).toContain(
+      "depois do envio: quebrada: Cabo solto. Ana"
+    );
+    expect(disse({ tipo: "manutencao", faltam: null, texto: "Trava dura" }).texto).toContain(
+      "depois do envio: precisa de manutenção: Trava dura. Ana"
+    );
+    expect(disse({ tipo: "quebrada", faltam: null }).texto).toContain("envio: quebrada. Ana");
+    // o aviso ruim vem antes do BOM; sem ele, o BOM vira lembrete, com o dia de Brasília
+    const boa_em = "2026-12-22T01:30:00+00:00";
+    expect(aviso({ depois, boa_em }).cor).toBe("vermelho");
+    expect(aviso({ depois: null, boa_em })).toEqual({
+      cor: "amarelo",
+      texto: "A equipe marcou BOM em 21/12. Se já voltou, registre em Chegou.",
+    });
+    // a hora como o banco manda, com os milésimos e sem o fuso de Brasília
+    const doBanco = "2026-12-23T18:42:04.017+00:00";
+    expect(
+      disse({ tipo: "quebrada", faltam: null, texto: "Fivela solta", em: doBanco }).texto
+    ).toBe("A equipe avisou depois do envio: quebrada: Fivela solta. Ana da Turma, hoje às 15:42");
+    expect(aviso({ depois: null, boa_em: doBanco }).texto).toContain("marcou BOM em 23/12.");
+    // o banco antigo não manda nenhum dos dois; e a linha que já voltou não tem mais o que avisar
+    expect(aviso({})).toBeNull();
+    expect(aviso({ depois: null, boa_em: null })).toBeNull();
+    for (const situacao of ["voltou", "sem_conserto", "cancelado"])
+      expect(aviso({ situacao, depois, boa_em })).toBeNull();
+  });
+
+  it("o que a pessoa disse; sem texto nem áudio, foi só que ela não voltou da manutenção", () => {
+    const disse = (extra) => oQueDisse({ tipo: "manutencao", texto: null, arquivos: [], ...extra });
+    const foto = { ponto: "f1", ref: "campo-arquivos/a" };
+    const audio = { ponto: "audio:f1", ref: null }; // ainda não chegou do celular
+    expect(disse({ texto: "Cabo frouxo" })).toBe("Cabo frouxo");
+    expect(disse()).toBe("A equipe disse que ainda não voltou.");
+    expect(disse({ arquivos: [foto] })).toBe("A equipe disse que ainda não voltou.");
+    expect(disse({ arquivos: [foto, audio] })).toBeNull();
+    // a que falta ou quebrou não vai para a manutenção: não há o que voltar
+    for (const tipo of ["falta", "quebrada"]) expect(disse({ tipo })).toBeNull();
+  });
+
+  it("com várias iguais, a que precisa de manutenção é uma e as que faltam são das outras", () => {
+    const cones = { tipo: "manutencao", texto: "Cabo frouxo", faltam: 3, arquivos: [] };
+    expect(oQueDisse(cones)).toBe("Cabo frouxo. Das outras, faltam 3.");
+    // ninguém disse que ela não voltou: disseram que falta
+    expect(oQueDisse({ ...cones, texto: null, faltam: 1 })).toBe("Das outras, falta 1.");
+    expect(faltaDasOutras(cones)).toBe("Das outras, faltam 3");
+    // a que falta mesmo já diz quantas no selo; e o banco manda nulo quando não é falta
+    expect(faltaDasOutras({ tipo: "falta", faltam: 3 })).toBeNull();
+    expect(faltaDasOutras({ tipo: "manutencao", faltam: null })).toBeNull();
+    expect(oQueDisse({ tipo: "falta", texto: "Ficou na obra", faltam: 3, arquivos: [] })).toBe(
+      "Ficou na obra"
+    );
+  });
+
   it("há quantos dias, de quem é e quem avisou", () => {
     const f = { quem: null, por: "Ana da Turma", visto_em: "2026-12-23T07:20:00-03:00" };
     const linhas = (extra) => linhasDaFerramenta({ ...f, ...extra }, HOJE).filter(Boolean);
     expect(linhas({ dias: 3 })).toEqual(["Há 3 dias", "Quem avisou: Ana da Turma, hoje às 7:20"]);
+    // na manutenção, a Ana avisou há 3 dias; o "não voltou" de hoje pode ser de outra pessoa
+    const manutencao = { tipo: "manutencao", caminhao: "Caminhão 1", dias: 3 };
+    expect(linhas(manutencao)).toEqual([
+      "Há 3 dias",
+      "Quem avisou: Ana da Turma",
+      "Última resposta da equipe: hoje às 7:20",
+    ]);
     expect(linhas({ dias: 0 })[0]).toBe("Desde hoje");
     expect(linhas({ dias: 1, quem: "Davi" }).slice(0, 2)).toEqual([
       "Desde ontem",
@@ -826,8 +988,327 @@ describe("as ferramentas que faltam ou estão com defeito", () => {
     ]);
   });
 
+  it("na manutenção, Consertou vem primeiro; os outros jeitos continuam", () => {
+    const jeitos = (tipo) => Object.values(opcoesDaFerramenta({ tipo }));
+    const outros = ["Apareceu", "Não precisa mais"];
+    expect(jeitos("manutencao")).toEqual(["Consertou", "Chegou outra", ...outros]);
+    for (const tipo of ["falta", "quebrada"])
+      expect(jeitos(tipo)).toEqual(["Chegou outra", "Consertou", ...outros]);
+    // a chave é o que vai para o banco
+    expect(opcoesDaFerramenta({ tipo: "manutencao" })).toEqual(COMO_RESOLVEU);
+  });
+
   it("antes de gravar, diz que a vistoria continua perguntando por ela", () => {
-    expect(resumoDaFerramenta("chegou_outra")).toContain("Se faltar ou der defeito de novo");
+    expect(resumoDaFerramenta("consertou")).toBe(
+      "Sai daqui. Se faltar, der defeito ou precisar de manutenção na próxima vistoria, ela volta para cá."
+    );
     expect(resumoDaFerramenta("nao_precisa")).toContain("mude a lista em Cadastro, Ferramentas");
+  });
+});
+
+describe("enviar para manutenção", () => {
+  const ferramenta = (id, texto, extra) => ({
+    id,
+    caminhao_id: "c2",
+    caminhao: "Caminhão 2",
+    tipo: "quebrada",
+    texto,
+    ...extra,
+  });
+  const no10 = { caminhao_id: "c10", caminhao: "Caminhão 10" };
+  const irregular = {
+    problemas: [
+      problema({ id: "oleo" }),
+      leve({ id: "farol", ...no10 }),
+      laudo({ id: "laudo", ...no10 }),
+      revisao({ id: "revisao", ...no10 }),
+      revisao({ id: "licenciamento", item: "doc:licenciamento", ...no10 }),
+    ],
+    ferramentas: [
+      ferramenta("vara", "Venceu"),
+      ferramenta("serrote", "Quebrou", no10),
+      ferramenta("cone", null, { tipo: "falta" }),
+      ferramenta("luva", "Tá vencida", no10),
+      ferramenta("bomba", null, { tipo: "manutencao" }),
+    ],
+  };
+  const vai = (...itens) => ({ itens: itens.map((i) => ({ situacao: "fora", ...i })) });
+  const ids = (lista) => lista.map((x) => x.id);
+  const resumo = (envios = [], de = irregular) =>
+    paraEnviar(de, envios).map(({ id, nome, ...partes }) => [
+      nome,
+      Object.fromEntries(
+        Object.entries(partes)
+          .filter(([, lista]) => lista.length)
+          .map(([parte, lista]) => [parte, ids(lista)])
+      ),
+    ]);
+
+  it("um caminhão por vez, o 2 antes do 10, cada coisa no seu destino", () => {
+    expect(resumo()).toEqual([
+      ["Caminhão 2", { laudo: ["vara"], conserto: ["bomba"], falta: ["cone"], defeitos: ["oleo"] }],
+      [
+        "Caminhão 10",
+        {
+          laudo: ["luva"],
+          conserto: ["serrote"],
+          defeitos: ["farol"],
+          datas: ["laudo", "revisao", "licenciamento"],
+        },
+      ],
+    ]);
+    expect(resumo([], { problemas: [], ferramentas: [] })).toEqual([]);
+  });
+
+  it("o que já foi não vai de novo, até voltar; caminhão sem mais nada sai da lista", () => {
+    const fora = [
+      vai({ pendencia_id: "vara" }, { pendencia_id: "bomba" }),
+      vai({ problema_id: "oleo" }, { problema_id: "farol", situacao: "sem_conserto" }),
+    ];
+    const [dois, dez] = resumo(fora);
+    expect(dois).toEqual(["Caminhão 2", { falta: ["cone"] }]);
+    expect(dez[1].defeitos).toEqual(["farol"]);
+    expect(resumo([...fora, vai({ pendencia_id: "cone" })])).toHaveLength(1);
+  });
+
+  it("a vistoria aberta só leva a enviar se alguma dela ainda pode ir, e a pessoa pode editar", () => {
+    const edita = { posso_editar: true, ferramentas: irregular.ferramentas };
+    const da = (id, envios = [], de = edita) =>
+      daParaEnviar({ itens: [{ pendencia_id: null }, { pendencia_id: id }] }, de, envios);
+    expect(["vara", "bomba", "cone", "outra"].map((id) => da(id))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(da("vara", [vai({ pendencia_id: "vara" })])).toBe(false);
+    expect(da("vara", [], { ...edita, posso_editar: false })).toBe(false);
+    // o banco ainda não tem a função
+    expect(da("vara", null)).toBe(false);
+  });
+
+  it("as linhas do cartão: quantas são e o botão de cada destino", () => {
+    const linhas = (partes) =>
+      linhasParaEnviar({
+        laudo: [],
+        conserto: [],
+        falta: [],
+        defeitos: [],
+        datas: [],
+        ...partes,
+      }).map(({ tipo, texto }) => [tipo, texto]);
+    const n = (quantas, x = {}) => Array.from({ length: quantas }, () => x);
+    expect(
+      linhas({ laudo: n(19), conserto: n(2), defeitos: n(3), datas: n(9), falta: n(24) })
+    ).toEqual([
+      ["laboratorio", "19 ferramentas com laudo vencido"],
+      ["conserto", "2 ferramentas quebradas ou para manutenção"],
+      ["oficina", "3 defeitos no caminhão"],
+      [null, "24 ferramentas faltando"],
+    ]);
+    expect(linhas({ laudo: n(1), conserto: n(1), defeitos: n(1), falta: n(1) })).toEqual([
+      ["laboratorio", "1 ferramenta com laudo vencido"],
+      ["conserto", "1 ferramenta quebrada ou para manutenção"],
+      ["oficina", "1 defeito no caminhão"],
+      [null, "1 ferramenta faltando"],
+    ]);
+    // sem defeito, os laudos e as datas é que levam à oficina; o licenciamento não é com ela
+    const licenciamento = revisao({ item: "doc:licenciamento" });
+    expect(linhas({ datas: [revisao(), licenciamento] })).toEqual([
+      ["oficina", "2 laudos e datas"],
+    ]);
+    // sem botão, a linha diz onde se resolve
+    expect(linhas({ datas: [licenciamento] })).toEqual([
+      [null, "1 laudo ou data. Resolve em Guias."],
+    ]);
+    expect(linhas({ datas: [licenciamento, licenciamento] })).toEqual([
+      [null, "2 laudos e datas. Resolve em Guias."],
+    ]);
+    expect(linhas({})).toEqual([]);
+  });
+
+  it("a folha: as deste caminhão já marcadas; as do mesmo destino nos outros, embaixo e sem marcar", () => {
+    const listas = (tipo, caminhao) =>
+      listasDoEnvio(tipo, caminhao, irregular, []).map((l) => [l.nome, l.marcada, ids(l.itens)]);
+    expect(listas("laboratorio", "c10")).toEqual([
+      ["Caminhão 10", true, ["luva"]],
+      ["Caminhão 2", false, ["vara"]],
+    ]);
+    expect(listas("conserto", "c2")).toEqual([
+      ["Caminhão 2", true, ["bomba"]],
+      ["Caminhão 10", false, ["serrote"]],
+    ]);
+  });
+
+  it("a folha aberta pelo botão de uma ferramenta: ela passa para a frente das outras do caminhão", () => {
+    const mais = [ferramenta("bastao", "Venceu", no10), ferramenta("capacete", "Vencido", no10)];
+    const de = { ...irregular, ferramentas: [...irregular.ferramentas, ...mais] };
+    const so = (id) => listasDoEnvio("laboratorio", "c10", de, [], id).map((l) => ids(l.itens));
+    expect(so()).toEqual([["luva", "bastao", "capacete"], ["vara"]]);
+    // as outras continuam na ordem em que estavam, e as do outro caminhão não mudam
+    expect(so("capacete")).toEqual([["capacete", "luva", "bastao"], ["vara"]]);
+    expect(so("luva")).toEqual(so());
+    // a que já foi num envio, ou a de outro destino, não entra na lista por ser a do botão
+    expect(so("serrote")).toEqual(so());
+  });
+
+  it("na oficina: os defeitos marcados, e revisão e laudo em Fazer também, só deste caminhão", () => {
+    const listas = (caminhao, de = irregular) =>
+      listasDoEnvio("oficina", caminhao, de, []).map((l) => [l.nome, l.marcada, ids(l.itens)]);
+    expect(listas("c10")).toEqual([
+      [null, true, ["farol"]],
+      ["Fazer também?", false, ["laudo", "revisao"]],
+    ]);
+    expect(listas("c2")).toEqual([[null, true, ["oleo"]]]);
+    // sem defeito, foi por causa deles que se tocou no botão
+    const semDefeito = {
+      ferramentas: [],
+      problemas: irregular.problemas.filter((p) => p.id !== "farol"),
+    };
+    expect(listas("c10", semDefeito)).toEqual([[null, true, ["laudo", "revisao"]]]);
+  });
+});
+
+describe("chegou da manutenção", () => {
+  const item = (id, quantidade = 1, extra) => ({
+    id,
+    nome: id,
+    quantidade,
+    boas: 0,
+    sem_conserto: 0,
+    fora: quantidade,
+    situacao: "fora",
+    volta_texto: null,
+    ...extra,
+  });
+  const envio = (extra) => ({
+    tipo: "laboratorio",
+    saiu_em: "2026-12-10",
+    itens: [item("Vara"), item("Aterramento", 3), item("Luva", 2, { boas: 2, fora: 0 })],
+    ...extra,
+  });
+
+  it("só vai a linha que a pessoa marcou, com quantas a tela mostrava fora", () => {
+    const voltas = { Vara: { boas: 1 }, Aterramento: { boas: "2", sem_conserto: "" }, Luva: {} };
+    expect(itensDaVolta(envio(), voltas)).toEqual([
+      { id: "Vara", fora: 1, boas: 1, sem_conserto: 0, texto: null },
+      { id: "Aterramento", fora: 3, boas: 2, sem_conserto: 0, texto: null },
+    ]);
+    // apagou o número: é como não ter mexido
+    expect(itensDaVolta(envio(), { Vara: { boas: "", sem_conserto: "0" } })).toEqual([]);
+    const reprovada = { sem_conserto: 1, texto: " Trincada " };
+    expect(itensDaVolta(envio(), { Vara: reprovada })[0]).toMatchObject({
+      boas: 0,
+      sem_conserto: 1,
+      texto: "Trincada",
+    });
+    // disse por que reprovou e depois mudou para aprovada: a explicação não vai
+    expect(itensDaVolta(envio(), { Vara: { boas: 1, texto: "Trincada" } })[0].texto).toBeNull();
+  });
+
+  it("voltou tudo certo, ou as outras certas sem mexer no que já foi marcado", () => {
+    expect(asOutrasCertas(envio())).toEqual({ Vara: { boas: 1 }, Aterramento: { boas: 3 } });
+    const marcada = { sem_conserto: "1", texto: "Trincada" };
+    expect(asOutrasCertas(envio(), { Vara: marcada, Aterramento: { boas: "" } })).toEqual({
+      Vara: marcada,
+      Aterramento: { boas: 3 },
+    });
+  });
+
+  it("antes de gravar: o dia, quantas foram e se marcou alguma", () => {
+    const confere = (voltas, dia = HOJE, de = envio()) =>
+      conferirVolta(de, { dia, itens: itensDaVolta(de, voltas) }, HOJE);
+    expect(confere({ Vara: { boas: 1 } })).toBeNull();
+    expect(confere({ Aterramento: { boas: "2", sem_conserto: "1" } }, "2026-12-10")).toBeNull();
+    for (const dia of ["", "2026-12-09", "2026-12-24"])
+      expect(confere({ Vara: { boas: 1 } }, dia)).toBe(
+        "Confira o dia em que voltou: de 10/12/2026 até hoje."
+      );
+    expect(confere({})).toBe("Diga quantas voltaram.");
+    expect(confere({ Aterramento: { boas: "3", sem_conserto: "1" } })).toBe(
+      "Voltou mais do que foi: Aterramento."
+    );
+    // na oficina, cada defeito tem o registro dele: aqui só se confere o dia
+    expect(conferirVolta(envio(), { dia: HOJE }, HOJE)).toBeNull();
+    expect(conferirVolta(envio(), { dia: "" }, HOJE)).toContain("Confira o dia");
+  });
+
+  it("o que vai acontecer, com as palavras do laboratório e as do conserto", () => {
+    const resumo = (voltas, tipo = "laboratorio") => {
+      const de = envio({ tipo });
+      return resumoDaVolta(de, itensDaVolta(de, voltas));
+    };
+    expect(resumo(asOutrasCertas(envio()))).toBe("4 aprovadas.");
+    expect(resumo({ Vara: { sem_conserto: 1 }, Aterramento: { boas: 2 } })).toBe(
+      "2 aprovadas, 1 reprovada. O que não ficou bom continua na lista, para resolver. Falta voltar 1 peça."
+    );
+    expect(resumo({ Vara: { boas: 1 } }, "conserto")).toBe("1 boa. Faltam voltar 3 peças.");
+    expect(resumo({ Aterramento: { boas: 1, sem_conserto: 2 } }, "conserto")).toBe(
+      "1 boa, 2 sem conserto. O que não ficou bom continua na lista, para resolver. Falta voltar 1 peça."
+    );
+  });
+
+  it("quantas faltam voltar, em palavras", () => {
+    expect([0, 1, 4].map(faltaVoltar)).toEqual([
+      "",
+      "Falta voltar 1 peça.",
+      "Faltam voltar 4 peças.",
+    ]);
+  });
+
+  it("como cada linha voltou; a que está toda fora não diz nada", () => {
+    const como = (extra, tipo = "laboratorio") =>
+      comoVoltou(item("x", extra.quantidade, extra), tipo);
+    expect(como({})).toBe("");
+    expect(como({ boas: 1, fora: 0, situacao: "voltou" })).toBe("Aprovada");
+    expect(como({ sem_conserto: 1, fora: 0, volta_texto: "Trincada" })).toBe("Reprovada: Trincada");
+    expect(como({ boas: 1, fora: 0 }, "conserto")).toBe("Voltou boa");
+    expect(como({ sem_conserto: 1, fora: 0 }, "conserto")).toBe("Sem conserto");
+    expect(como({ quantidade: 3, boas: 2, fora: 1 })).toBe("2 aprovadas, falta voltar 1");
+    expect(como({ quantidade: 4, boas: 1, sem_conserto: 1, fora: 2 }, "conserto")).toBe(
+      "1 boa, 1 sem conserto, falta voltar 2"
+    );
+    expect(como({ fora: 0, situacao: "resolvida" })).toBe("Já resolvida");
+    expect(como({ quantidade: 2, boas: 1, fora: 0, situacao: "resolvida" })).toBe(
+      "1 aprovada, já resolvida"
+    );
+    expect(como({ fora: 0, situacao: "cancelado" })).toBe("");
+    // na oficina não se conta peça
+    const feito = (situacao) => como({ situacao }, "oficina");
+    expect(["fora", "voltou", "resolvida", "sem_conserto"].map(feito)).toEqual([
+      "",
+      "Feito",
+      "Resolvido",
+      "Não marcado como feito",
+    ]);
+  });
+
+  it("a que foi e não voltou boa leva para o cartão dela o envio e o porquê, uma linha por envio", () => {
+    const ruim = { pendencia_id: "p1", sem_conserto: 1, fora: 0, situacao: "sem_conserto" };
+    const de = (numero, fornecedor, tipo, ...itens) => ({ numero, fornecedor, tipo, itens });
+    const envios = [
+      de(2, "Afiação Exemplo", "conserto", item("Vara", 1, ruim)),
+      de(
+        1,
+        "Laboratório Exemplo",
+        "laboratorio",
+        item("Vara", 1, { ...ruim, volta_texto: "Trincada" })
+      ),
+      // a que voltou boa, a de outra ferramenta e a que foi escrita à mão não contam
+      de(
+        3,
+        "Laboratório Exemplo",
+        "laboratorio",
+        item("Vara", 1, { pendencia_id: "p1", boas: 1, fora: 0 })
+      ),
+      de(4, "Laboratório Exemplo", "laboratorio", item("Luva", 1, { ...ruim, pendencia_id: "p2" })),
+      de(5, "Laboratório Exemplo", "laboratorio", item("Lona", 1, { ...ruim, pendencia_id: null })),
+    ];
+    expect(voltasRuins({ id: "p1" }, envios)).toEqual([
+      "Envio 2, Afiação Exemplo: Sem conserto",
+      "Envio 1, Laboratório Exemplo: Reprovada: Trincada",
+    ]);
+    // sem a função no banco não há envios
+    expect(voltasRuins({ id: "p1" })).toEqual([]);
   });
 });

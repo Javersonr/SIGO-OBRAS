@@ -944,6 +944,7 @@ describe("vistoria das ferramentas", () => {
       "QUEBROU",
       "VENCEU",
       "OUTRA COISA",
+      "PRECISA DE MANUTENÇÃO",
     ]);
     c.toque({ tipo: "escolher", valor: "falta" });
     expect(c.tela().opcoes.map((o) => o.rotulo)).toEqual([
@@ -1055,6 +1056,439 @@ describe("vistoria das ferramentas", () => {
     c.toque("continuar");
     c.olhar("bom");
     expect(acabar(c).itens.map((i) => i.texto)).toEqual(["Quebrou", "Venceu", undefined]);
+  });
+
+  it("precisa de manutenção: a pessoa fala o que precisa, e a ferramenta vai para o almoxarifado", () => {
+    const c = vistoria();
+    for (const contar of [
+      { tipo: "audio", arquivo: c.cel.novoArquivo() },
+      { tipo: "escrever", texto: "Cabo frouxo" },
+      { tipo: "escrever", texto: "" }, // mandou só a foto
+    ]) {
+      c.olhar("ruim");
+      c.toque({ tipo: "escolher", valor: "manutencao" });
+      expect(c.tela()).toMatchObject({
+        tipo: "falar",
+        titulo: "Fale o que precisa",
+        escrever: "Escreva o que precisa",
+      });
+      c.toque(contar);
+      expect(c.tela()).toMatchObject({
+        titulo: "NÃO USE",
+        linhas: [expect.any(String), "Separe e mande para o almoxarifado."],
+      });
+      c.toque("continuar");
+    }
+    expect(c.tela()).toMatchObject({
+      titulo: "ACABOU",
+      linhas: [
+        "Cones: manutenção",
+        "Escada de extensão: manutenção",
+        "Cinto paraquedista: manutenção",
+      ],
+    });
+    const d = acabar(c);
+    expect(d.itens.map((i) => [i.resposta, i.texto])).toEqual([
+      ["manutencao", undefined],
+      ["manutencao", "Cabo frouxo"],
+      ["manutencao", "Não disse o que precisa"],
+    ]);
+    expect(d.arquivos.map((a) => a.ponto)).toEqual([CONES, `audio:${CONES}`, ESCADA, CINTO]);
+    expect(c.cel.visto().pendencias.map((p) => p.tipo)).toEqual(Array(3).fill("manutencao"));
+  });
+
+  describe("a que está na manutenção", () => {
+    const pendencias = [
+      { id: "p1", ferramenta_id: ESCADA, de: "caminhao", tipo: "manutencao", em: AGORA },
+    ];
+    const naEscada = () => {
+      const c = vistoria({ base: caminhao({ pendencias }) });
+      c.olhar("bom");
+      expect(c.tela()).toMatchObject({
+        tipo: "pergunta",
+        titulo: "Escada de extensão",
+        destaque: "Já voltou da manutenção?",
+        resposta: null,
+      });
+      expect(c.tela().botoes.map((b) => b.rotulo)).toEqual(["NÃO", "SIM"]);
+      return c;
+    };
+
+    it("não voltou: segue sem foto, e continua na lista do gestor", () => {
+      const c = naEscada();
+      c.toque("bom"); // o toque atrasado da tela de antes não responde por ela
+      c.toque("nao");
+      expect(c.tela().titulo).toBe("Cinto paraquedista");
+      c.toque("voltar");
+      expect(c.tela()).toMatchObject({ titulo: "Escada de extensão", resposta: "nao" });
+      c.toque("nao");
+      c.olhar("bom");
+      expect(c.tela().linhas).toEqual(["Escada de extensão: manutenção"]);
+      const d = acabar(c);
+      expect(d).toMatchObject({ terminado: true });
+      expect(d.itens[1]).toMatchObject({ resposta: "na_manutencao" });
+      expect(d.arquivos.map((a) => a.ponto)).toEqual([CONES, CINTO]);
+      expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao" }]);
+    });
+
+    it("voltou: aparece como as outras, e BOM tira da lista", () => {
+      const c = naEscada();
+      c.toque("sim");
+      expect(c.tela()).toMatchObject({
+        tipo: "olhar",
+        titulo: "Escada de extensão",
+        faixa: null,
+      });
+      c.toque("voltar"); // tocou em SIM sem querer
+      expect(c.tela().destaque).toBe("Já voltou da manutenção?");
+      c.toque("sim");
+      c.olhar("bom");
+      c.olhar("bom");
+      expect(acabar(c).itens[1]).toMatchObject({ resposta: "boa" });
+      expect(c.cel.visto().pendencias).toEqual([]);
+    });
+
+    it("a seta volta para a pergunta com a resposta certa marcada", () => {
+      const c = naEscada();
+      c.toque("sim");
+      c.olhar("bom");
+      c.toque("voltar");
+      expect(c.tela()).toMatchObject({ titulo: "Escada de extensão", resposta: "bom" });
+      c.toque("voltar");
+      expect(c.tela()).toMatchObject({ destaque: "Já voltou da manutenção?", resposta: "sim" });
+      c.toque("nao");
+      c.toque("voltar");
+      expect(c.tela()).toMatchObject({ destaque: "Já voltou da manutenção?", resposta: "nao" });
+    });
+
+    it("é uma só, voltou e está ruim: vale o que foi dito agora", () => {
+      const c = naEscada();
+      c.toque("sim");
+      c.olhar("ruim");
+      c.toque({ tipo: "escolher", valor: "venceu" });
+      c.toque("continuar");
+      c.olhar("bom");
+      expect(acabar(c).itens[1]).toMatchObject({ resposta: "quebrada", texto: "Venceu" });
+      expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "quebrada" }]);
+    });
+
+    describe("quando são mais de uma", () => {
+      const nosCones = (mudar) => {
+        const c = vistoria({
+          base: caminhao({ pendencias: [{ ...pendencias[0], ferramenta_id: CONES }] }),
+          ...mudar,
+        });
+        expect(c.tela()).toMatchObject({ titulo: "Cones", destaque: "Já voltou da manutenção?" });
+        return c;
+      };
+      const OUTRAS = {
+        titulo: "Cones",
+        dica: "Olhe as outras",
+        faixa: "Já avisado: manutenção",
+        botoes: [{ rotulo: "RUIM" }, { rotulo: "BOM" }],
+        progresso: { n: 1, total: 3 },
+      };
+
+      it("não voltou: olha as outras, com foto; BOM segue, e ela continua na lista do gestor", () => {
+        const c = nosCones();
+        c.toque("nao");
+        expect(c.tela()).toMatchObject({ ...OUTRAS, tipo: "olhar", referencia: { id: CONES } });
+        c.olhar("bom");
+        expect(c.tela()).toMatchObject({ titulo: "Escada de extensão", faixa: null });
+        c.olhar("bom");
+        c.olhar("bom");
+        expect(c.tela().linhas).toEqual(["Cones: manutenção"]);
+        const d = acabar(c);
+        expect(d).toMatchObject({ terminado: true });
+        expect(d.itens[0]).toEqual({
+          ferramenta_id: CONES,
+          nome: "Cones",
+          quantidade: 20,
+          resposta: "na_manutencao",
+        });
+        expect(d.arquivos.map((a) => a.ponto)).toEqual([CONES, ESCADA, CINTO]);
+        expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao" }]);
+      });
+
+      it("a foto segue a regra do gestor: só das ruins, não abre a câmera", () => {
+        const c = nosCones({ ferramentas: { ...FERRAMENTAS, foto: "ruins" } });
+        c.toque("nao");
+        expect(c.tela()).toMatchObject({ ...OUTRAS, tipo: "pergunta", outra_foto: false });
+        c.toque("bom");
+        expect(c.tela().titulo).toBe("Escada de extensão");
+      });
+
+      it("entre as outras apareceu ruim: a pessoa conta, e vale a resposta nova", () => {
+        const c = nosCones();
+        c.toque("nao");
+        c.olhar("ruim");
+        expect(c.tela()).toMatchObject({ titulo: "O que aconteceu?", dica: "Cones" });
+        c.toque("voltar");
+        expect(c.tela()).toMatchObject({ ...OUTRAS, tipo: "pergunta", outra_foto: true });
+        c.toque("ruim");
+        c.toque({ tipo: "escolher", valor: "falta" });
+        c.toque({ tipo: "escolher", valor: 3 });
+        c.toque("visto");
+        c.toque("voltar");
+        expect(c.tela()).toMatchObject({ ...OUTRAS, resposta: "ruim" });
+        c.toque("ruim");
+        c.toque({ tipo: "escolher", valor: "manutencao" });
+        c.toque({ tipo: "escrever", texto: "Outro sem a ponta" });
+        c.toque("continuar");
+        c.olhar("bom");
+        c.olhar("bom");
+        expect(acabar(c).itens[0]).toMatchObject({
+          resposta: "manutencao",
+          texto: "Outro sem a ponta",
+        });
+        expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao" }]);
+      });
+
+      it("das iguais faltam três: vai só a falta, e a da manutenção não some da lista", () => {
+        // Cada ferramenta leva uma resposta só: quem disse NÃO e quem disse SIM mandam o mesmo registro. O banco não
+        // sabe qual foi e, com várias iguais, segura a manutenção até fechar (0210). O celular faz a mesma conta.
+        for (const voltou of ["nao", "sim"]) {
+          const c = nosCones();
+          c.toque(voltou);
+          c.olhar("ruim");
+          c.toque({ tipo: "escolher", valor: "falta" });
+          c.toque({ tipo: "escolher", valor: 3 });
+          c.toque("visto");
+          c.olhar("bom");
+          c.olhar("bom");
+          expect(acabar(c).itens[0]).toEqual({
+            ferramenta_id: CONES,
+            nome: "Cones",
+            quantidade: 20,
+            resposta: "falta",
+            faltam: 3,
+          });
+          expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao" }]);
+          // sem internet, a vistoria seguinte pergunta de novo: um BOM direto tiraria da lista a que não voltou
+          const depois = comecarNo(c.cel, "ferramentas", { pessoa: PESSOAS.caio });
+          expect(telaDoTrabalho(depois, c.cel.ctx()).destaque).toBe("Já voltou da manutenção?");
+        }
+      });
+
+      it("a seta volta para a pergunta, e dá para mudar de ideia", () => {
+        const c = nosCones();
+        c.toque("nao");
+        c.toque("voltar"); // tocou em NÃO sem querer
+        expect(c.tela()).toMatchObject({ destaque: "Já voltou da manutenção?", resposta: null });
+        c.toque("nao");
+        c.olhar("bom");
+        c.toque("voltar");
+        expect(c.tela()).toMatchObject({ ...OUTRAS, resposta: "bom" });
+        c.toque("voltar");
+        expect(c.tela()).toMatchObject({ destaque: "Já voltou da manutenção?", resposta: "nao" });
+        c.toque("sim");
+        expect(c.tela()).toMatchObject({ dica: "São 20", faixa: null, resposta: null });
+        c.toque("bom");
+        c.olhar("bom");
+        c.olhar("bom");
+        expect(acabar(c).itens[0]).toMatchObject({ resposta: "boa" });
+        expect(c.cel.visto().pendencias).toEqual([]);
+      });
+
+      it("mudou de SIM para NÃO e largou antes de olhar: o BOM de antes não tira da lista", () => {
+        const c = nosCones();
+        c.toque("sim");
+        c.olhar("bom");
+        c.toque("voltar");
+        c.toque("voltar");
+        expect(c.tela().resposta).toBe("sim");
+        c.toque("nao");
+        expect(c.tela()).toMatchObject({ ...OUTRAS, resposta: null });
+        c.toque("bom");
+        expect(c.r().respostas[CONES]).toEqual({ resposta: "na_manutencao" });
+        c.toque("voltar");
+        c.toque("voltar");
+        c.toque("sim");
+        c.toque("bom");
+        c.olhar("bom");
+        c.toque("voltar");
+        c.toque("voltar");
+        c.toque("voltar");
+        c.toque("nao");
+        const [registro] = fecharPelaMetade(c.r(), c.cel.ctx());
+        expect(registro.dados).toMatchObject({ terminado: false });
+        expect(registro.dados.itens.map((i) => i.resposta)).toEqual([
+          "sem_resposta",
+          "boa",
+          "sem_resposta",
+        ]);
+        c.cel.registros.push(registro);
+        expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao" }]);
+      });
+
+      it("o rascunho guardado antes desta versão não tem a lista das outras, e segue", () => {
+        const c = nosCones();
+        const antigo = c.r();
+        delete antigo.outras;
+        delete antigo.voltaram;
+        expect(telaDoTrabalho(antigo, c.cel.ctx()).destaque).toBe("Já voltou da manutenção?");
+        for (const [tipo, dica] of [
+          ["nao", "Olhe as outras"],
+          ["sim", "São 20"],
+        ]) {
+          const { r } = agir(antigo, { tipo }, c.cel.ctx());
+          expect(telaDoTrabalho(r, c.cel.ctx())).toMatchObject({ tipo: "olhar", dica });
+        }
+      });
+    });
+
+    describe("quando o escritório diz quantas estão fora", () => {
+      /** A lista deste caminhão pede três cones, e `fora` deles estão num envio. */
+      const nosCones = (fora, quantidade = 3) => {
+        const base = caminhao({
+          ferramentas_dif: { [CONES]: quantidade },
+          pendencias: [{ ...pendencias[0], ferramenta_id: CONES, fora }],
+        });
+        const c = vistoria({ base });
+        expect(c.tela()).toMatchObject({ titulo: "Cones", destaque: "Já voltou da manutenção?" });
+        return { ...c, base };
+      };
+
+      it("foram todas: o NÃO passa para a próxima, sem olhar as outras", () => {
+        // 5: a lista diminuiu depois que elas saíram
+        for (const fora of [3, 5]) {
+          const c = nosCones(fora);
+          c.toque("nao");
+          expect(c.tela().titulo).toBe("Escada de extensão");
+          c.toque("voltar");
+          expect(c.tela()).toMatchObject({ destaque: "Já voltou da manutenção?", resposta: "nao" });
+          c.toque("nao");
+          c.olhar("bom");
+          c.olhar("bom");
+          expect(c.tela().linhas).toEqual(["Cones: manutenção"]);
+          const d = acabar(c);
+          expect(d).toMatchObject({ terminado: true });
+          expect(d.itens[0]).toMatchObject({ quantidade: 3, resposta: "na_manutencao" });
+          expect(d.arquivos.map((a) => a.ponto)).toEqual([ESCADA, CINTO]);
+          expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao", fora }]);
+        }
+      });
+
+      it("sobrou alguma: diz quantas olhar, e BOM não tira da lista a que está fora", () => {
+        for (const [fora, dica] of [
+          [1, "Olhe as outras 2"],
+          [2, "Olhe a outra"],
+        ]) {
+          const c = nosCones(fora);
+          delete c.r().outras; // o rascunho guardado antes desta versão
+          c.toque("nao");
+          expect(c.tela()).toMatchObject({
+            tipo: "olhar",
+            titulo: "Cones",
+            dica,
+            faixa: "Já avisado: manutenção",
+            botoes: [{ rotulo: "RUIM" }, { rotulo: "BOM" }],
+          });
+          c.olhar("bom");
+          expect(c.tela().titulo).toBe("Escada de extensão");
+          c.toque("voltar");
+          expect(c.tela()).toMatchObject({ titulo: "Cones", dica, resposta: "bom" });
+          c.toque("bom");
+          c.olhar("bom");
+          c.olhar("bom");
+          expect(acabar(c).itens[0]).toMatchObject({ resposta: "na_manutencao" });
+          expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao", fora }]);
+        }
+      });
+
+      it("falta alguma das que sobraram: a conta é só com elas", () => {
+        const c = nosCones(1);
+        c.toque("nao");
+        c.olhar("ruim");
+        c.toque({ tipo: "escolher", valor: "falta" });
+        expect(c.tela()).toMatchObject({
+          titulo: "Quantas faltam?",
+          dica: "Cones: são 2",
+          opcoes: [{ rotulo: "1" }, { rotulo: "2" }],
+        });
+        const uma = nosCones(2);
+        uma.toque("nao");
+        uma.olhar("ruim");
+        uma.toque({ tipo: "escolher", valor: "falta" }); // sobrou uma só: não pergunta quantas
+        expect(uma.tela().tipo).toBe("recado");
+        expect(uma.r().respostas[CONES]).toEqual({ resposta: "falta", faltam: 1 });
+      });
+
+      it("não está aqui, olhando as que sobraram: a conta também é só com elas", () => {
+        const c = nosCones(1);
+        c.toque("nao");
+        const [naoEsta] = c.tela().semFoto;
+        expect(naoEsta.valor).toBe("Não está aqui");
+        c.toque(naoEsta.acao);
+        expect(c.tela()).toMatchObject({ titulo: "Quantas faltam?", dica: "Cones: são 2" });
+        const uma = nosCones(2);
+        uma.toque("nao");
+        uma.toque(naoEsta.acao); // sobrou uma só: não pergunta quantas
+        expect(uma.tela().tipo).toBe("recado");
+        expect(uma.r().respostas[CONES]).toEqual({ resposta: "falta", faltam: 1 });
+      });
+
+      it("sem internet, a que está fora continua na manutenção, diga o que disser a vistoria", () => {
+        const c = nosCones(1);
+        c.toque("nao");
+        c.olhar("ruim");
+        c.toque({ tipo: "escolher", valor: "falta" });
+        c.toque({ tipo: "escolher", valor: 1 });
+        c.toque("visto");
+        c.olhar("bom");
+        c.olhar("bom");
+        expect(acabar(c).itens[0]).toMatchObject({ resposta: "falta", faltam: 1 });
+        expect(c.cel.visto().pendencias).toMatchObject([{ id: "p1", tipo: "manutencao", fora: 1 }]);
+        // na outra vistoria pergunta de novo: um BOM direto tiraria da lista a que ainda não voltou
+        const depois = comecarNo(c.cel, "ferramentas", { pessoa: PESSOAS.caio });
+        expect(telaDoTrabalho(depois, c.cel.ctx()).destaque).toBe("Já voltou da manutenção?");
+      });
+
+      it("na lista velha, ou quando ninguém disse quantas foram, fica como antes", () => {
+        for (const fora of [undefined, null]) {
+          const c = nosCones(fora);
+          c.toque("nao");
+          expect(c.tela()).toMatchObject({ titulo: "Cones", dica: "Olhe as outras" });
+          const uma = nosCones(fora, 1);
+          uma.toque("nao");
+          expect(uma.tela().titulo).toBe("Escada de extensão");
+        }
+      });
+
+      it("o escritório mexeu no envio com a pessoa na tela: a conta acompanha, sem dizer zero", () => {
+        const c = nosCones(1);
+        c.toque("nao");
+        const [p] = c.base.pendencias;
+        for (const [agora, dica] of [
+          [[{ ...p, fora: 2 }], "Olhe a outra"],
+          [[{ ...p, fora: 3 }], "Olhe as outras"], // foi o resto
+          [[], "Olhe as outras"], // chegou tudo
+        ]) {
+          c.base.pendencias = agora;
+          expect(c.tela()).toMatchObject({ titulo: "Cones", dica });
+        }
+        c.olhar("bom");
+        expect(c.r().respostas[CONES]).toEqual({ resposta: "na_manutencao" });
+      });
+
+      it("nas ferramentas do eletricista, a conta é com as que são dele", () => {
+        const itens = FERRAMENTAS.itens.map((f) => ({ ...f, quantidade_eletricista: 2 }));
+        const dele = { de: "eletricista", funcionario_id: PESSOAS.caio.id, ferramenta_id: CINTO };
+        const c = vistoria({
+          tarefa: "minhas",
+          ferramentas: { ...FERRAMENTAS, itens },
+          base: caminhao({
+            pendencias: [
+              { ...pendencias[0], ferramenta_id: CINTO, fora: 2 }, // as do caminhão
+              { ...pendencias[0], ...dele, id: "p2", fora: 1 },
+            ],
+          }),
+        });
+        c.olhar("bom");
+        c.toque("nao");
+        expect(c.tela()).toMatchObject({ titulo: "Cinto paraquedista", dica: "Olhe a outra" });
+      });
+    });
   });
 
   it("a seta volta um passo por vez, e a resposta pode mudar até tocar em TERMINAR", () => {
@@ -1213,6 +1647,14 @@ describe("vistoria das ferramentas", () => {
     ]);
   });
 
+  it("aviso de um tipo que esta página ainda não conhece: aparece como defeito", () => {
+    const pendencias = [
+      { id: "p1", ferramenta_id: CONES, de: "caminhao", tipo: "novo", em: AGORA },
+    ];
+    const c = vistoria({ base: caminhao({ pendencias }) });
+    expect(c.tela()).toMatchObject({ tipo: "olhar", faixa: "Já avisado: com defeito" });
+  });
+
   it("ficou pela metade: vai o que foi respondido; se respondeu todas, vai como terminada", () => {
     const c = vistoria();
     const fechar = () => fecharPelaMetade(c.r(), c.cel.ctx());
@@ -1290,6 +1732,7 @@ describe("andando ao acaso", () => {
       .itens.filter((i) => i.mexe)
       .map((i) => `guia/${i.chave}`)
   );
+  const DA_FERRAMENTA = ["boa", "falta", "quebrada", "manutencao", "na_manutencao"];
   const defeitoDaTela = (tela, rascunho, visto) => {
     if (!TIPOS.includes(tela.tipo)) return "tipo desconhecido";
     if ((tela.botoes?.length ?? 0) > 2) return "mais de dois botões";
@@ -1317,6 +1760,8 @@ describe("andando ao acaso", () => {
         if (i.resposta === "problema" && !problemas.has(i.problema_id))
           erros.push("item sem defeito");
       }
+      for (const i of tipo === "vistoria" ? dados.itens : [])
+        if (!DA_FERRAMENTA.includes(i.resposta)) erros.push(`${i.nome} sem resposta`);
       for (const i of tipo === "guia" ? dados.itens : []) {
         if (!["conforme", "nao_conforme", "nao_se_aplica"].includes(i.resposta))
           erros.push(`${i.chave} sem resposta`);
@@ -1332,7 +1777,8 @@ describe("andando ao acaso", () => {
     const erros = [];
     let terminou = 0;
     let esperou = 0;
-    const falta = () => TIPOS.some((t) => !vistas.has(t));
+    const outras = new Set();
+    const falta = () => TIPOS.some((t) => !vistas.has(t)) || outras.size < 3;
     // as telas raras só saem no sorteio de vez em quando: anda até ter passado por todas
     for (let semente = 1; semente <= 24 || (falta() && semente <= 200); semente += 1) {
       const aleatorio = sorteio(semente);
@@ -1344,6 +1790,14 @@ describe("andando ao acaso", () => {
         tem_banheiro: semente % 2 === 0,
         tem_tacografo: semente % 3 !== 0,
         tem_cabine: semente % 2 !== 0,
+        // os cones são vinte, e a escada é uma só. Sem `fora`, ninguém disse quantas foram
+        pendencias: FERRAMENTAS.itens.slice(0, semente % 3).map(({ id }) => ({
+          id,
+          ferramenta_id: id,
+          de: "caminhao",
+          tipo: "manutencao",
+          fora: [null, 1, 19, 20][semente % 4],
+        })),
       });
       const cel = celular({
         modelo: { ...modelo, guia: lerGuia([PESSOAS.beto]) },
@@ -1364,6 +1818,7 @@ describe("andando ao acaso", () => {
             vistas.add(tela.tipo);
             const defeito = defeitoDaTela(tela, rascunho, cel.visto());
             if (tela.id === "guia/espera") esperou += 1;
+            if (/^Olhe as? outra/.test(tela.dica)) outras.add(tela.dica);
             if (defeito) erros.push(`${semente}/${tarefa}/${tela.id}: ${defeito}`);
           },
         });
@@ -1376,7 +1831,8 @@ describe("andando ao acaso", () => {
     expect([...vistas].sort()).toEqual(TIPOS);
     expect(terminou).toBeGreaterThan(60);
     expect(esperou).toBeGreaterThan(0);
-  }, 30_000);
+    expect([...outras].sort()).toEqual(["Olhe a outra", "Olhe as outras", "Olhe as outras 19"]);
+  }, 90_000);
 });
 
 it("o rascunho diz que fotos ainda usa", () => {

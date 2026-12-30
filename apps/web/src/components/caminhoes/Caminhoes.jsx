@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { lerIrregular, lerPainel, naoInstalado } from "@/lib/caminhoes/dados";
+import { lerIrregular, lerManutencoes, lerPainel, naoInstalado } from "@/lib/caminhoes/dados";
 import { gruposDe } from "@/lib/caminhoes/decisao";
 import { cn } from "@/lib/utils";
 import Cadastro from "./Cadastro";
@@ -45,8 +45,15 @@ export default function Caminhoes({
 
   const { dados, erro, carregando, recarregar } = useDados(async () => {
     if (!empresaId) return null;
-    const [painel, irregular] = await Promise.all([lerPainel(empresaId), lerIrregular(empresaId)]);
-    return { painel, irregular };
+    const [painel, irregular, manutencoes] = await Promise.all([
+      lerPainel(empresaId),
+      lerIrregular(empresaId),
+      // a função é mais nova que as outras: sem ela não aparece o que é de enviar, e o resto funciona
+      lerManutencoes(empresaId).catch((e) => {
+        if (!naoInstalado(e)) throw e;
+      }),
+    ]);
+    return { painel, irregular, envios: manutencoes?.envios };
   }, [empresaId, versao]);
 
   // quem deixa a aba aberta o dia todo vê o que chegou ao voltar para ela
@@ -70,7 +77,7 @@ export default function Caminhoes({
       <Carregando />
     );
 
-  const { painel, irregular } = dados;
+  const { painel, irregular, envios } = dados;
   const { decidir, telefone } = gruposDe(irregular.problemas);
   const paraDecidir = decidir.length + telefone.length;
 
@@ -127,10 +134,23 @@ export default function Caminhoes({
         <Faixa>O checklist está desligado nesta empresa. Complete o Cadastro e ligue por lá.</Faixa>
       )}
       {parte === "hoje" && (
-        <Hoje empresaId={empresaId} painel={painel} irregular={irregular} irPara={irPara} />
+        <Hoje
+          empresaId={empresaId}
+          painel={painel}
+          irregular={irregular}
+          envios={envios}
+          irPara={irPara}
+        />
       )}
       {parte === "irregular" && (
-        <Irregular painel={painel} irregular={irregular} recarregar={recarregar} irPara={irPara} />
+        <Irregular
+          painel={painel}
+          irregular={irregular}
+          envios={envios}
+          empresa={empresaAtiva}
+          recarregar={recarregar}
+          irPara={irPara}
+        />
       )}
       {parte === "guias" && (
         <Guias

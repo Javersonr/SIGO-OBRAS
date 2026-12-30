@@ -1,17 +1,28 @@
-// A vistoria das ferramentas inteira: no alto o que faltou ou veio com defeito, depois as outras, com a foto do dia ao lado da
-// foto cadastrada, para o gestor comparar.
+// A vistoria das ferramentas inteira: no alto o que faltou, veio com defeito ou precisa de manutenção, depois as outras, com
+// a foto do dia ao lado da foto cadastrada, para o gestor comparar.
 import React, { useEffect, useRef, useState } from "react";
 import { verVistoria } from "@/lib/caminhoes/dados";
+import { daParaEnviar } from "@/lib/caminhoes/decisao";
 import {
   avisosDe,
   contarItens,
+  ferramentaRuim,
   fotosDaFerramenta,
   quando,
   quemFez,
   respostaDaFerramenta,
   seloDaVistoria,
 } from "@/lib/caminhoes/semaforo";
-import { Arquivos, Carregando, CpfNaoConfere, Faixa, Folha, Selo, useDados } from "./comum";
+import {
+  Arquivos,
+  BotaoGrande,
+  Carregando,
+  CpfNaoConfere,
+  Faixa,
+  Folha,
+  Selo,
+  useDados,
+} from "./comum";
 
 /**
  * Só monta o que chega perto da tela. São até 80 ferramentas com duas fotos cada, e toda foto pede um endereço ao
@@ -60,7 +71,7 @@ function Ferramenta({ i, arquivos }) {
   return (
     <li className="space-y-3 py-3">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 break-words">
           <p className="font-medium">
             {i.nome}
             {i.quantidade > 1 && ` (${i.quantidade})`}
@@ -91,9 +102,10 @@ const Lista = ({ titulo, itens, arquivos }) =>
     </section>
   );
 
-function Conteudo({ v, hoje }) {
+/** `enviar()`: leva a Irregular, onde se manda para manutenção. Sem ele, não há o que mandar. */
+function Conteudo({ v, hoje, enviar }) {
   const { cor, palavra, detalhe } = seloDaVistoria({ ...v, ...contarItens(v.itens) });
-  const ruins = v.itens.filter((i) => ["falta", "quebrada"].includes(i.resposta));
+  const ruins = v.itens.filter(ferramentaRuim);
   const outras = v.itens.filter((i) => !ruins.includes(i));
   const avisos = avisosDe({ ...v, relogio_s: v.diferenca_relogio_s }, hoje);
   return (
@@ -105,7 +117,12 @@ function Conteudo({ v, hoje }) {
         {detalhe}
       </p>
       <Faixa>{avisos.join(". ")}</Faixa>
-      <Lista titulo="O que faltou ou está com defeito" itens={ruins} arquivos={v.arquivos} />
+      {enviar && (
+        <BotaoGrande className="w-full md:w-auto" onClick={enviar}>
+          Enviar para manutenção
+        </BotaoGrande>
+      )}
+      <Lista titulo="Falta, defeito ou manutenção" itens={ruins} arquivos={v.arquivos} />
       <Lista
         titulo={ruins.length ? "As outras ferramentas" : "Todas as ferramentas"}
         itens={outras}
@@ -115,8 +132,10 @@ function Conteudo({ v, hoje }) {
   );
 }
 
-export default function VistoriaDetalhe({ id, hoje, aoFechar }) {
+/** `irregular` e `envios`: o que está aberto agora, para saber se alguma desta vistoria ainda dá para enviar. */
+export default function VistoriaDetalhe({ id, hoje, irregular, envios, irPara, aoFechar }) {
   const { dados: v, erro } = useDados(() => verVistoria(id), [id]);
+  const enviar = v && daParaEnviar(v, irregular, envios) && (() => irPara("irregular"));
   const quem = v && quemFez({ por: v.feito_por_nome, celular_de: v.celular_de_nome });
   const dono = { caminhao: "do caminhão", eletricista: "do eletricista" }[v?.de] ?? "";
   return (
@@ -133,7 +152,7 @@ export default function VistoriaDetalhe({ id, hoje, aoFechar }) {
       voltar={aoFechar}
     >
       <Faixa tom="erro">{erro?.message}</Faixa>
-      {v ? <Conteudo v={v} hoje={hoje} /> : !erro && <Carregando />}
+      {v ? <Conteudo v={v} hoje={hoje} enviar={enviar} /> : !erro && <Carregando />}
     </Folha>
   );
 }

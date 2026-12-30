@@ -199,14 +199,23 @@ Com sinal, antes de responder, a página pergunta ao servidor se outro celular d
 Uma ferramenta por tela, na ordem do cadastro: a câmera, o nome, "São 6" quando há mais de uma, a **foto cadastrada**
 num canto (um toque abre grande, para não haver dúvida de qual é) e os botões RUIM e BOM. O toque tira a foto e passa.
 
-- **RUIM:** "O que aconteceu?" em quatro desenhos.
+- **RUIM:** "O que aconteceu?" em cinco desenhos.
   - FALTA: "Quantas faltam?", num quadro de números, se há mais de uma. Não pede foto.
   - QUEBROU abre "O que quebrou?" e OUTRA COISA abre "Fale o que tem": a pessoa fala, toca em "Prefiro escrever" ou em
     MANDAR SÓ A FOTO. VENCEU não pergunta nada. A foto do toque vale, e só é pedida se não saiu nele. A tela vermelha
     diz "NÃO USE. Separe e entregue ao encarregado." Vistoria começada na versão de antes e continuada nesta: o que a
     pessoa já falou ou escreveu em OUTRA COISA vale, e não é pedido de novo.
+  - PRECISA DE MANUTENÇÃO abre "Fale o que precisa", e a foto é do mesmo jeito. Marca o defeito na hora, e a tela
+    vermelha diz "NÃO USE. Separe e mande para o almoxarifado." Só existe nesta vistoria: a das ferramentas com laudo
+    (4.8) continua com QUEBROU, VENCEU e OUTRA COISA.
 - Ferramenta ruim não para o caminhão: vai para a lista do escritório. No dia seguinte aparece com a faixa "Já avisado";
   se a resposta for BOM, o caso fecha sozinho, com a foto.
+- **A que foi para a manutenção** pergunta antes "Já voltou da manutenção?". SIM mostra RUIM e BOM, como nas outras.
+  NÃO, quando ela é uma só, passa para a próxima, sem foto, e ela continua na lista do escritório. Quando são várias
+  iguais, a tela diz "Olhe as outras" e mostra RUIM e BOM para as que ficaram: BOM não tira da lista a que não voltou, e
+  RUIM também não (ver "Várias iguais" em 5). Se o escritório fez o envio (9.1), a pendência chega com quantas estão
+  fora: a tela diz "Olhe a outra" ou "Olhe as outras 2", "Quantas faltam?" só conta as que ficaram, e, se foram todas,
+  o NÃO passa direto para a próxima.
 - "Não consigo tirar foto" abre os motivos. "Não está aqui" já é a resposta: vai como FALTA. "Está escuro" duas vezes
   seguidas, ou "A câmera não abre" uma vez: a página para de pedir, até a pessoa tirar uma. "Não dá para chegar perto"
   não desliga o pedido: na primeira vistoria de verdade, esse motivo deixou metade das ferramentas sem foto.
@@ -281,6 +290,18 @@ comprovante ficam **sem** a faixa, porque a IA lê número nelas.
   acima de 2 minutos.
 - **Checklist ou vistoria de um dia para o outro** vai como "não terminado", e a pessoa começa outro. Vistoria sem
   TERMINAR leva a hora da última resposta como fim.
+- **"Ainda não voltou" não apaga o que foi dito.** O NÃO vai como `na_manutencao`, sem texto nem foto. A pendência é a
+  mesma, com o tipo, o texto, a foto e a voz de quem falou por último; só muda quando foi vista. Se o escritório já
+  disse que consertou, o NÃO abre outra, do tipo `manutencao` e sem texto. `na_manutencao` é só resposta: para o celular
+  e para as telas, a pendência é sempre `falta`, `quebrada` ou `manutencao`.
+- **Várias iguais: o RUIM de outra não apaga a manutenção.** O registro leva uma resposta só por ferramenta. Com uma só,
+  vale o que foi dito por último. Com mais de uma igual, a que precisa de manutenção é uma e o RUIM de depois pode ser
+  de outra: a pendência em que alguém disse `manutencao` continua `manutencao` até fechar, com o que foi dito por
+  último. O celular faz a mesma conta enquanto está sem internet (`situacao.js`), para continuar perguntando "Já voltou
+  da manutenção?". O registro não diz se a pessoa respondeu SIM ou NÃO antes do RUIM: nos dois casos ela continua como
+  manutenção, e a pergunta volta na vistoria seguinte.
+- **Fora da lista das ferramentas** só fica quem fez sem estar marcado nela. Enquanto ninguém foi marcado, ninguém está
+  fora.
 - **Número único:** todo registro e todo arquivo nasce com `crypto.randomUUID()` no celular. Repetir o envio não
   duplica.
 - **O servidor quase nunca recusa.** O que ele não entende fica separado para o gestor, com as fotos.
@@ -298,7 +319,7 @@ do cadastro. Quem não está na lista vai com `id` nulo e o nome que digitou. An
 | `registro`  | `caminhao_id, problema_id, tipo (igual, piorou, de_novo, km), texto, da_para_usar, km, checklist_id, feito_em, feito_por, arquivos`                                                                                                                                                                                                                                                                    |
 | `liberacao` | `caminhao_id, problema_id, quem (gestor, substituto), pessoa_id, disse (consertado, nao_defeito), feito_em, feito_por`                                                                                                                                                                                                                                                                                 |
 | `checklist` | `caminhao_id, parte (motorista, operador), modelo_versao, terminado, resposta (pode_sair, sem_munck, nao_saia), km, km_motivo, km_confirmada, abastecimento { litros, litros_motivo, encheu, media }, opera_tambem, inicio, fim, sem_internet, feito_por, itens [{ chave, resposta (ok, problema, nao_se_aplica, sem_resposta), texto, trocou, problema_id, da_para_usar, noite_ou_chuva }], arquivos` |
-| `vistoria`  | `caminhao_id, de (caminhao, eletricista), inicio, fim, terminado, sem_internet, feito_por, itens [{ ferramenta_id, nome, quantidade, resposta (boa, falta, quebrada, sem_resposta), faltam, texto }], arquivos`                                                                                                                                                                                        |
+| `vistoria`  | `caminhao_id, de (caminhao, eletricista), inicio, fim, terminado, sem_internet, feito_por, itens [{ ferramenta_id, nome, quantidade, resposta (boa, falta, quebrada, manutencao, na_manutencao, sem_resposta), faltam, texto }], arquivos`                                                                                                                                                             |
 
 `arquivos`: `[{ id, ponto, n, sha256, motivo, tirada_em }]`. `ponto` é a chave do item ou o número da ferramenta (a foto
 do toque que respondeu), `km`, `comprovante`, `dano`, `audio`, `audio:<ferramenta>`, ou `item:<chave>` para o que foi
@@ -398,11 +419,11 @@ Aba **"Caminhões"** da Segurança do Trabalho; a chave da permissão é "Inspe�
    (`cam_abastecimento_acertar`), com o comprovante ao lado.
 2. **Irregular: o gestor decide** (`cam_irregular`, `cam_problema_ver`, `cam_decidir`, `cam_registrar_conserto`,
    `cam_envio_decidir`, `cam_ferramenta_resolver`): para decidir, liberado por telefone (confirmar ou "não liberei"), em
-   conserto, programadas (amanhã e vencidas em destaque), ferramentas que faltam ou quebraram, trocado na hora,
-   registros separados e resolvidos nos últimos 7 dias. Corretiva pergunta quem conserta; programada oferece 7, 15 e 30
-   dias; "não é defeito" pede o motivo; o conserto pede o que foi feito, peças, quem fez, dia, foto ou nota e se pode
-   voltar a usar. Quem não é gestor nem substituto vê tudo e não decide; a tela diz quem decide. Ferramenta quem resolve
-   é quem edita: chegou outra, consertou, apareceu ou não precisa.
+   conserto, programadas (amanhã e vencidas em destaque), ferramentas para manutenção, ferramentas que faltam ou
+   quebraram, trocado na hora, registros separados e resolvidos nos últimos 7 dias. Corretiva pergunta quem conserta;
+   programada oferece 7, 15 e 30 dias; "não é defeito" pede o motivo; o conserto pede o que foi feito, peças, quem fez,
+   dia, foto ou nota e se pode voltar a usar. Quem não é gestor nem substituto vê tudo e não decide; a tela diz quem
+   decide. Ferramenta quem resolve é quem edita: chegou outra, consertou, apareceu ou não precisa.
 3. **Cadastro** (`cam_cadastro`, `cam_salvar_ficha`, `cam_salvar_pessoas`, `cam_salvar_gestores`, `cam_ferramentas`,
    `cam_ferramentas_salvar`, `cam_ferramentas_regra`, `cam_ferramentas_do_sigo`, `cam_link_trocar`,
    `cam_cancelar_aparelho`, `cam_marcar_dia`, `cam_ligar`, `cam_testar_aviso`): o que falta para ligar (também caminhão
@@ -419,6 +440,32 @@ Os endereços `InspecaoFerramenta`, `InspecaoDetalhes`, `HistoricoInspecoes` e `
 faixa que explica, em todas as empresas. As tabelas antigas não são tocadas. O cadastro de caminhão (novo e editar) e a
 "Inspeção de Campo" de obra ficam como estão.
 
+### 9.1 Enviar para manutenção
+
+O que a vistoria e o checklist acharam ruim vai para o fornecedor com número e com uma lista em papel, que ele confere e
+assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `cam_manutencao_cancelar`,
+`cam_manutencao_anexar`). Quem edita envia; quem só vê, vê.
+
+- **Três destinos:** laboratório (laudo vencido) e conserto levam ferramentas; oficina leva os defeitos de um caminhão.
+  Vai também o que for escrito à mão. Ferramenta que falta não vai: é para achar ou comprar.
+- **O que saiu no papel não muda:** o envio guarda o nome, o telefone e o CNPJ do fornecedor, e o nome e o caminhão de
+  cada linha. Fornecedor novo entra no cadastro; se já estiver lá, pelo CNPJ ou pelo nome, vale o de lá.
+- **Fora** é a que foi e ainda não voltou. A pendência dela vira `manutencao`, diga o que disser a última vistoria, e
+  chega ao celular com `fora`: quantas ainda não voltaram. A mesma ferramenta não vai em dois envios abertos.
+- **Voltou:** em uma ou em várias vezes, quantas boas e quantas sem conserto. Todas boas: a pendência fecha como
+  `consertou`, com o fornecedor e o número do envio. Alguma sem conserto: continua na lista e pode ir de novo.
+- **Quem encerra o envio é o escritório,** em Chegou ou em Cancelar. Com alguma fora, ou se o último envio dela voltou sem
+  conserto, o BOM da vistoria fica gravado e não fecha a pendência: quem só olha não vê o que o laboratório viu.
+- **O que a equipe avisa não some.** O que ela disse depois do envio aparece nele (`depois` e `boa_em`). Voltaram todas
+  boas, mas ela avisou das que ficaram: a pendência continua aberta e volta para Irregular. Conta como aviso delas a falta
+  dita depois do envio; o defeito dito depois do envio, se ficou alguma no caminhão, se já tinha voltado alguma ou se foi
+  no dia da volta; a falta que estava na lista quando as outras saíram; e tudo o que foi dito depois do dia da volta. Na
+  dúvida, fica na lista: o BOM seguinte ou o Resolver tira.
+- **A lista da oficina não decide nada.** Parar, liberar e registrar o conserto continuam em cada defeito, e o envio só
+  fecha quando o caminhão volta.
+- **Cancelar** pede o motivo e só vale enquanto nada voltou. Envio não se apaga. O laudo novo, a nota ou a lista
+  assinada entram também depois de encerrado.
+
 ## 10. Avisos
 
 Tudo no banco, pela fila que já existe (`habilitacao_lembrete_fila`), só para empresa com `ativo` e `avisos` ligados:
@@ -428,8 +475,8 @@ Tudo no banco, pela fila que já existe (`habilitacao_lembrete_fila`), só para 
   checklist que não chegou, o munck, as ferramentas do caminhão e quantos eletricistas não fizeram a vistoria. Caminhão
   parado ou sem uso não é cobrado;
 - **17h10**, em dia de trabalho, para o gestor: o que espera decisão, programada de hoje, de amanhã e vencida, caminhão
-  que rodou sem liberação, ferramenta que falta ou quebrou, quem fez sem estar na lista, CPF que não confere e registro
-  separado. Para o substituto, só a ligação que ele atendeu.
+  que rodou sem liberação, ferramenta que falta, quebrou ou precisa de manutenção, quem fez sem estar na lista, CPF que
+  não confere e registro separado. Para o substituto, só a ligação que ele atendeu.
 
 **Teto de mensagens:** do que vem do campo, até 8 por hora de cada caminhão em cada telefone. O que passar disso está na
 lista e no aviso do fim da tarde. Mensagem comprida não para no meio: o que não cabe vira "e mais 3 na lista.", e o link
@@ -453,7 +500,8 @@ do cadastro ativo. Quem saiu também some da equipe no celular, e a vaga aparece
 
 ## 12. Como se prova
 
-1. **Banco:** `node --test supabase/tests/campo/t0196-*.mjs` (PGlite com as migrações reais).
+1. **Banco:** `node --test supabase/tests/campo/t0196-*.mjs supabase/tests/campo/t0210-manutencao.mjs` e
+   `supabase/tests/campo/t0211-enviar.mjs` (PGlite com as migrações reais).
 2. **Função:** `node --test supabase/functions/portal-campo/*.test.ts`.
 3. **Página:** Vitest em `src/campo/**/*.test.js`: roteiro das telas, a entrada pelo nome, pelo CPF e pela placa, o que
    impede, montagem dos registros, ordem do envio, volta no mesmo ponto, virada do dia, queda do celular.
@@ -462,7 +510,8 @@ do cadastro ativo. Quem saiu também some da equipe no celular, e a vaga aparece
    banco responde.
 6. **No navegador, sem produção:** `supabase/tests/campo/servidor.mjs` serve `dist/campo` e o escritório contra o banco
    em memória, com IA e armazenamento de mentira: caminho todo bom, defeito que para, liberação por telefone, conserto,
-   abastecimento, vistoria das ferramentas, sem internet, celular cancelado, em 360 x 640 e 390 x 844.
+   abastecimento, vistoria das ferramentas (também a que vai para a manutenção e, no outro dia, ainda não voltou), sem
+   internet, celular cancelado, em 360 x 640 e 390 x 844.
 7. **No celular de verdade,** antes de ligar para as equipes: o dono testa na empresa de teste, com Android e iPhone, em
    modo avião.
 
@@ -472,3 +521,6 @@ Uma ordem só: migração 0196, função `portal-campo` (`--no-verify-jwt`), sit
 empresa de teste: ficha dos caminhões (com a placa), pessoas (com o CPF certo no cadastro), gestor e substituto,
 ferramentas (trazer do SIGO, corrigir as marcas e pôr as fotos), ligar sem avisos, mandar o link à equipe, testar, e
 então ligar os avisos.
+
+A ferramenta que precisa de manutenção veio depois: a migração 0210 entra antes do site que a usa. O envio veio em
+seguida: a 0211 entra depois da 0210 e antes do site. Sem ela, os botões de enviar não aparecem e o resto funciona.

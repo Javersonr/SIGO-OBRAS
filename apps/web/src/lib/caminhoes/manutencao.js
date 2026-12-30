@@ -1,0 +1,248 @@
+// Mandar para o laboratório, para o conserto ou para a oficina: para onde vai cada coisa, o que falta preencher e como
+// o envio sai em palavras. As regras são as do cam_manutencao_enviar (0211), ditas antes de gravar; quem manda continua
+// sendo o banco.
+import { somarDias } from "@/lib/data-calendario";
+import { estaNoCaminhao, somarUnidades } from "@/lib/ferramental-peca";
+import { formatarDataBR } from "@/lib/financeiro-utils";
+import { formatarCpfCnpj } from "@/lib/ler-documento";
+import { digitosTelefone, telefoneValido } from "@/lib/telefone";
+import { contadas, nomeCurto, semAcento } from "./ferramentas";
+import { doSistema, textoAoLadoDoNome } from "./semaforo";
+
+/**
+ * O CNPJ na folha Enviar e no papel. O CNPJ novo tem letra, e a arrumação do sistema só conhece algarismo: com 3 letras
+ * sobram 11, e ele saía com os pontos de um CPF. Com letra, fica como foi escrito, em maiúscula.
+ */
+export function arrumarCnpj(valor) {
+  const escrito = String(valor ?? "").trim();
+  return /[a-z]/i.test(escrito) ? escrito.toUpperCase() : formatarCpfCnpj(escrito);
+}
+
+/** Os três tipos de envio. `titulo`: o do papel e o do WhatsApp. `quem`: como se chama quem recebe. */
+export const ENVIOS = {
+  laboratorio: { titulo: "Ferramentas enviadas para o laboratório", quem: "Laboratório" },
+  conserto: { titulo: "Ferramentas enviadas para conserto", quem: "Fornecedor" },
+  oficina: { titulo: "Manutenção do caminhão", quem: "Oficina" },
+};
+
+// ─── Para onde vai cada coisa ───────────────────────────────────────────────
+
+/** "Não está aqui", "Sumiu na obra": falta a ferramenta. Em "não tem trava" e "perdeu o corte", falta só um pedaço. */
+const NAO_ESTA_ALI =
+  /\b(?:(?:nao|n) (?:esta|ta|tem|tinha)|falt(?:a|am|ou|ando)|sumi(?:u|ram)|perd(?:eu|eram|emos|ido|ida))(?: mais)?(?=$|[.,;!?]| (?:aqui|ali|la|ela|nenhuma?|n[oa]|n?es[st][ea])\b)/;
+
+/** A ferramenta que veio ruim: "laudo" vai ao laboratório, "conserto" ao conserto e "falta" é para achar ou comprar. */
+export function destinoDe({ tipo, texto }) {
+  if (tipo === "falta") return "falta";
+  const dito = semAcento(texto);
+  if (/\bvenc/.test(dito)) return "laudo";
+  return NAO_ESTA_ALI.test(dito) ? "falta" : "conserto";
+}
+
+/** O motivo que sai no papel. Quem não explicou deixa no celular "Não disse o que é", que não ajuda quem conserta. */
+export function motivoDe(f) {
+  if (destinoDe(f) === "laudo") return "Laudo vencido";
+  const calado = /^(avisou e )?nao disse/.test(semAcento(f.texto));
+  return (!calado && f.texto?.trim()) || "Precisa de manutenção";
+}
+
+/**
+ * As ferramentas do cam_irregular por destino: { laudo, conserto, falta, fora }. `fora`: as que já foram num envio que
+ * não voltou (`envios`, os do cam_manutencoes); não dá para mandar de novo.
+ */
+export function separarFerramentas(ferramentas, envios = []) {
+  const itens = envios.flatMap((envio) => envio.itens);
+  const foram = new Set(itens.filter((i) => i.situacao === "fora").map((i) => i.pendencia_id));
+  const partes = { laudo: [], conserto: [], falta: [], fora: [] };
+  for (const f of ferramentas) partes[foram.has(f.id) ? "fora" : destinoDe(f)].push(f);
+  return partes;
+}
+
+/** Revisão, óleo e laudo a oficina pode fazer junto; licenciamento, cabine e idade não são com ela. */
+export const fazNaOficina = (p) => doSistema(p) && /^doc:(laudo|revisao|oleo)/.test(p.item);
+
+// ─── O que vai no envio ─────────────────────────────────────────────────────
+
+/**
+ * O que o cadastro antigo sabe da ferramenta: { serie, vence, aviso }, em branco quando não sabe. `pecas`: as de
+ * lerPecasDoCadastro. `caminhao`: o do painel, com a placa, que é o que liga a peça a ele. A do eletricista está no
+ * nome dele, e o número da que é do caminhão seria o de outra.
+ */
+export function sugerirNumeros(f, pecas, caminhao) {
+  const eEla = (p) => semAcento(nomeCurto(p.descricao)?.nome) === semAcento(f.ferramenta);
+  const achadas =
+    f.de === "eletricista" ? [] : pecas.filter((p) => estaNoCaminhao(p, caminhao) && eEla(p));
+  const numeros = achadas.map(
+    (p) => p.numero_serie?.trim() || (p.numero_laudo?.trim() && `Laudo ${p.numero_laudo.trim()}`)
+  );
+  const [vence] = achadas
+    .map((p) => p.data_vencimento_laudo)
+    .filter(Boolean)
+    .sort();
+  const tem = somarUnidades(achadas);
+  return {
+    serie: [...new Set(numeros.filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }))
+      .join(", "),
+    vence: vence ? formatarDataBR(vence) : "",
+    aviso:
+      tem > 0 && tem !== (f.quantidade ?? 1)
+        ? `No cadastro ${tem === 1 ? "é" : "são"} ${tem}.`
+        : null,
+  };
+}
+
+/** A linha da folha Enviar, com os nomes que o banco espera. `aviso` é só para a tela. */
+export const itemDaFerramenta = (f, pecas, caminhao) => ({
+  pendencia_id: f.id,
+  nome: f.ferramenta,
+  quantidade: f.quantidade ?? 1,
+  motivo: motivoDe(f),
+  ...sugerirNumeros(f, pecas, caminhao),
+});
+
+/** O defeito, a revisão ou o laudo, na lista da oficina. */
+export const itemDoDefeito = (p) => ({
+  problema_id: p.id,
+  nome: (p.titulo === "Outra coisa" && p.texto) || p.titulo,
+  quantidade: 1,
+  motivo: p.texto,
+});
+
+/**
+ * A frase do que falta para gravar, ou null. `dados` é o p_dados do cam_manutencao_enviar. `tem`: quantas o caminhão tem
+ * de cada ferramenta da lista, pela pendência; a escrita à mão não está ali e vai até 999.
+ */
+export function conferirEnvio(dados, hoje, tem = {}) {
+  const { fornecedor_id, fornecedor_novo: novo, volta_prevista: volta, itens } = dados;
+  const oficina = dados.tipo === "oficina";
+  if (!fornecedor_id && !novo) return "Escolha para quem vai.";
+  if (!fornecedor_id && !novo.nome?.trim()) return "Escreva o nome do fornecedor.";
+  if (itens.length === 0) return `Marque pelo menos ${oficina ? "um defeito" : "uma ferramenta"}.`;
+  if (itens.length > 300) return "Vão no máximo 300 de cada vez.";
+  for (const { pendencia_id, nome, quantidade } of itens) {
+    if (!nome?.trim())
+      return oficina ? "Escreva o que é para fazer." : "Escreva o nome da que você colocou.";
+    const n = Number(quantidade ?? 1);
+    if (!Number.isInteger(n) || n < 1 || n > 999) return `Escreva quantas vão: ${nome.trim()}.`;
+    const aqui = tem[pendencia_id];
+    if (n > aqui)
+      return `${nome.trim()}: aqui ${aqui === 1 ? "é" : "são"} ${aqui}. Confira quantas vão.`;
+  }
+  const saiu = dados.saiu_em || hoje;
+  const primeiro = somarDias(hoje, -30);
+  if (saiu < primeiro || saiu > hoje)
+    return `Confira o dia em que saiu: de ${formatarDataBR(primeiro)} até hoje.`;
+  const ultimo = somarDias(saiu, 365);
+  if (volta && (volta < saiu || volta > ultimo))
+    return `Confira o dia de voltar: de ${formatarDataBR(saiu)} até ${formatarDataBR(ultimo)}.`;
+  return null;
+}
+
+// ─── O envio em palavras ────────────────────────────────────────────────────
+
+/** "19 ferramentas, 38 peças"; na oficina, "3 serviços". Serve para o envio gravado e para o que está na folha. */
+export function quantasVao({ tipo, itens }) {
+  if (tipo === "oficina") return itens.length === 1 ? "1 serviço" : `${itens.length} serviços`;
+  const pecas = itens.reduce((soma, i) => soma + Number(i.quantidade ?? 1), 0);
+  return `${contadas(itens.length)}, ${pecas === 1 ? "1 peça" : `${pecas} peças`}`;
+}
+
+/** O que vai acontecer, dito antes de gravar. `fornecedor`: o nome de quem recebe. */
+export const resumoDoEnvio = (dados, fornecedor) =>
+  `Para ${fornecedor}: ${quantasVao(dados)}. ${
+    dados.tipo === "oficina"
+      ? "A lista não para o caminhão. Para parar, decida no defeito."
+      : "Na volta, toque em Chegou."
+  }`;
+
+/** { cor, palavra } do dia de voltar, como nos outros prazos. `hoje` é o do servidor. */
+export function prazoDoEnvio(envio, hoje) {
+  const volta = envio.volta_prevista;
+  if (envio.cancelado_em) return { cor: "cinza", palavra: "Cancelado" };
+  if (!envio.aberto) return { cor: "cinza", palavra: "Encerrado" };
+  if (!volta) return { cor: "cinza", palavra: "Sem dia para voltar" };
+  if (volta < hoje)
+    return { cor: "vermelho", palavra: `Era para voltar em ${formatarDataBR(volta)}` };
+  if (volta === hoje) return { cor: "amarelo", palavra: "Volta hoje" };
+  if (volta === somarDias(hoje, 1)) return { cor: "amarelo", palavra: "Volta amanhã" };
+  return { cor: "cinza", palavra: `Volta em ${formatarDataBR(volta)}` };
+}
+
+/** O apelido é texto livre: pode ser "Caminhão 3" ou só a placa. */
+export const nomeDoCaminhao = (apelido) =>
+  /^caminh/i.test(apelido) ? apelido : `Caminhão ${apelido}`;
+
+/** O que a equipe disse, sem repetir o que o nome já diz. */
+function porqueDe({ nome, motivo }) {
+  const porque = textoAoLadoDoNome({ titulo: nome, texto: motivo }) ?? "";
+  return porque === nome ? "" : porque;
+}
+
+/**
+ * Os itens na ordem do papel: `n` (o número da linha), `porque` e `faixa`. De um caminhão só, na ordem que vieram e sem
+ * faixa; de mais de um, juntos por caminhão, com o nome dele na primeira linha de cada parte. A escrita à mão não é de
+ * caminhão nenhum e fica no fim.
+ */
+export function linhasDoEnvio({ itens }) {
+  const caminhoes = [...new Set(itens.map((i) => i.caminhao).filter(Boolean))];
+  const varios = caminhoes.length > 1;
+  const juntos = varios
+    ? [
+        ...caminhoes.flatMap((nome) => itens.filter((i) => i.caminhao === nome)),
+        ...itens.filter((i) => !i.caminhao),
+      ]
+    : itens;
+  return juntos.map((item, i) => {
+    const mudou =
+      varios && (i === 0 || (item.caminhao || null) !== (juntos[i - 1].caminhao || null));
+    const faixa = mudou ? (item.caminhao ? nomeDoCaminhao(item.caminhao) : "Outras") : null;
+    return { ...item, n: i + 1, porque: porqueDe(item), faixa };
+  });
+}
+
+// ─── WhatsApp ───────────────────────────────────────────────────────────────
+
+/** Um endereço comprido demais o WhatsApp não abre. */
+const CABEM = 6000;
+
+/**
+ * A lista escrita, sem nome de quem mandou: é mensagem para fora. As ferramentas levam o mesmo número do papel, e o
+ * mesmo `aviso` ("No cadastro são 6."); os serviços da oficina não, porque lá entram as linhas em branco.
+ */
+export function textoDoWhatsApp(envio, empresa) {
+  const oficina = envio.tipo === "oficina";
+  const volta = envio.volta_prevista && ` Volta prevista: ${formatarDataBR(envio.volta_prevista)}.`;
+  const linhas = linhasDoEnvio(envio).map((item) => {
+    const parte = item.faixa ? `${item.faixa}:\n` : "";
+    if (oficina) return `• ${[item.nome, item.porque].filter(Boolean).join(": ")}`;
+    const pecas = Number(item.quantidade ?? 1);
+    const serie = item.serie ? `: ${item.serie}` : "";
+    const porque = envio.tipo === "conserto" && item.porque ? ` (${item.porque})` : "";
+    // o mesmo aviso do papel: sem ele, 4 peças com 6 números de série deixam quem recebe sem saber das outras 2
+    const aviso = item.aviso ? `. ${item.aviso}` : "";
+    return `${parte}${item.n}. ${item.nome}, ${pecas} ${pecas === 1 ? "peça" : "peças"}${serie}${porque}${aviso}`;
+  });
+  let resta = CABEM;
+  const vao = linhas.filter((linha) => (resta -= encodeURIComponent(linha).length) > 0);
+  const ficaram = linhas.length - vao.length;
+  return [
+    ENVIOS[envio.tipo].titulo,
+    `${empresa.nome_fantasia || empresa.razao_social || empresa.nome}, envio ${envio.numero}`,
+    ...(oficina ? [nomeDoCaminhao(envio.caminhao)] : []),
+    `Saiu em ${formatarDataBR(envio.saiu_em)}.${volta || ""}`,
+    "",
+    ...vao,
+    ...(ficaram > 0 ? [`E mais ${ficaram}, que estão na lista em papel.`] : []),
+    "",
+    `Total: ${quantasVao(envio)}.`,
+  ].join("\n");
+}
+
+/** Abre a conversa com o fornecedor, com a lista escrita. Sem telefone que sirva, a pessoa escolhe para quem. */
+export function linkDoWhatsApp(envio, empresa) {
+  const telefone = envio.fornecedor_telefone;
+  const digitos = telefoneValido(telefone) && digitosTelefone(telefone);
+  const texto = encodeURIComponent(textoDoWhatsApp(envio, empresa));
+  return `https://wa.me/${digitos ? `55${digitos}` : ""}?text=${texto}`;
+}

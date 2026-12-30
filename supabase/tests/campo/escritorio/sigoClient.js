@@ -42,8 +42,15 @@ const tabela = {
   create: soNoSite,
   update: soNoSite,
 };
+// as duas que o servidor de teste também tem
+const lidas = Object.fromEntries(
+  ["Fornecedor", "Ferramenta"].map((nome) => [
+    nome,
+    { ...tabela, filter: () => mandar("/entidade", { nome }) },
+  ])
+);
 export const sigo = {
-  entities: new Proxy({}, { get: () => tabela }),
+  entities: new Proxy(lidas, { get: (delas, nome) => delas[nome] ?? tabela }),
   functions: { invoke: soNoSite },
   integrations: { Core: { UploadFile } },
 };

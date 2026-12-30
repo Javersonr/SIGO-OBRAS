@@ -1,9 +1,9 @@
 import React from "react";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // Sem DOM, efeito não roda e janela do Radix não desenha: a leitura vira direta, e a folha vira uma seção.
-const banco = vi.hoisted(() => ({ checklist: null, problema: null, vistoria: null }));
+const banco = vi.hoisted(() => ({ checklist: null, problema: null, vistoria: null, tocou: false }));
 vi.stubGlobal("window", { self: 1, top: 1 }); // lib/utils olha se está num iframe
 afterAll(() => vi.unstubAllGlobals());
 vi.mock("@/api/sigoClient", () => ({ sigo: {}, supabase: null, resolveStorageUrl: vi.fn() }));
@@ -24,12 +24,22 @@ vi.mock("@/components/ui/sheet-modal", () => ({
     </section>
   ),
 }));
+// sem DOM também não há toque: com `banco.tocou`, o que abre com um toque já aparece aberto
+vi.mock("react", async (original) => {
+  const react = await original();
+  const useState = (inicio) => react.useState(inicio === false ? banco.tocou : inicio);
+  return { ...react, useState };
+});
+afterEach(() => {
+  banco.tocou = false;
+});
 
 const { default: Hoje, Dia } = await import("./Hoje");
 const { default: ChecklistDetalhe } = await import("./ChecklistDetalhe");
 const { default: VistoriaDetalhe } = await import("./VistoriaDetalhe");
 const { default: Abastecimento, Acerto } = await import("./Abastecimento");
-const { default: Irregular, Pergunta } = await import("./Irregular");
+const { default: Irregular } = await import("./Irregular");
+const { Pergunta } = await import("./Manutencao");
 const { default: Problema, Decisao } = await import("./Problema");
 const { default: Conserto } = await import("./Conserto");
 
@@ -165,8 +175,19 @@ const leve = (extra) =>
   });
 
 describe("Hoje", () => {
-  const dia = (p, problemas = []) =>
-    texto(<Dia painel={p} problemas={problemas} abrir={nada} irPara={nada} />);
+  const tela = (p, problemas = [], abertas = [], envios = undefined) => (
+    <Dia
+      painel={p}
+      problemas={problemas}
+      ferramentas={abertas}
+      envios={envios}
+      abrir={nada}
+      irPara={nada}
+    />
+  );
+  const dia = (...args) => texto(tela(...args));
+  /** As ferramentas do caminhão que ninguém resolveu, só com o que o Hoje usa. */
+  const abertas = (...tipos) => tipos.map((tipo) => ({ caminhao_id: "c1", tipo }));
 
   it("um caminhão em dia: a resposta, quem, a hora, as fotos, o munck, as ferramentas e a KM", () => {
     const t = dia(painel([caminhao()]));
@@ -202,8 +223,8 @@ describe("Hoje", () => {
 
   it("ferramenta que falta não segura o caminhão, mas leva a Irregular", () => {
     const ruins = vistoria({ boas: 77, faltando: 2, quebradas: 1, fotos_chegaram: 71 });
-    const f = ferramentas({ abertas: 3, vistorias: [ruins] });
-    const t = dia(painel([caminhao({ ferramentas: f })]));
+    const c = caminhao({ ferramentas: ferramentas({ vistorias: [ruins] }) });
+    const t = dia(painel([c]), [], abertas("falta", "falta", "quebrada"));
     expect(t).toContain("Caminhão 1 AAA1A11 Pode sair");
     expect(t).toContain(
       "Faltam 2, 1 com defeito Ana da Turma, às 7:20 71 de 80 fotos chegaram, o resto está no celular"
@@ -211,8 +232,88 @@ describe("Hoje", () => {
     expect(t).toContain(
       "Falta resolver 3 ferramentas que faltam ou estão com defeito Ver em Irregular"
     );
-    const uma = dia(painel([caminhao({ ferramentas: ferramentas({ abertas: 1 }) })]));
+    const uma = dia(painel([caminhao()]), [], abertas("falta"));
     expect(uma).toContain("Falta resolver 1 ferramenta que falta ou está com defeito");
+  });
+
+  it("a que precisa de manutenção entra no resultado da vistoria e no que falta resolver", () => {
+    const ruins = vistoria({ boas: 78, quebradas: 1, manutencao: 1 });
+    const c = caminhao({ ferramentas: ferramentas({ vistorias: [ruins] }) });
+    const deOutro = { caminhao_id: "c2", tipo: "manutencao" };
+    const t = dia(painel([c]), [], [...abertas("manutencao", "quebrada"), deOutro]);
+    expect(t).toContain("Caminhão 1 AAA1A11 Pode sair");
+    expect(t).toContain("Ferramentas do caminhão 1 com defeito, 1 para manutenção Ana da Turma");
+    expect(t).toContain(
+      "Falta resolver 1 ferramenta que falta ou está com defeito, 1 para manutenção Ver em Irregular"
+    );
+    // a vistoria de hoje ainda não chegou: o que ficou de ontem continua na linha
+    const p = painel([caminhao({ ferramentas: SEM_VISTORIA })]);
+    const irregular = { problemas: [], ferramentas: abertas("manutencao") };
+    expect(texto(<Hoje empresaId="e1" painel={p} irregular={irregular} irPara={nada} />)).toContain(
+      "Falta resolver 1 ferramenta para manutenção Ver em Irregular"
+    );
+  });
+
+  it("a que já foi num envio não falta resolver: a linha só diz quantas estão na manutenção", () => {
+    const lista = ["a", "b", "c"].map((id) => ({ id, caminhao_id: "c1", tipo: "manutencao" }));
+    const envio = (...ids) => ({
+      aberto: true,
+      itens: ids.map((pendencia_id) => ({ pendencia_id, situacao: "fora" })),
+    });
+    const p = painel([caminhao()]);
+    expect(dia(p, [], lista, [envio("a", "b")])).toContain(
+      "Falta resolver 1 ferramenta para manutenção, 2 na manutenção Ver em Irregular"
+    );
+    const todas = dia(p, [], lista, [envio("a", "b", "c")]);
+    expect(todas).toContain("3 ferramentas na manutenção Ver em Irregular");
+    expect(todas).not.toContain("Falta resolver");
+    // a parte Hoje entrega ao dia os envios que recebeu da casca
+    const irregular = { problemas: [], ferramentas: lista };
+    const hoje = (envios) =>
+      texto(<Hoje empresaId="e1" painel={p} irregular={irregular} envios={envios} irPara={nada} />);
+    expect(hoje([envio("a", "b")])).toContain(
+      "Falta resolver 1 ferramenta para manutenção, 2 na manutenção Ver em Irregular"
+    );
+    expect(hoje(undefined)).toContain("Falta resolver 3 ferramentas para manutenção Ver");
+    // em dia que já passou não entra: é o que está fora agora
+    const ontem = painel([caminhao()], { dia: "2026-12-22" });
+    expect(dia(ontem, [], lista, [envio("a")])).not.toContain("na manutenção");
+  });
+
+  it("a equipe avisou de novo de uma que está na manutenção: o caminhão volta a ter o que resolver", () => {
+    const lista = ["a", "b"].map((id) => ({ id, caminhao_id: "c1", tipo: "manutencao" }));
+    const depois = { tipo: "falta", faltam: 1, texto: null, por: "Ana da Turma", em: as("07:20") };
+    const fora = (pendencia_id, extra) => ({ pendencia_id, situacao: "fora", ...extra });
+    const envio = { aberto: true, itens: [fora("a", { depois }), fora("b")] };
+    expect(dia(painel([caminhao()]), [], lista, [envio])).toContain(
+      "Falta resolver 2 ferramentas na manutenção, 1 com aviso depois do envio Ver em Irregular"
+    );
+  });
+
+  it("com 19 no fornecedor, o resultado da vistoria diz o mesmo que a linha de baixo", () => {
+    const lista = Array.from({ length: 20 }, (_, i) => ({
+      id: `m${i}`,
+      caminhao_id: "c1",
+      tipo: "manutencao",
+    }));
+    const fora = lista.slice(1).map(({ id }) => ({ pendencia_id: id, situacao: "fora" }));
+    const com = (numeros) =>
+      dia(
+        painel([caminhao({ ferramentas: ferramentas({ vistorias: [vistoria(numeros)] }) })]),
+        [],
+        lista,
+        [{ aberto: true, itens: fora }]
+      );
+    const t = com({ boas: 60, manutencao: 20, na_manutencao: 19 });
+    expect(t).toContain("Ferramentas do caminhão 1 para manutenção, 19 na manutenção Ana da Turma");
+    expect(t).toContain(
+      "Falta resolver 1 ferramenta para manutenção, 19 na manutenção Ver em Irregular"
+    );
+    expect(t).not.toContain("20 para manutenção");
+    // o banco antigo não manda quantas são as que não voltaram: o resultado fica como era
+    expect(com({ boas: 60, manutencao: 20 })).toContain(
+      "Ferramentas do caminhão 20 para manutenção Ana da Turma"
+    );
   });
 
   it("vistoria começada e não terminada: diz até onde foi, e o caminhão fica devendo", () => {
@@ -256,9 +357,8 @@ describe("Hoje", () => {
 
   it("dia passado: vale a resposta daquele dia, e nada do que está parado agora", () => {
     const agora = problema();
-    const f = { ...SEM_VISTORIA, abertas: 2 };
-    const c = caminhao({ parado: [agora], checklists: [], ferramentas: f });
-    const t = dia(painel([c], { dia: "2026-12-22" }), [agora]);
+    const c = caminhao({ parado: [agora], checklists: [], ferramentas: SEM_VISTORIA });
+    const t = dia(painel([c], { dia: "2026-12-22" }), [agora], abertas("falta", "manutencao"));
     expect(t).toContain("Checklist do motorista Não chegou Munck Não chegou");
     expect(t).not.toMatch(/parado|Vazando|Irregular|sem internet|Falta/);
   });
@@ -281,7 +381,7 @@ describe("Hoje", () => {
     // o que veio naquele dia aparece normal, e a caixa vazia não cobra ninguém
     const f = { ...SEM_VISTORIA, eletricistas: [{ id: "e1", nome: "Davi" }] };
     const c = caminhao({ checklists: [checklist({ km: null })], ferramentas: f });
-    const veio = <Dia painel={painel([c], antes)} problemas={[]} abrir={nada} irPara={nada} />;
+    const veio = tela(painel([c], antes));
     expect(texto(veio)).toContain(
       "Checklist do motorista Pode sair João Motorista, às 7:08 13 fotos Munck Sem registro KM Sem registro Ferramentas do caminhão Sem registro Ferramentas dos eletricistas Davi Sem registro"
     );
@@ -323,13 +423,11 @@ describe("Hoje", () => {
 
   it("os refeitos do dia ficam juntos, com espaço entre um e outro", () => {
     const refeitos = ["06:50", "06:55", "07:08"].map((h) => checklist({ id: h, fim: as(h) }));
-    const c = caminhao({ checklists: refeitos });
-    const tela = <Dia painel={painel([c])} problemas={[]} abrir={nada} irPara={nada} />;
-    const [grupo] = html(tela).split('<div class="flex flex-wrap gap-2">').at(-1).split("</div>");
+    const t = html(tela(painel([caminhao({ checklists: refeitos })])));
+    const [grupo] = t.split('<div class="flex flex-wrap gap-2">').at(-1).split("</div>");
     expect(grupo.match(/Outro, às 6:5[05]/g)).toHaveLength(2);
     // sem refeito, sem caixa vazia
-    const soUm = <Dia painel={painel([caminhao()])} problemas={[]} abrir={nada} irPara={nada} />;
-    expect(html(soUm)).not.toContain('<div class="flex flex-wrap gap-2">');
+    expect(html(tela(painel([caminhao()])))).not.toContain('<div class="flex flex-wrap gap-2">');
   });
 
   it("CPF que não é o do cadastro aparece ao lado de quem fez; sem CPF para comparar, nada", () => {
@@ -458,17 +556,63 @@ describe("a vistoria das ferramentas inteira", () => {
     return texto(<VistoriaDetalhe id="v1" hoje={HOJE} aoFechar={nada} />);
   };
 
-  it("no alto o que faltou ou está com defeito; depois as outras, cada uma com a foto do dia e a cadastrada", () => {
+  it("no alto o que veio ruim; depois as outras, cada uma com a foto do dia e a cadastrada", () => {
     const t = abrir();
     expect(t).toContain(
       "Ferramentas do caminhão Caminhão 1 · Ana da Turma, no celular de João Motorista, hoje às 7:20"
     );
-    expect(t).toContain("Falta 1, 1 com defeito O que faltou ou está com defeito (2)");
+    expect(t).toContain("Falta 1, 1 com defeito Falta, defeito ou manutenção (2)");
     expect(t).toContain(
       "Cones (20) Ficou na obra Faltam 3 de 20 Está escuro Foto do dia Foto cadastrada Ainda não chegou do celular Áudio Trena Com defeito As outras ferramentas (2) Alicate Boa Ainda não chegou do celular Foto do dia Foto cadastrada Escada Boa"
     );
     // boa e sem foto do dia: não há o que comparar
     expect(t).toMatch(/Escada Boa $/);
+  });
+
+  it("a da manutenção também fica no alto: a do primeiro dia, com o que a pessoa disse, e a que não voltou", () => {
+    const itens = [
+      item("f1", "Alicate", "boa"),
+      item("f2", "Motosserra", "manutencao", { texto: "Corrente frouxa" }),
+      item("f3", "Furadeira", "na_manutencao", { foto_ref: "inspecoes/furadeira.jpg" }),
+    ];
+    const t = abrir({ itens, arquivos: [foto("f2", { motivo: "Está escuro" }), foto("audio:f2")] });
+    expect(t).toContain(
+      "1 para manutenção, 1 na manutenção Falta, defeito ou manutenção (2) Motosserra Corrente frouxa Precisa de manutenção Está escuro Foto do dia Ainda não chegou do celular Áudio Furadeira Ainda na manutenção Foto cadastrada As outras ferramentas (1) Alicate Boa"
+    );
+  });
+
+  it("a que ficou ruim tem o botão que leva a enviar, só para quem edita e se ainda dá para enviar", () => {
+    const itens = [
+      item("f1", "Alicate", "boa"),
+      item("f2", "Motosserra", "quebrada", { texto: "Quebrou", pendencia_id: "p2" }),
+      item("f3", "Cones", "falta", { faltam: 1, pendencia_id: "p3" }),
+    ];
+    const pendente = (id, tipo) => ({ id, caminhao_id: "c1", tipo, texto: null });
+    const ferramentas = [pendente("p2", "quebrada"), pendente("p3", "falta")];
+    const com = (extra, envios = [], soEstas = itens) => {
+      abrir({ itens: soEstas, arquivos: [] });
+      return texto(
+        <VistoriaDetalhe
+          id="v1"
+          hoje={HOJE}
+          irregular={{ posso_editar: true, ferramentas, ...extra }}
+          envios={envios}
+          irPara={nada}
+          aoFechar={nada}
+        />
+      );
+    };
+    expect(com()).toContain("Enviar para manutenção Falta, defeito ou manutenção (2) Motosserra");
+    const foi = { itens: [{ pendencia_id: "p2", situacao: "fora" }] };
+    const soFalta = [itens[0], itens[2]];
+    for (const sem of [
+      com({ posso_editar: false }),
+      com({}, [foi]), // já foi, e a que falta não se envia
+      com({}, [], soFalta),
+      com({ ferramentas: [] }), // resolvida depois da vistoria
+      com({}, null), // o banco ainda não tem a função
+    ])
+      expect(sem).not.toContain("Enviar para manutenção");
   });
 
   it("o CPF que não confere aparece ao lado de quem fez, e diz de quem ele é", () => {
@@ -615,7 +759,9 @@ describe("Irregular", () => {
     "Liberado por telefone",
     "Em conserto",
     "Programadas",
-    "Ferramentas que faltam ou estão com defeito",
+    "Ferramentas com laudo vencido",
+    "Ferramentas quebradas ou para manutenção",
+    "Ferramentas que faltam",
     "Trocado na hora",
     "Registros separados",
     "Resolvidos nos últimos 7 dias",
@@ -640,6 +786,21 @@ describe("Irregular", () => {
     arquivos: [{ id: "f", ponto: "f2", n: 1, ref: null, motivo: "Está escuro" }],
     ...extra,
   });
+  const motosserra = (extra) =>
+    ferramenta({
+      id: "m1",
+      ferramenta_id: "f7",
+      ferramenta: "Motosserra",
+      foto_ref: "inspecoes/motosserra.jpg",
+      tipo: "manutencao",
+      faltam: null,
+      texto: "Corrente frouxa",
+      arquivos: [
+        { id: "m", ponto: "f7", n: 1, ref: "campo-arquivos/m.jpg", mime: "image/jpeg" },
+        { id: "v", ponto: "audio:f7", n: 1, ref: "campo-arquivos/v.webm", mime: "audio/webm" },
+      ],
+      ...extra,
+    });
   const separado = {
     id: "s1",
     tipo: "problema",
@@ -684,7 +845,11 @@ describe("Irregular", () => {
           problema({ id: "2", situacao: "confirmar_telefone", parado: false, telefone }),
           problema({ id: "1", avisos: 3 }),
         ],
-        ferramentas: [ferramenta()],
+        ferramentas: [
+          ferramenta(),
+          motosserra(),
+          ferramenta({ id: "q5", ferramenta: "Vara", tipo: "quebrada", texto: "Venceu" }),
+        ],
         ferramentas_resolvidas: [
           {
             id: "q0",
@@ -737,28 +902,120 @@ describe("Irregular", () => {
     expect(t.indexOf("Venceu em 20/12/2026")).toBeLessThan(t.indexOf("Vence amanhã"));
   });
 
-  it("as ferramentas ruins juntas por caminhão, a do eletricista com o nome dele", () => {
+  it("as ferramentas em três partes, cada uma por caminhão, a do eletricista com o nome dele", () => {
+    const alicate = { id: "q2", tipo: "quebrada", ferramenta: "Alicate", quem: "Davi", dias: 0 };
     const t = texto(
       tela({
         ferramentas: [
           ferramenta({ caminhao_id: "c2", caminhao: "Caminhão 2" }),
-          ferramenta({ id: "q2", tipo: "quebrada", ferramenta: "Alicate", quem: "Davi", dias: 0 }),
+          ferramenta({ ...alicate, texto: "Tá vencido" }),
           ferramenta({ id: "q3", ferramenta: "Escada" }),
+          motosserra(),
         ],
       })
     );
-    expect(t).toContain(
-      "Ferramentas que faltam ou estão com defeito (3) Caminhão 1 Alicate Com defeito"
+    expect(t).toMatch(
+      /Ferramentas com laudo vencido \(1\) .*Caminhão 1 Alicate Laudo vencido Tá vencido Desde hoje É do eletricista Davi/
     );
-    expect(t).toContain("Desde hoje É do eletricista Davi");
-    expect(t.match(/Caminhão 1/g)).toHaveLength(1);
-    expect(t.indexOf("Escada")).toBeLessThan(t.indexOf("Caminhão 2 Cones"));
+    expect(t).toMatch(
+      /Ferramentas quebradas ou para manutenção \(1\) .*Caminhão 1 Motosserra Precisa/
+    );
+    expect(t).toMatch(
+      /Ferramentas que faltam \(2\) .*Caminhão 1 Escada Faltam 3 .*Caminhão 2 Cones Faltam 3/
+    );
     expect(t).not.toContain("Está tudo em dia");
   });
 
+  it("o selo diz o que a parte diz: Laudo vencido, e Falta na que a equipe escreveu que não está ali", () => {
+    const de = (id, nome, extra) =>
+      ferramenta({ id, ferramenta: nome, tipo: "quebrada", faltam: null, ...extra });
+    const pagina = tela({
+      ferramentas: [
+        de("q1", "Vara", { texto: "Venceu" }),
+        de("q2", "Luva", { tipo: "manutencao", texto: "Laudo vencido" }),
+        de("q3", "Trena", { texto: "Não está aqui" }),
+        de("q4", "Serrote", { texto: "Quebrou" }),
+        ferramenta({ id: "q5" }),
+      ],
+    });
+    const t = texto(pagina);
+    expect(t).toMatch(/laudo vencido \(2\) .*Vara Laudo vencido Venceu .*Luva Laudo vencido Laudo/);
+    expect(t).toMatch(/quebradas ou para manutenção \(1\) .*Serrote Com defeito Quebrou/);
+    expect(t).toMatch(
+      /que faltam \(2\) .*Trena Falta Não está aqui .*Cones Faltam 3 Ficou na obra/
+    );
+    // todos continuam vermelhos: é o que está pendente
+    expect(html(pagina).match(/bg-red-100/g)).toHaveLength(5);
+  });
+
+  it("com mais de seis, a parte nasce dobrada, com a conta à vista", () => {
+    const n = (quantas) =>
+      Array.from({ length: quantas }, (_, i) => ferramenta({ id: `q${i}`, ferramenta: `F${i}` }));
+    const parte = (quantas) => html(tela({ ferramentas: n(quantas) })).match(/<details[^>]*>/)[0];
+    expect(parte(6)).toContain("open");
+    expect(parte(7)).not.toContain("open");
+    expect(texto(tela({ ferramentas: n(7) }))).toContain("Ferramentas que faltam (7) Ver");
+  });
+
+  it("a da manutenção: de quem é, o que a pessoa disse, a foto, o áudio e desde quando", () => {
+    const doDavi = { id: "m2", ferramenta: "Furadeira", quem: "Davi", dias: 1 };
+    const pagina = tela({
+      ferramentas: [
+        motosserra(),
+        ferramenta(),
+        motosserra({ ...doDavi, caminhao_id: "c2", caminhao: "Caminhão 2" }),
+      ],
+    });
+    const t = texto(pagina);
+    expect(t).toContain("Ferramentas quebradas ou para manutenção (2)");
+    expect(t).toContain(
+      "Caminhão 1 Motosserra Precisa de manutenção Corrente frouxa Há 3 dias Quem avisou: Ana da Turma Última resposta da equipe: hoje às 7:20 Foto do dia Foto cadastrada Resolver"
+    );
+    expect(t).toContain(
+      "Caminhão 2 Furadeira Precisa de manutenção Corrente frouxa Desde ontem É do eletricista Davi Quem avisou: Ana da Turma"
+    );
+    expect(html(pagina).match(/<audio /g)).toHaveLength(2);
+    // a que falta continua na lista dela, sem a manutenção na conta
+    expect(t).toContain("Ferramentas que faltam (1)");
+  });
+
+  it("sem texto nem áudio, a equipe só disse que ela não voltou; o áudio que falta chegar conta como fala", () => {
+    const calada = "A equipe disse que ainda não voltou.";
+    const t = texto(tela({ ferramentas: [motosserra({ texto: null, arquivos: [] })] }));
+    expect(t).toContain(`Motosserra Precisa de manutenção ${calada} Há 3 dias`);
+    const audio = { id: "v", ponto: "audio:f7", n: 1, ref: null };
+    const falou = texto(tela({ ferramentas: [motosserra({ texto: null, arquivos: [audio] })] }));
+    expect(falou).toContain("Ainda não chegou do celular Áudio");
+    expect(falou).not.toContain(calada);
+  });
+
+  it("com várias iguais, o cartão diz o que a da manutenção tem e quantas das outras faltam", () => {
+    const t = texto(tela({ ferramentas: [motosserra({ faltam: 3 })] }));
+    expect(t).toContain(
+      "Motosserra Precisa de manutenção Corrente frouxa. Das outras, faltam 3. Há 3 dias"
+    );
+    // ninguém disse que ela não voltou
+    const semTexto = motosserra({ texto: null, arquivos: [], faltam: 1 });
+    const calada = texto(tela({ ferramentas: [semTexto] }));
+    expect(calada).toContain("Motosserra Precisa de manutenção Das outras, falta 1. Há 3 dias");
+    expect(calada).not.toContain("ainda não voltou");
+  });
+
+  it("ao resolver a da manutenção, Consertou é a primeira resposta; nas outras a ordem não muda", () => {
+    banco.tocou = true;
+    const resolver = (f) => texto(tela({ ferramentas: [f] }));
+    expect(resolver(motosserra())).toContain(
+      "Como foi resolvido? Caminhão 1: Motosserra Consertou Chegou outra Apareceu Não precisa mais Quer anotar alguma coisa?"
+    );
+    expect(resolver(ferramenta())).toContain(
+      "Como foi resolvido? Caminhão 1: Cones Chegou outra Consertou Apareceu Não precisa mais Quer anotar alguma coisa?"
+    );
+  });
+
   it("quem só olha vê as ferramentas ruins, sem o botão Resolver", () => {
-    const t = texto(tela({ posso_editar: false, ferramentas: [ferramenta()] }));
+    const t = texto(tela({ posso_editar: false, ferramentas: [ferramenta(), motosserra()] }));
     expect(t).toContain("Cones");
+    expect(t).toContain("Motosserra");
     expect(t).not.toContain("Resolver");
   });
 

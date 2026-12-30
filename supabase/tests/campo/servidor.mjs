@@ -12,8 +12,8 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { comPontos, ferramentas, linkDe, novoBanco, novoId, rpc, todos } from "./banco.mjs";
-import { EMPRESA, empresaDeMentira, turmas } from "./escritorio/empresa.mjs";
+import { comPontos, linkDe, novoBanco, novoId, rpc, todos } from "./banco.mjs";
+import { EMPRESA, empresaDeMentira, ferramentasEEnvios, turmas } from "./escritorio/empresa.mjs";
 import { chamar, portalLocal, vezes } from "./portal-local.mjs";
 
 const MONTADA = "http://localhost:4180"; // o endereço que foi na montagem; em outra porta, troca ao servir
@@ -42,6 +42,7 @@ const guardar = (ref, bytes, mime) => {
 };
 const c = await empresaDeMentira(db, guardar);
 const BALDES = ["inspecoes", "laudos"]; // para onde o escritório manda arquivo
+let pecas = []; // o cadastro antigo de ferramentas, com o número de série
 if (process.argv[4]) {
   const lista = JSON.parse(fs.readFileSync(process.argv[4], "utf8")).map(({ foto, ...f }) => {
     if (!foto) return f;
@@ -49,7 +50,7 @@ if (process.argv[4]) {
     return { ...f, foto_ref: guardar(`inspecoes/${c.e1}/${foto}`, bytes, "image/jpeg") };
   });
   await rpc(db, c.sst, "cam_ferramentas_salvar", [c.e1, lista]);
-} else await ferramentas(db, c);
+} else pecas = await ferramentasEEnvios(db, c, guardar);
 const avisos = [];
 let semSinal = false; // /teste/sinal?fora=1 derruba tudo, até a página: só o que o celular guardou responde
 const portal = portalLocal(db, {
@@ -65,7 +66,11 @@ const portal = portalLocal(db, {
 });
 const CAMINHOES = [
   ["AAA1A11", "Caminhão 1", "Tem munck, cesto, escada e cabine da turma. Falta o guia do mês."],
-  ["BBB2B22", "Caminhão 2", "Sem munck. O guia do mês já foi feito, com duas coisas ruins."],
+  [
+    "BBB2B22",
+    "Caminhão 2",
+    "Sem munck. O guia do mês já foi feito. A revisão venceu e muitas ferramentas estão ruins.",
+  ],
   ["DDD3D33", "Caminhão 3", "Está parado: o licenciamento venceu, e foi o Sistema que viu."],
 ];
 const QUALQUER = "Qualquer uma";
@@ -265,6 +270,13 @@ async function responder(req, res) {
     const { quem, nome, args } = JSON.parse(await corpo(req));
     const sessao = quem === "sara" ? c.substituto : c[quem];
     return mandar(await naVez(() => chamar(db, sessao, nome, args)));
+  }
+  // as tabelas do site que a aba lê direto: { nome: "Fornecedor" | "Ferramenta" }
+  if (url.pathname === "/entidade") {
+    const { nome } = JSON.parse(await corpo(req));
+    if (nome === "Ferramenta") return mandar(pecas);
+    const sql = "select * from public.fornecedor where empresa_id = $1 and deleted_at is null";
+    return mandar(await naVez(() => todos(db, sql, [c.e1])));
   }
   // no lugar do UploadFile do site: { nome, mime, base64, bucket }
   if (url.pathname === "/arquivo" && req.method === "POST") {

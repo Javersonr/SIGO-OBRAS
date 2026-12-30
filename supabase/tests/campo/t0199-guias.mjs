@@ -1252,8 +1252,8 @@ test("ferramentas do caminhão: sem ninguém com função, a regra de antes; com
     await funcoes([c.novato, papel]);
     assert.deepEqual(await vistorias("caminhao"), ["joao", "pedro", "ze", "ana"], papel);
   }
-  // as do eletricista não mudam
-  assert.deepEqual(await vistorias("eletricista"), PESSOAS);
+  // as do eletricista não mudam: a lista dele é outra, e sem ninguém marcado nela ninguém está fora (0210)
+  assert.deepEqual(await vistorias("eletricista"), []);
   await db.query("update funcionario set ativo = false where id = $1", [c.novato]);
   assert.deepEqual(await vistorias("caminhao"), ["novato"]); // saiu da empresa: volta a de antes
 });

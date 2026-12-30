@@ -1,5 +1,5 @@
-// Banco de teste do checklist do caminhão (0196), dos guias mensais (0199) e da vistoria dos laudos (0207), no PGlite.
-// Só dados inventados.
+// Banco de teste do checklist do caminhão (0196), dos guias mensais (0199), da vistoria dos laudos (0207), da manutenção
+// na vistoria (0210) e do envio para manutenção (0211), no PGlite. Só dados inventados.
 // As tabelas e as funções de segurança saem das migrações REAIS; só o que é do Supabase (auth, storage, cron, net) é
 // de mentira. Rodar: node --test supabase/tests/campo/   (PGlite: npm i --no-save @electric-sql/pglite)
 import { PGlite } from "@electric-sql/pglite";
@@ -13,6 +13,8 @@ export const ler = (f) => fs.readFileSync(path.join(MIG, f), "utf8").replace(/\r
 export const ARQUIVO = "0196_campo_checklist_caminhao.sql";
 export const GUIAS = "0199_campo_guias.sql";
 export const LAUDOS = "0207_campo_vistoria_laudos.sql";
+export const MANUTENCAO = "0210_campo_manutencao.sql";
+export const ENVIO = "0211_campo_enviar_manutencao.sql";
 
 // "create table public.x ( ... );" do arquivo, sem as chaves para tabelas que o teste não cria
 function tabela(arquivo, nome) {
@@ -26,7 +28,8 @@ function tabela(arquivo, nome) {
   );
 }
 
-function funcao(arquivo, nome) {
+/** O texto de uma função, como está no arquivo: do "create or replace" até o fim do corpo. */
+export function funcao(arquivo, nome) {
   const txt = ler(arquivo);
   const ini = Math.max(
     txt.lastIndexOf(`create or replace function public.${nome}(`),
@@ -105,6 +108,11 @@ export async function novoBanco() {
       ),
     ],
     [
+      "fornecedor",
+      tabela("0003_cadastros_catalogos.sql", "fornecedor") +
+        funcao("0149_conector_envio_texto.sql", "sem_acento"),
+    ],
+    [
       "listas de ferramentas",
       tabela("0003_cadastros_catalogos.sql", "caminhao_campo_obrigatorio") +
         tabela("0009_rh_sst.sql", "funcao") +
@@ -137,6 +145,8 @@ export async function novoBanco() {
     [ARQUIVO, semNotify(ler(ARQUIVO))],
     [GUIAS, semNotify(ler(GUIAS))],
     [LAUDOS, semNotify(ler(LAUDOS))],
+    [MANUTENCAO, semNotify(ler(MANUTENCAO))],
+    [ENVIO, semNotify(ler(ENVIO))],
   ];
   for (const [rotulo, sql] of partes) {
     try {
@@ -148,10 +158,10 @@ export async function novoBanco() {
   return db;
 }
 
+/** Roda uma migração inteira de novo. */
+export const aplicar = (db, arquivo) => db.exec(semNotify(ler(arquivo)));
 export const reaplicar = async (db) => {
-  await db.exec(semNotify(ler(ARQUIVO)));
-  await db.exec(semNotify(ler(GUIAS)));
-  await db.exec(semNotify(ler(LAUDOS)));
+  for (const arquivo of [ARQUIVO, GUIAS, LAUDOS, MANUTENCAO, ENVIO]) await aplicar(db, arquivo);
 };
 
 // ---------------------------------------------------------------------------------------------------------------

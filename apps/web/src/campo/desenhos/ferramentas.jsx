@@ -39,6 +39,15 @@ const Etiqueta = () => (
   </>
 );
 
+/** Chave de boca em pé; x, y é o meio da boca. */
+const Chave = ({ x, y, gira, cor }) => (
+  <path
+    transform={`translate(${x} ${y}) rotate(${gira}) translate(0 -52)`}
+    d="M-10 -14V8H10V-14A27 27 0 0 1 12 33V104Q12 116 0 116T-12 104V33A27 27 0 0 1 -10 -14Z"
+    fill={cor}
+  />
+);
+
 /** Os desenhos das ferramentas: a escada do caminhão, os botões do início, os laudos e o que aconteceu com a ruim. */
 export const ferramentas = {
   escada_caminhao: () => (
@@ -97,6 +106,14 @@ export const ferramentas = {
         <path d="M-14 4L-6 16L-1 -2L8 10V62Q8 72 -3 72T-14 62Z" fill={BRANCO} />
       </g>
       <path d="M92 104L74 114M100 122L88 138M176 78L196 72" fill="none" />
+    </>
+  ),
+  "ferramenta:manutencao": () => (
+    <>
+      <g transform="translate(120 94) rotate(-42) translate(0 -46)">
+        <Martelo x={0} y={0} cor={ESCURO} />
+      </g>
+      <Chave x={120} y={94} gira={42} cor={OLHE} />
     </>
   ),
   "ferramenta:outra": () => (

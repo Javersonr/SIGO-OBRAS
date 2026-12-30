@@ -1,0 +1,372 @@
+// A volta: tudo certo num toque, ou linha por linha. Na oficina, cada defeito com o conserto dele, e o caminhão. E os
+// arquivos do envio: o laudo novo, a nota ou a lista assinada.
+import React, { useRef, useState } from "react";
+import { FileText, Loader2, Paperclip } from "lucide-react";
+import { sigo } from "@/api/sigoClient";
+import AnexoViewer from "@/components/shared/AnexoViewer";
+import { buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { refDoUpload } from "@/lib/anexo-ref";
+import { anexarNaManutencao, voltouDaManutencao } from "@/lib/caminhoes/dados";
+import {
+  asOutrasCertas,
+  COMO_VOLTA,
+  comoVoltou,
+  conferirVolta,
+  itensDaVolta,
+  outrosParados,
+  porQueNao,
+  quemDecide,
+  resumoDaVolta,
+} from "@/lib/caminhoes/decisao";
+import { soNumeros } from "@/lib/caminhoes/ferramentas";
+import { conferirArquivo, tiposDeArquivo } from "@/lib/caminhoes/guias";
+import { linhasDoEnvio, nomeDoCaminhao } from "@/lib/caminhoes/manutencao";
+import { doSistema, maiuscula } from "@/lib/caminhoes/semaforo";
+import { cn } from "@/lib/utils";
+import { BotaoGrande, Campo, Faixa, Folha, Gravar, Opcao, Selo, useAcao } from "./comum";
+import Conserto from "./Conserto";
+import { PedirFoto } from "./TirarFoto";
+
+// ─── Os arquivos do envio ───────────────────────────────────────────────────
+
+/** Devolve "bucket/caminho". O erro do armazenamento vem em inglês: a tela diz o que conferir. */
+async function guardar(file) {
+  const envio = sigo.integrations.Core.UploadFile({ file, bucket: "laudos" });
+  const ref = await envio.then(refDoUpload, () => null);
+  if (!ref) throw new Error("O arquivo não foi enviado. Confira a internet e tente de novo.");
+  return ref;
+}
+
+/** Escolheu, já vai. O arquivo guardado não se apaga: tentar de novo usa o mesmo. */
+export function Anexar({ envio, recarregar }) {
+  const [escolhido, setEscolhido] = useState(null);
+  const guardado = useRef(null);
+  const { fazer, ocupado, erro } = useAcao();
+  const anexar = async (file) => {
+    setEscolhido(file);
+    const deu = await fazer(async () => {
+      const errado = conferirArquivo(file);
+      if (errado) throw new Error(errado);
+      if (guardado.current?.file !== file) guardado.current = { file, ref: await guardar(file) };
+      await anexarNaManutencao(envio.id, guardado.current.ref, file.name);
+      await recarregar();
+    });
+    if (deu) setEscolhido(null);
+  };
+  return (
+    <>
+      <PedirFoto
+        tipos={tiposDeArquivo("laudo_munck")}
+        escolher={anexar}
+        disabled={ocupado}
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "h-12 cursor-pointer text-base focus-within:ring-2 focus-within:ring-ring",
+          ocupado && "pointer-events-none opacity-50"
+        )}
+      >
+        {ocupado ? <Loader2 className="animate-spin" /> : <Paperclip />}
+        {ocupado ? "Enviando..." : "Anexar laudo ou nota"}
+      </PedirFoto>
+      <Faixa tom="erro" className="w-full">
+        {erro}
+      </Faixa>
+      {erro && escolhido && !conferirArquivo(escolhido) && (
+        <BotaoGrande variant="outline" className="w-full" onClick={() => anexar(escolhido)}>
+          Tentar de novo
+        </BotaoGrande>
+      )}
+    </>
+  );
+}
+
+/** Os que já chegaram. */
+export function Anexos({ arquivos }) {
+  const [aberto, setAberto] = useState(null);
+  if (!arquivos.length) return null;
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {arquivos.map((a) => (
+        <li key={a.id} className="min-w-0 max-w-full">
+          <BotaoGrande
+            variant="outline"
+            className="h-auto min-h-11 max-w-full whitespace-normal text-left text-sm"
+            onClick={() => setAberto(a)}
+          >
+            <FileText />
+            <span className="min-w-0 break-words">{a.nome}</span>
+          </BotaoGrande>
+        </li>
+      ))}
+      <AnexoViewer
+        anexo={aberto && { url: aberto.ref, nome: aberto.nome }}
+        open={Boolean(aberto)}
+        onOpenChange={(abrir) => !abrir && setAberto(null)}
+      />
+    </ul>
+  );
+}
+
+// ─── As ferramentas ─────────────────────────────────────────────────────────
+
+/** Quantas são, quando é mais de uma: "3 peças", ou "Falta voltar 1 de 3" quando as outras já vieram. */
+function quantasSao({ quantidade, fora }) {
+  if (quantidade === 1) return "";
+  return fora === quantidade ? `${quantidade} peças` : `Falta voltar ${fora} de ${quantidade}`;
+}
+
+/** Uma só: dois botões. Mais de uma: quantas voltaram de cada jeito. */
+function Ferramenta({ item, palavras, volta, mudar }) {
+  const uma = item.fora === 1;
+  return (
+    <li className="space-y-2 py-3">
+      {item.faixa && <h3 className="font-semibold">{item.faixa}</h3>}
+      <p className="break-words font-medium">
+        {item.nome} <span className="text-sm font-normal text-slate-600">{quantasSao(item)}</span>
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        {Object.entries(palavras).map(([como, [sozinha, , varias]]) =>
+          uma ? (
+            <Opcao
+              key={como}
+              cor={como === "boas" ? "verde" : "vermelha"}
+              marcada={Number(volta[como]) > 0}
+              // tocar de novo desmarca: ela ainda não voltou
+              onClick={() => mudar(Number(volta[como]) > 0 ? {} : { [como]: 1 })}
+            >
+              {sozinha}
+            </Opcao>
+          ) : (
+            <Campo key={como} nome={maiuscula(varias)}>
+              <Input
+                inputMode="numeric"
+                className="h-12 text-base"
+                value={volta[como] ?? ""}
+                onChange={(e) => mudar({ ...volta, [como]: soNumeros(e.target.value, 3) })}
+              />
+            </Campo>
+          )
+        )}
+      </div>
+      {Number(volta.sem_conserto) > 0 && (
+        <Campo nome="Por quê? (se souber)">
+          <Input
+            className="h-12 text-base"
+            maxLength={500}
+            value={volta.texto ?? ""}
+            onChange={(e) => mudar({ ...volta, texto: e.target.value })}
+          />
+        </Campo>
+      )}
+    </li>
+  );
+}
+
+// ─── A oficina ──────────────────────────────────────────────────────────────
+
+/** O defeito se resolve no registro do conserto; o laudo, em Guias; o que foi escrito à mão, aqui mesmo. */
+function Servico({ item, p, decide, ocupado, consertar, feito, abrirGuias }) {
+  const botao = "w-full sm:w-auto";
+  const como = comoVoltou(item, "oficina");
+  return (
+    <li className="space-y-2 py-3">
+      <p className="break-words font-medium">
+        {item.nome}
+        <span className="block text-sm font-normal text-slate-600">{item.porque}</span>
+      </p>
+      {como && <Selo cor="verde">{como}</Selo>}
+      {item.fora > 0 && !item.problema_id && (
+        <BotaoGrande className={botao} disabled={ocupado} onClick={feito}>
+          Feito
+        </BotaoGrande>
+      )}
+      {item.fora > 0 && p && !doSistema(p) && decide && (
+        <BotaoGrande className={botao} onClick={consertar}>
+          Registrar conserto
+        </BotaoGrande>
+      )}
+      {item.fora > 0 && p && doSistema(p) && (
+        <>
+          <p className="text-sm text-slate-600">{porQueNao(p)}</p>
+          <BotaoGrande variant="outline" className={botao} onClick={abrirGuias}>
+            Abrir laudos e datas
+          </BotaoGrande>
+        </>
+      )}
+    </li>
+  );
+}
+
+/** `envio`: o da lista, que se atualiza a cada volta registrada. */
+export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar }) {
+  const { hoje, problemas } = irregular;
+  const oficina = envio.tipo === "oficina";
+  const [dados, setDados] = useState({ dia: hoje, voltas: {} });
+  const [conserto, setConserto] = useState(null); // o defeito que está sendo registrado
+  const [dito, setDito] = useState(""); // o que acabou de ser gravado
+  const [acabou, setAcabou] = useState(false);
+  const { fazer, ocupado, erro } = useAcao();
+  const mudar = (novo) => setDados((antes) => ({ ...antes, ...novo }));
+  const { dia, voltas } = dados;
+
+  // relê também quando não deu: outra pessoa pode ter registrado antes
+  const gravar = (volta) =>
+    fazer(async () => {
+      try {
+        await voltouDaManutencao(envio.id, { dia, ...volta });
+      } finally {
+        await recarregar();
+      }
+    });
+  const gravarEFechar = async (volta, resumo) => {
+    if (!(await gravar(volta))) return;
+    setDito(resumo);
+    setAcabou(true);
+  };
+
+  const folha = {
+    titulo: oficina ? "O caminhão voltou" : "Chegou",
+    detalhe: [
+      `Envio ${envio.numero}: ${envio.fornecedor}`,
+      oficina && nomeDoCaminhao(envio.caminhao),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    voltar: aoFechar,
+  };
+  if (acabou)
+    return (
+      <Folha {...folha}>
+        <Faixa tom="certo" className="text-base">
+          Pronto. {dito}
+        </Faixa>
+        <Anexos arquivos={envio.arquivos} />
+        <div className="grid gap-2">
+          <Anexar envio={envio} recarregar={recarregar} />
+          <BotaoGrande onClick={aoFechar}>Fechar</BotaoGrande>
+        </div>
+      </Folha>
+    );
+  if (conserto)
+    return (
+      <Folha {...folha} titulo={conserto.titulo} voltar={() => setConserto(null)}>
+        <Conserto
+          p={conserto}
+          outros={outrosParados(conserto, problemas)}
+          hoje={hoje}
+          gravou={(resumo) => {
+            setDito(`Conserto registrado. ${resumo}`);
+            setConserto(null);
+            recarregar();
+          }}
+        />
+      </Folha>
+    );
+
+  const diaDaVolta = (
+    <Campo nome="Voltou em">
+      <Input
+        type="date"
+        className="h-12 text-base"
+        min={envio.saiu_em}
+        max={hoje}
+        value={dia}
+        onChange={(e) => mudar({ dia: e.target.value })}
+      />
+    </Campo>
+  );
+  if (oficina) {
+    const abertos = envio.itens.some((i) => i.fora > 0);
+    const resumo = abertos
+      ? "O envio se encerra. O que não foi feito continua na lista, para resolver."
+      : "O envio se encerra. Está tudo feito.";
+    return (
+      <Folha
+        {...folha}
+        rodape={
+          <Gravar
+            falta={conferirVolta(envio, { dia }, hoje)}
+            resumo={resumo}
+            erro={erro}
+            ocupado={ocupado}
+            onClick={() => gravarEFechar({ encerrar: true }, resumo)}
+          >
+            O caminhão voltou
+          </Gravar>
+        }
+      >
+        <Faixa tom="certo">{dito}</Faixa>
+        {diaDaVolta}
+        <Faixa>{quemDecide(irregular)}</Faixa>
+        <ul className="divide-y">
+          {linhasDoEnvio(envio).map((item) => {
+            const p = problemas.find(({ id }) => id === item.problema_id);
+            return (
+              <Servico
+                key={item.id}
+                item={item}
+                p={p}
+                decide={irregular.eu_decido}
+                ocupado={ocupado}
+                consertar={() => setConserto(p)}
+                feito={() => gravar({ itens: [{ id: item.id, fora: item.fora, boas: 1 }] })}
+                abrirGuias={() => irPara("guias", p)}
+              />
+            );
+          })}
+        </ul>
+      </Folha>
+    );
+  }
+
+  const fora = envio.itens.filter((i) => i.fora > 0);
+  const marcadas = itensDaVolta(envio, voltas);
+  const marcou = marcadas.length > 0;
+  const itens = marcou ? marcadas : itensDaVolta(envio, asOutrasCertas(envio));
+  const resumo = resumoDaVolta(envio, itens);
+  return (
+    <Folha
+      {...folha}
+      rodape={
+        <>
+          {marcou && marcadas.length < fora.length && (
+            <BotaoGrande
+              variant="outline"
+              className="w-full"
+              onClick={() => mudar({ voltas: asOutrasCertas(envio, voltas) })}
+            >
+              As outras voltaram certas
+            </BotaoGrande>
+          )}
+          <Gravar
+            falta={conferirVolta(envio, { dia, itens }, hoje)}
+            resumo={
+              marcou
+                ? resumo
+                : "Se faltou alguma, ou alguma não ficou boa, marque na lista uma por uma."
+            }
+            erro={erro}
+            ocupado={ocupado}
+            onClick={() => gravarEFechar({ itens }, resumo)}
+          >
+            {marcou ? "Gravar" : "Voltou tudo certo"}
+          </Gravar>
+        </>
+      }
+    >
+      {diaDaVolta}
+      <ul className="divide-y">
+        {linhasDoEnvio({ itens: fora }).map((item) => (
+          <Ferramenta
+            key={item.id}
+            item={item}
+            palavras={COMO_VOLTA[envio.tipo]}
+            volta={voltas[item.id] ?? {}}
+            mudar={(volta) => mudar({ voltas: { ...voltas, [item.id]: volta } })}
+          />
+        ))}
+      </ul>
+    </Folha>
+  );
+}

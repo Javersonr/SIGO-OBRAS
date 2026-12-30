@@ -1,12 +1,16 @@
 // O que o gestor pode fazer com cada problema, o que falta preencher e o que vai acontecer. As regras são as do
 // cam_decidir e do cam_registrar_conserto (0196 e 0199), ditas antes de gravar; quem manda continua sendo o banco.
+import { dataHoraCurtaBrasilia } from "@/lib/data-brasilia";
 import { somarDias } from "@/lib/data-calendario";
 import { numeroBr } from "@/lib/numero-br";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
+import { contadas } from "./ferramentas";
+import { fazNaOficina, separarFerramentas } from "./manutencao";
 import {
   contarItens,
   doSistema,
+  ferramentaRuim,
   maiuscula,
   nomeDoMunck,
   pedeTroca,
@@ -364,7 +368,7 @@ export function seloDe(p, hoje) {
 /** O resultado de uma vistoria que ficou separada, com o nome do que veio ruim. */
 function daVistoria({ terminado, itens }) {
   const lidos = Array.isArray(itens) ? itens : [];
-  const ruins = lidos.filter((i) => ["falta", "quebrada"].includes(i?.resposta));
+  const ruins = lidos.filter(ferramentaRuim);
   return [
     seloDaVistoria({ terminado, ...contarItens(lidos) }).palavra,
     ruins.map((i) => i.nome).join(", "),
@@ -401,7 +405,34 @@ export function porQueSeparado({ motivo, erro, dados, ...s }, hoje) {
   ];
 }
 
-// ─── As ferramentas que faltam ou estão com defeito ─────────────────────────
+// ─── As ferramentas para resolver ───────────────────────────────────────────
+
+/**
+ * As do caminhão, contadas: "2 ferramentas que faltam ou estão com defeito, 1 para manutenção, 19 na manutenção". `falta`:
+ * se há o que resolver. As que já foram num envio que não voltou não esperam nada do gestor, a não ser que a equipe
+ * tenha avisado de novo depois do envio.
+ */
+export function ferramentasParaResolver({ id }, ferramentas, envios = []) {
+  const dele = ferramentas.filter((f) => f.caminhao_id === id);
+  const { fora } = separarFerramentas(dele, envios);
+  const aqui = dele.filter((f) => !fora.includes(f));
+  const manutencao = aqui.filter((f) => f.tipo === "manutencao").length;
+  const outras = aqui.length - manutencao;
+  const itens = envios.flatMap((envio) => envio.itens);
+  const avisos = fora.filter((f) =>
+    itens.some((i) => i.pendencia_id === f.id && i.situacao === "fora" && i.depois)
+  ).length;
+  const partes = [
+    [outras, `${outras === 1 ? "que falta ou está" : "que faltam ou estão"} com defeito`],
+    [manutencao, "para manutenção"],
+    [fora.length, "na manutenção"],
+    [avisos, "com aviso depois do envio"],
+  ].filter(([quantas]) => quantas > 0);
+  return {
+    falta: aqui.length + avisos > 0,
+    texto: partes.map(([n, como], i) => `${i ? n : contadas(n)} ${como}`).join(", "),
+  };
+}
 
 /** Como uma ferramenta se resolve. A chave é o `p_como` do cam_ferramenta_resolver. */
 export const COMO_RESOLVEU = {
@@ -410,11 +441,16 @@ export const COMO_RESOLVEU = {
   apareceu: "Apareceu",
   nao_precisa: "Não precisa mais",
 };
+/** As respostas para tocar. A que foi para a manutenção quase sempre volta consertada: é a primeira. */
+export function opcoesDaFerramenta({ tipo }) {
+  const { consertou, ...outras } = COMO_RESOLVEU;
+  return tipo === "manutencao" ? { consertou, ...outras } : COMO_RESOLVEU;
+}
 /** Resolver aqui não muda a lista de ferramentas do caminhão: a vistoria de amanhã pergunta por ela de novo. */
 export const resumoDaFerramenta = (como) =>
   como === "nao_precisa"
     ? "Sai daqui. Para a vistoria não perguntar mais por ela, mude a lista em Cadastro, Ferramentas."
-    : "Sai daqui. Se faltar ou der defeito de novo na próxima vistoria, ela volta.";
+    : "Sai daqui. Se faltar, der defeito ou precisar de manutenção na próxima vistoria, ela volta para cá.";
 
 /** [{ id, nome, itens }], um por caminhão, na ordem do nome. */
 export function porCaminhao(ferramentas) {
@@ -428,15 +464,253 @@ export function porCaminhao(ferramentas) {
   return [...grupos.values()].sort(porNome);
 }
 
-/** Há quanto tempo, de quem é, e quem avisou por último. */
-export const linhasDaFerramenta = ({ dias, quem, por, visto_em }, hoje) => [
-  ["Desde hoje", "Desde ontem"][dias] ?? `Há ${dias} dias`,
-  quem && `É do eletricista ${quem}`,
-  `Quem avisou: ${por}, ${quando(visto_em, hoje)}`,
-];
+/** Com várias iguais, a que precisa de manutenção é uma, e o RUIM de depois é das outras: "Das outras, faltam 3". */
+export const faltaDasOutras = ({ tipo, faltam }) =>
+  tipo === "manutencao" && faltam > 0
+    ? `Das outras, ${faltam === 1 ? "falta 1" : `faltam ${faltam}`}`
+    : null;
+
+/**
+ * O que a pessoa disse, com o que falta das outras. Na manutenção, sem nada disso nem áudio: ela só respondeu que a
+ * ferramenta não voltou.
+ */
+export function oQueDisse(f) {
+  const { tipo, texto, arquivos } = f;
+  const outras = faltaDasOutras(f);
+  if (outras) return [texto, `${outras}.`].filter(Boolean).join(". ");
+  const falou = texto || arquivos.some(({ ponto }) => ponto.startsWith("audio"));
+  return tipo === "manutencao" && !falou ? "A equipe disse que ainda não voltou." : texto;
+}
+
+/**
+ * Há quanto tempo, de quem é, e quem avisou por último. Na manutenção, quem disse o que ela precisa pode não ser quem
+ * respondeu por último que ela não voltou.
+ */
+export function linhasDaFerramenta({ tipo, dias, quem, por, visto_em }, hoje) {
+  const manutencao = tipo === "manutencao";
+  const resposta = quando(visto_em, hoje);
+  return [
+    ["Desde hoje", "Desde ontem"][dias] ?? `Há ${dias} dias`,
+    quem && `É do eletricista ${quem}`,
+    `Quem avisou: ${por}${manutencao ? "" : `, ${resposta}`}`,
+    manutencao && `Última resposta da equipe: ${resposta}`,
+  ];
+}
 
 /** `conferida`: ninguém resolveu na tela, a vistoria seguinte encontrou a ferramenta boa. */
 export function comoResolveu({ como, texto, por, resolvido_em }, hoje) {
   const feito = COMO_RESOLVEU[como] ?? "Estava boa na vistoria seguinte";
   return `${[feito, texto].filter(Boolean).join(": ")}. ${por}, ${quando(resolvido_em, hoje)}`;
 }
+
+// ─── Enviar para manutenção ─────────────────────────────────────────────────
+
+/** Um caminhão por vez, com o que dá para resolver nele. O que já foi num envio que não voltou não vai de novo. */
+export function paraEnviar({ ferramentas, problemas }, envios = []) {
+  const { laudo, conserto, falta } = separarFerramentas(ferramentas, envios);
+  const itens = envios.flatMap((envio) => envio.itens);
+  const foram = new Set(itens.filter((i) => i.situacao === "fora").map((i) => i.problema_id));
+  const abertos = problemas.filter((p) => !foram.has(p.id));
+  const partes = {
+    laudo,
+    conserto,
+    falta,
+    defeitos: abertos.filter((p) => !doSistema(p)),
+    datas: abertos.filter(doSistema),
+  };
+  return porCaminhao(Object.values(partes).flat()).map(({ id, nome }) => {
+    const dele = ([parte, lista]) => [parte, lista.filter((x) => x.caminhao_id === id)];
+    return { id, nome, ...Object.fromEntries(Object.entries(partes).map(dele)) };
+  });
+}
+
+/** Alguma ferramenta da vistoria ainda dá para mandar. Sem `envios`, o banco não tem a função. */
+export function daParaEnviar({ itens }, irregular, envios) {
+  if (!envios || !irregular.posso_editar) return false;
+  const { laudo, conserto } = separarFerramentas(irregular.ferramentas, envios);
+  return [...laudo, ...conserto].some((f) => itens.some((i) => i.pendencia_id === f.id));
+}
+
+/** O cartão do caminhão: quantas são em cada linha, e para onde dá para mandar (`tipo`; nulo = não se envia). */
+export function linhasParaEnviar({ laudo, conserto, falta, defeitos, datas }) {
+  const quebradas = conserto.length === 1 ? "quebrada" : "quebradas";
+  const aviso = datas.length === 1 ? "1 laudo ou data" : `${datas.length} laudos e datas`;
+  return [
+    laudo.length > 0 && {
+      tipo: "laboratorio",
+      texto: `${contadas(laudo.length)} com laudo vencido`,
+    },
+    conserto.length > 0 && {
+      tipo: "conserto",
+      texto: `${contadas(conserto.length)} ${quebradas} ou para manutenção`,
+    },
+    defeitos.length > 0 && {
+      tipo: "oficina",
+      texto: `${defeitos.length} ${defeitos.length === 1 ? "defeito" : "defeitos"} no caminhão`,
+    },
+    // com defeito, eles aparecem dentro da folha, em "Fazer também?"; sem botão, a linha diz onde se resolve
+    !defeitos.length &&
+      datas.length > 0 &&
+      (datas.some(fazNaOficina)
+        ? { tipo: "oficina", texto: aviso }
+        : { tipo: null, texto: `${aviso}. Resolve em Guias.` }),
+    falta.length > 0 && { tipo: null, texto: `${contadas(falta.length)} faltando` },
+  ].filter(Boolean);
+}
+
+/**
+ * O que a folha Enviar mostra, parte por parte: { nome, marcada, itens }. As do caminhão do botão vêm marcadas; as que
+ * vão para o mesmo lugar nos outros, embaixo e sem marcar. À oficina vai um caminhão só. `so`: a ferramenta em que a
+ * pessoa tocou; ela vem na frente das outras do caminhão, e a folha marca só ela.
+ */
+export function listasDoEnvio(tipo, caminhaoId, irregular, envios, so) {
+  const caminhoes = paraEnviar(irregular, envios);
+  const este = caminhoes.find((c) => c.id === caminhaoId);
+  const temItens = ({ itens }) => itens.length > 0;
+  if (tipo === "oficina") {
+    const { defeitos } = este;
+    const datas = este.datas.filter(fazNaOficina);
+    // sem defeito, foi por causa dos laudos e das datas que se tocou no botão
+    if (!defeitos.length) return [{ nome: null, marcada: true, itens: datas }];
+    return [
+      { nome: null, marcada: true, itens: defeitos },
+      { nome: "Fazer também?", marcada: false, itens: datas },
+    ].filter(temItens);
+  }
+  const parte = tipo === "laboratorio" ? "laudo" : "conserto";
+  // as outras continuam na ordem em que estavam
+  const naFrente = (itens) => [...itens].sort((a, b) => (b.id === so) - (a.id === so));
+  return [este, ...caminhoes.filter((c) => c !== este)]
+    .map((c) => ({ nome: c.nome, marcada: c === este, itens: naFrente(c[parte]) }))
+    .filter(temItens);
+}
+
+// ─── Chegou da manutenção ───────────────────────────────────────────────────
+
+/** Como se diz que voltou: a que é uma só; "1 boa"; "2 boas". */
+export const COMO_VOLTA = {
+  laboratorio: {
+    boas: ["Aprovada", "aprovada", "aprovadas"],
+    sem_conserto: ["Reprovada", "reprovada", "reprovadas"],
+  },
+  conserto: {
+    boas: ["Voltou boa", "boa", "boas"],
+    sem_conserto: ["Sem conserto", "sem conserto", "sem conserto"],
+  },
+};
+/** ["2 aprovadas", "1 reprovada"] */
+const contadasNaVolta = (tipo, volta) =>
+  Object.entries(COMO_VOLTA[tipo])
+    .filter(([como]) => volta[como] > 0)
+    .map(([como, palavras]) => `${volta[como]} ${palavras[volta[como] === 1 ? 1 : 2]}`);
+
+/**
+ * As linhas que a pessoa marcou, como o cam_manutencao_voltou espera. `voltas`: { id: { boas, sem_conserto, texto } }.
+ * `fora`: quantas a tela mostrava; com ele, o toque repetido não soma duas vezes.
+ */
+export const itensDaVolta = ({ itens }, voltas) =>
+  itens
+    .filter(({ fora }) => fora > 0)
+    .map(({ id, fora }) => {
+      const { boas, sem_conserto, texto } = voltas[id] ?? {};
+      const ruins = Number(sem_conserto) || 0;
+      return {
+        id,
+        fora,
+        boas: Number(boas) || 0,
+        sem_conserto: ruins,
+        texto: (ruins > 0 && texto?.trim()) || null,
+      };
+    })
+    .filter((i) => i.boas + i.sem_conserto > 0);
+
+/** Voltou tudo certo. O que a pessoa já marcou fica como ela disse. */
+export function asOutrasCertas(envio, voltas = {}) {
+  const marcadas = new Set(itensDaVolta(envio, voltas).map(({ id }) => id));
+  const fora = envio.itens.filter((i) => i.fora > 0);
+  return Object.fromEntries(
+    fora.map((i) => [i.id, marcadas.has(i.id) ? voltas[i.id] : { boas: i.fora }])
+  );
+}
+
+/** A frase do que falta para gravar a volta, ou null. `itens`: os do itensDaVolta; na oficina, só o dia. */
+export function conferirVolta(envio, { dia, itens }, hoje) {
+  if (!dia || dia < envio.saiu_em || dia > hoje)
+    return `Confira o dia em que voltou: de ${formatarDataBR(envio.saiu_em)} até hoje.`;
+  if (itens?.length === 0) return "Diga quantas voltaram.";
+  const demais = itens?.find((i) => i.boas + i.sem_conserto > i.fora);
+  if (!demais) return null;
+  return `Voltou mais do que foi: ${envio.itens.find(({ id }) => id === demais.id).nome}.`;
+}
+
+export function faltaVoltar(pecas) {
+  if (!pecas) return "";
+  return pecas === 1 ? "Falta voltar 1 peça." : `Faltam voltar ${pecas} peças.`;
+}
+
+/** O que vai acontecer, dito antes de gravar. `itens`: os do itensDaVolta. */
+export function resumoDaVolta(envio, itens) {
+  const soma = (lista, campo) => lista.reduce((total, i) => total + i[campo], 0);
+  const volta = { boas: soma(itens, "boas"), sem_conserto: soma(itens, "sem_conserto") };
+  return [
+    `${contadasNaVolta(envio.tipo, volta).join(", ")}.`,
+    volta.sem_conserto > 0 && "O que não ficou bom continua na lista, para resolver.",
+    faltaVoltar(soma(envio.itens, "fora") - volta.boas - volta.sem_conserto),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const AVISOU = { falta: "falta", quebrada: "quebrada", manutencao: "precisa de manutenção" };
+/**
+ * O que a equipe disse da ferramenta depois que ela foi, enquanto a linha está fora: { cor, texto } ou null. `depois`: a
+ * que ficou faltou, quebrou ou precisa de manutenção. `boa_em`: marcaram BOM, e ela pode já ter voltado. O banco antigo
+ * não manda nenhum dos dois.
+ */
+export function avisoDaEquipe({ situacao, depois, boa_em }, hoje) {
+  if (situacao !== "fora") return null;
+  if (depois) {
+    const { tipo, faltam, texto, por, em } = depois;
+    const oQue = faltam > 0 ? `${faltam === 1 ? "falta" : "faltam"} ${faltam}` : AVISOU[tipo];
+    const disse = [oQue, texto].filter(Boolean).join(": ");
+    const quem = [por, quando(em, hoje)].filter(Boolean).join(", ");
+    return { cor: "vermelho", texto: `A equipe avisou depois do envio: ${disse}. ${quem}` };
+  }
+  const dia = dataHoraCurtaBrasilia(boa_em).slice(0, 5);
+  if (!dia) return null;
+  return {
+    cor: "amarelo",
+    texto: `A equipe marcou BOM em ${dia}. Se já voltou, registre em Chegou.`,
+  };
+}
+
+const NA_OFICINA = {
+  voltou: "Feito",
+  resolvida: "Resolvido",
+  sem_conserto: "Não marcado como feito",
+};
+/** Como a linha voltou. Vazio: ainda está toda fora, ou o envio foi cancelado. */
+export function comoVoltou(item, tipo) {
+  if (tipo === "oficina") return NA_OFICINA[item.situacao] ?? "";
+  if (item.situacao === "cancelado") return "";
+  const { boas, sem_conserto, fora } = item;
+  const uma = item.quantidade === 1 && boas + sem_conserto === 1;
+  const partes = uma
+    ? [COMO_VOLTA[tipo][boas ? "boas" : "sem_conserto"][0]]
+    : contadasNaVolta(tipo, item);
+  if (partes.length && fora > 0) partes.push(`falta voltar ${fora}`);
+  if (item.situacao === "resolvida") partes.push("já resolvida");
+  const como = partes.length ? maiuscula(partes.join(", ")) : "";
+  return [como, item.volta_texto].filter(Boolean).join(": ");
+}
+
+/**
+ * A ferramenta que já foi e não voltou boa, uma linha por envio: "Envio 1, Laboratório Exemplo: Reprovada: Trincada".
+ * Ela continua na lista, e quem vai mandar de novo precisa saber. `envios`: os que a tela já tem.
+ */
+export const voltasRuins = (f, envios = []) =>
+  envios.flatMap((envio) =>
+    envio.itens
+      .filter((i) => i.pendencia_id === f.id && i.sem_conserto > 0)
+      .map((i) => `Envio ${envio.numero}, ${envio.fornecedor}: ${comoVoltou(i, envio.tipo)}`)
+  );

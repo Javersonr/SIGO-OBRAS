@@ -217,24 +217,48 @@ export function avisosDe(k, hoje) {
 
 // ─── As ferramentas ─────────────────────────────────────────────────────────
 
+// "na_manutencao": já estava na manutenção, e a equipe disse que ainda não voltou
+const RUINS = ["falta", "quebrada", "manutencao", "na_manutencao"];
+/** A ferramenta que veio ruim na vistoria: está na lista do gestor. */
+export const ferramentaRuim = (item) => RUINS.includes(item?.resposta);
+
 /** Os números de uma vistoria aberta, item a item. No painel, eles já vêm contados. */
 export function contarItens(itens) {
-  const n = (resposta) => itens.filter((i) => i?.resposta === resposta).length;
+  const n = (...respostas) => itens.filter((i) => respostas.includes(i?.resposta)).length;
   return {
     total: itens.length,
     faltando: n("falta"),
     quebradas: n("quebrada"),
+    manutencao: n("manutencao", "na_manutencao"),
+    na_manutencao: n("na_manutencao"),
     sem_resposta: n("sem_resposta"),
   };
 }
 
 const quantas = (n, uma, varias) => n > 0 && `${n === 1 ? uma : varias} ${n}`;
 
-/** O resultado da vistoria: "Tudo certo", ou "Faltam 2, 1 com defeito". Sem terminar, até onde foi (`detalhe`). */
-export function seloDaVistoria({ terminado, total, faltando, quebradas, sem_resposta }) {
+/**
+ * O resultado da vistoria: "Tudo certo", ou "Faltam 2, 1 com defeito, 1 para manutenção, 19 na manutenção". Sem
+ * terminar, até onde foi (`detalhe`). `manutencao` soma as que precisam e as que a equipe disse que não voltaram;
+ * `na_manutencao` são só estas, e saem com as palavras da linha "Falta resolver". O banco antigo não manda nenhum dos
+ * dois, ou manda só o primeiro.
+ */
+export function seloDaVistoria({
+  terminado,
+  total,
+  faltando,
+  quebradas,
+  manutencao = 0,
+  na_manutencao,
+  sem_resposta,
+}) {
+  const fora = na_manutencao ?? 0;
+  const precisam = manutencao - fora;
   const ruins = [
     quantas(faltando, "falta", "faltam"),
     quebradas > 0 && `${quebradas} com defeito`,
+    precisam > 0 && `${precisam} para manutenção`,
+    fora > 0 && `${fora} na manutenção`,
   ].filter(Boolean);
   if (!terminado) {
     const detalhe = [`Conferiu ${total - sem_resposta} de ${total}`, ...ruins].join(", ");
@@ -245,10 +269,12 @@ export function seloDaVistoria({ terminado, total, faltando, quebradas, sem_resp
   return { cor: "amarelo", palavra: maiuscula(ruins.join(", ")) };
 }
 
-/** Uma ferramenta: "Boa", "Com defeito" (quebrou, venceu ou outra coisa), "Faltam 3 de 20". */
+/** Uma ferramenta: "Boa", "Com defeito" (quebrou, venceu ou outra coisa), "Precisa de manutenção", "Faltam 3 de 20". */
 export function respostaDaFerramenta({ resposta, faltam, quantidade }) {
   if (resposta === "boa") return { cor: "verde", palavra: "Boa" };
   if (resposta === "quebrada") return { cor: "vermelho", palavra: "Com defeito" };
+  if (resposta === "manutencao") return { cor: "vermelho", palavra: "Precisa de manutenção" };
+  if (resposta === "na_manutencao") return { cor: "vermelho", palavra: "Ainda na manutenção" };
   if (resposta !== "falta") return { cor: "amarelo", palavra: "Sem resposta" };
   const de = quantidade > 1 ? ` de ${quantidade}` : "";
   const palavra = faltam ? `${quantas(faltam, "Falta", "Faltam")}${de}` : "Falta";

@@ -54,7 +54,7 @@ test("tabelas fechadas para a API, com RLS; função do servidor recusa usuário
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r' and c.relname like 'cam\\_%'`
   );
-  assert.equal(t.length, 33); // 25 da 0196, 5 da 0199 e 3 da 0207
+  assert.equal(t.length, 36); // 25 da 0196, 5 da 0199, 3 da 0207 e 3 da 0211
   for (const x of t)
     assert.deepEqual([x.rls, x.aberta, x.aberta_anon], [true, false, false], x.relname);
 
@@ -100,6 +100,11 @@ test("tabelas fechadas para a API, com RLS; função do servidor recusa usuário
       "cam_laudos",
       "cam_ligar",
       "cam_link_trocar",
+      "cam_manutencao_anexar",
+      "cam_manutencao_cancelar",
+      "cam_manutencao_enviar",
+      "cam_manutencao_voltou",
+      "cam_manutencoes",
       "cam_marcar_dia",
       "cam_painel",
       "cam_pode_ver_arquivos",

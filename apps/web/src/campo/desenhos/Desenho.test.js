@@ -49,6 +49,7 @@ const DAS_TELAS = [
   "instalar:pronto",
   "outra_coisa",
   "ferramenta:falta",
+  "ferramenta:manutencao",
   "ferramenta:outra",
   "ferramenta:quebrou",
   "ferramenta:venceu",

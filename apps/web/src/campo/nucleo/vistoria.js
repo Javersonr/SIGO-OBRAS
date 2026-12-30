@@ -16,6 +16,8 @@ export const novaVistoria = ({ id, de, caminhao, pessoa, agora }) => ({
   passo: null, // a ferramenta para onde a pessoa voltou
   ruim: null, // o que ela está contando da ferramenta ruim
   refazer: false,
+  voltaram: [], // as que estavam na manutenção, e a pessoa disse que voltaram
+  outras: [], // uma igual não voltou da manutenção, e a pessoa foi olhar as outras
   sem_camera: null, // está escuro duas vezes seguidas, ou a câmera não abre: para de pedir
   recado: false,
 });
@@ -66,12 +68,31 @@ export const jaAvisada = (r, ferramentaId, { caminhao, caminhoes, pessoa }) =>
         (r.de === "caminhao" || p.funcionario_id === pessoa.id)
     ) ?? null;
 
+/** São mais de uma, e uma não voltou da manutenção: o BOM e o RUIM são das outras. */
+export const olhaAsOutras = (r, f) => Boolean(r.outras?.includes(f.id));
+
+/** Quantas sobraram aqui, quando o escritório diz quantas estão fora. null: ninguém disse quantas foram. */
+export function quantasSobraram(r, f, ctx) {
+  const fora = jaAvisada(r, f.id, ctx)?.fora;
+  return fora ? Math.max(f.quantidade - fora, 0) : null;
+}
+
+/** A ferramenta só com as que sobraram: as que estão fora não entram em "Quantas faltam?". */
+export const soAsDaqui = (r, f, ctx) =>
+  olhaAsOutras(r, f) ? { ...f, quantidade: quantasSobraram(r, f, ctx) || f.quantidade } : f;
+
+/** Está na manutenção: antes da foto, a pessoa diz se ela já voltou. */
+export const naManutencao = (r, f, ctx) =>
+  !r.voltaram?.includes(f.id) &&
+  !olhaAsOutras(r, f) &&
+  jaAvisada(r, f.id, ctx)?.tipo === "manutencao";
+
 /** A foto é pedida nesta ferramenta? Quem não consegue tirar foto não fica ouvindo o pedido em cada uma. */
 export const pedeFoto = (r, f, { ferramentas }, lista) =>
   pedemFoto(r, lista, ferramentas.foto).has(f.id);
 
 const novaRuim = {
-  o_que: null, // falta, quebrou, venceu, outra
+  o_que: null, // falta, quebrou, venceu, outra, manutencao
   faltam: null,
   pagina: 0,
   contou: false, // já falou ou escreveu o que houve
@@ -84,14 +105,14 @@ const novaRuim = {
 
 export const TEXTO = { quebrou: "Quebrou", venceu: "Venceu" };
 
-/** QUEBROU e OUTRA COISA abrem a observação: a pessoa fala ou escreve o que houve. */
-export const pedeParaContar = (o_que) => ["quebrou", "outra"].includes(o_que);
+/** QUEBROU, OUTRA COISA e PRECISA DE MANUTENÇÃO abrem a observação: a pessoa fala ou escreve o que houve. */
+export const pedeParaContar = (o_que) => ["quebrou", "outra", "manutencao"].includes(o_que);
 
 /** O que ela escreveu, com "Quebrou" na frente quando foi isso. Sem escrever nada, vai só a foto. */
 export function contado(o_que, escrito) {
   const texto = escrito.trim();
   if (o_que === "quebrou") return texto ? `Quebrou: ${texto}` : TEXTO.quebrou;
-  return texto || "Não disse o que é";
+  return texto || (o_que === "manutencao" ? "Não disse o que precisa" : "Não disse o que é");
 }
 
 /** A pergunta de agora sobre a ferramenta ruim; null quando já dá para seguir. */
@@ -136,13 +157,26 @@ const guardar = (r, f, resposta, agora) => ({
 
 const comFoto = (r, f, foto) => ({ ...r, fotos: { ...r.fotos, [f.id]: foto } });
 
+/**
+ * Disse se ela voltou, e agora olha. A resposta de antes sai: quem disse SIM e BOM, mudou para NÃO e largou aqui não
+ * pode tirar a ferramenta da lista do gestor.
+ */
+function olhar(r, f, quais) {
+  const { [f.id]: _antes, ...respostas } = r.respostas;
+  return { ...r, respostas, passo: f.id, [quais]: [...(r[quais] ?? []), f.id] };
+}
+
 /** O que a pessoa contou da ferramenta ruim vira a resposta dela. */
 function fecharRuim(r, f, agora) {
   const { o_que, faltam, texto, audio, foto } = r.ruim;
   const falta = o_que === "falta";
   const resposta = falta
     ? { resposta: "falta", faltam: faltam ?? 1 }
-    : { resposta: "quebrada", ...(texto ? { texto } : {}), ...(audio ? { audio } : {}) };
+    : {
+        resposta: o_que === "manutencao" ? "manutencao" : "quebrada",
+        ...(texto ? { texto } : {}),
+        ...(audio ? { audio } : {}),
+      };
   const novo = guardar({ ...r, ruim: null, recado: falta }, f, resposta, agora);
   return foto ? comFoto(novo, f, foto) : novo;
 }
@@ -168,22 +202,34 @@ export function agirNaVistoria(r, acao, ctx) {
       ? { ...igual, registros: [registroDaVistoria({ ...r, ultima: ctx.agora }, ctx)], feito: {} }
       : igual;
   }
+  const aqui = soAsDaqui(r, f, ctx);
   if (acao.tipo === "nao_esta") {
     const novo = { ...r, refazer: false, passo: f.id, ruim: { ...novaRuim, o_que: "falta" } };
-    return com(etapaDaRuim(novo, f) ? novo : fecharRuim(novo, f, ctx.agora));
+    return com(etapaDaRuim(novo, aqui) ? novo : fecharRuim(novo, f, ctx.agora));
   }
   if (r.refazer) return com(refazerFoto(r, acao, f));
   if (r.ruim) {
-    const novo = responderRuim(r, acao, f);
-    return com(novo.ruim && !etapaDaRuim(novo, f) ? fecharRuim(novo, f, ctx.agora) : novo);
+    const novo = responderRuim(r, acao, aqui);
+    return com(novo.ruim && !etapaDaRuim(novo, aqui) ? fecharRuim(novo, f, ctx.agora) : novo);
+  }
+
+  if (naManutencao(r, f, ctx) && acao.tipo !== "voltar") {
+    if (acao.tipo === "sim") return com(olhar(r, f, "voltaram"));
+    if (acao.tipo !== "nao") return igual;
+    const sobraram = quantasSobraram(r, f, ctx) ?? f.quantidade - 1; // ninguém disse: conta uma fora
+    return com(
+      sobraram ? olhar(r, f, "outras") : guardar(r, f, { resposta: "na_manutencao" }, ctx.agora)
+    );
   }
 
   const semCamera = r.sem_camera && !r.fotos[f.id] && pedeFoto(r, f, ctx, lista);
   const foto = acao.foto ?? (semCamera ? { motivo: r.sem_camera } : null);
   const visto = foto ? comFoto(r, f, foto) : r;
   switch (acao.tipo) {
-    case "bom":
-      return com(guardar(visto, f, { resposta: "boa" }, ctx.agora));
+    case "bom": {
+      const resposta = olhaAsOutras(r, f) ? "na_manutencao" : "boa"; // uma ainda não voltou
+      return com(guardar(visto, f, { resposta }, ctx.agora));
+    }
     case "ruim":
       return com({ ...visto, passo: f.id, ruim: novaRuim });
     case "sem_foto": {
@@ -194,20 +240,24 @@ export function agirNaVistoria(r, acao, ctx) {
     }
     case "outra_foto":
       return com({ ...r, passo: f.id, refazer: true });
-    case "voltar":
+    case "voltar": {
+      const quais = ["voltaram", "outras"].find((x) => r[x]?.includes(f.id));
+      if (quais) return com({ ...r, passo: f.id, [quais]: r[quais].filter((id) => id !== f.id) });
       return indice ? com({ ...r, passo: lista[indice - 1].id }) : { ...igual, sair: true };
+    }
     default:
       return igual;
   }
 }
 
-/** { total, faltando: [...], quebradas: [...] }: a ferramenta com a resposta dela. */
+/** { total, faltando: [...], quebradas: [...], manutencao: [...] }: a ferramenta com a resposta dela. */
 export function resumoDaVistoria(r, ctx) {
   const lista = ferramentasDa(r.de, ctx).map((f) => ({ ...f, ...r.respostas[f.id] }));
   return {
     total: lista.length,
     faltando: lista.filter((f) => f.resposta === "falta"),
     quebradas: lista.filter((f) => f.resposta === "quebrada"),
+    manutencao: lista.filter((f) => ["manutencao", "na_manutencao"].includes(f.resposta)),
   };
 }
 

@@ -1,22 +1,24 @@
-// Irregular: o gestor decide. O que espera por ele vem primeiro; quem não decide vê tudo.
+// Irregular: no alto, mandar para manutenção e o que está fora; depois, o que o gestor decide. Quem não decide vê tudo.
 import React, { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { Textarea } from "@/components/ui/textarea";
 import { decidirEnvio, resolverFerramenta } from "@/lib/caminhoes/dados";
 import {
-  COMO_RESOLVEU,
   comoEsta,
   comoResolveu,
   descreverSeparado,
   gruposDe,
   linhasDaFerramenta,
   marcasDe,
+  opcoesDaFerramenta,
+  oQueDisse,
   porCaminhao,
   porQueSeparado,
   quemDecide,
   resumoDaFerramenta,
   seloDe,
+  voltasRuins,
 } from "@/lib/caminhoes/decisao";
+import { separarFerramentas } from "@/lib/caminhoes/manutencao";
 import {
   nomeDaFoto,
   quando,
@@ -25,26 +27,17 @@ import {
 } from "@/lib/caminhoes/semaforo";
 import { cn } from "@/lib/utils";
 import ChecklistDetalhe from "./ChecklistDetalhe";
-import {
-  Arquivos,
-  BotaoGrande,
-  ComOAlmoxarife,
-  Faixa,
-  Folha,
-  Gravar,
-  Opcao,
-  Selo,
-  useAcao,
-  Vazio,
-} from "./comum";
+import { Arquivos, BotaoGrande, ComOAlmoxarife, Faixa, Selo, useAcao, Vazio } from "./comum";
+import Enviar, { Dobra } from "./Enviar";
+import Manutencao, { BotaoQuePergunta, Encerrados } from "./Manutencao";
 import Problema from "./Problema";
 import { FotosDaFerramenta } from "./VistoriaDetalhe";
 
-const Grupo = ({ titulo, itens, total = itens.length, children }) =>
+const Grupo = ({ titulo, itens, children }) =>
   itens.length > 0 && (
     <section className="space-y-2">
       <h2 className="text-lg font-semibold">
-        {titulo} <span className="font-normal text-slate-600">({total})</span>
+        {titulo} <span className="font-normal text-slate-600">({itens.length})</span>
       </h2>
       <ul className="space-y-2">{itens.map(children)}</ul>
     </section>
@@ -107,98 +100,49 @@ const Cartao = ({ titulo, selo, detalhe, fotos, children }) => (
 );
 
 /**
- * A pergunta que vem antes de gravar. `opcoes`: as respostas para tocar, e aí o texto não é obrigatório.
- * `resumo(opcao)` diz o que vai acontecer; `gravar(texto, opcao)` grava.
+ * `parte`: laudo, conserto ou falta, o grupo em que ela está. `enviar()`: abre a folha Enviar só com ela marcada. Sem
+ * ele o botão não aparece: a que falta não vai. `envios`: para dizer se ela já foi e voltou reprovada.
  */
-export function Pergunta({
-  titulo,
-  detalhe,
-  opcoes,
-  pergunta,
-  resumo,
-  rotulo,
-  gravar,
-  recarregar,
-  aoFechar,
-}) {
-  const [opcao, setOpcao] = useState(null);
-  const [texto, setTexto] = useState("");
-  const { fazer, ocupado, erro } = useAcao();
-  const falta = opcoes
-    ? !opcao && "Escolha como foi resolvido."
-    : !texto.trim() && "Escreva o motivo.";
-  const salvar = async () => {
-    const deu = await fazer(async () => {
-      await gravar(texto.trim() || null, opcao);
-      await recarregar();
-    });
-    if (deu) aoFechar();
-  };
-  return (
-    <Folha titulo={titulo} detalhe={detalhe} voltar={aoFechar}>
-      {opcoes && (
-        <div className="grid grid-cols-2 gap-2">
-          {Object.entries(opcoes).map(([chave, nome]) => (
-            <Opcao key={chave} marcada={opcao === chave} onClick={() => setOpcao(chave)}>
-              {nome}
-            </Opcao>
-          ))}
-        </div>
-      )}
-      <label className="block space-y-2">
-        <span className="text-lg font-semibold">{pergunta}</span>
-        <Textarea
-          className="text-base"
-          rows={3}
-          maxLength={500}
-          value={texto}
-          onChange={(e) => setTexto(e.target.value)}
-        />
-      </label>
-      <Gravar falta={falta} resumo={resumo(opcao)} erro={erro} ocupado={ocupado} onClick={salvar}>
-        {rotulo}
-      </Gravar>
-    </Folha>
-  );
-}
-
-/** O botão que abre a Pergunta. */
-function BotaoQuePergunta({ variant, ...pergunta }) {
-  const [aberta, setAberta] = useState(false);
-  return (
-    <>
-      <BotaoGrande
-        variant={variant}
-        className="flex-1 md:flex-none"
-        onClick={() => setAberta(true)}
-      >
-        {pergunta.rotulo}
-      </BotaoGrande>
-      {aberta && <Pergunta {...pergunta} aoFechar={() => setAberta(false)} />}
-    </>
-  );
-}
-
-function Ferramenta({ f, hoje, edita, recarregar }) {
-  const { cor, palavra } = respostaDaFerramenta({ resposta: f.tipo, faltam: f.faltam });
+function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
+  // o selo diz o que a parte diz: "Com defeito" na de laudo vencido parecia ferramenta quebrada
+  const { cor, palavra } =
+    parte === "laudo"
+      ? { cor: "vermelho", palavra: "Laudo vencido" }
+      : respostaDaFerramenta({ resposta: parte === "falta" ? "falta" : f.tipo, faltam: f.faltam });
   return (
     <Cartao
       titulo={f.ferramenta}
-      selo={<Selo cor={cor}>{palavra}</Selo>}
-      detalhe={[f.texto, ...linhasDaFerramenta(f, hoje)]}
+      selo={
+        <>
+          <Selo cor={cor}>{palavra}</Selo>
+          {voltasRuins(f, envios).map((volta) => (
+            <p key={volta} className="break-words font-medium text-amber-800">
+              {volta}
+            </p>
+          ))}
+        </>
+      }
+      detalhe={[oQueDisse(f), ...linhasDaFerramenta(f, hoje)]}
       fotos={<FotosDaFerramenta arquivos={f.arquivos} foto_ref={f.foto_ref} />}
     >
       {edita && (
         <BotaoQuePergunta
+          // onde dá para enviar, o botão escuro é o de enviar: é o que mais se procura
+          variant={enviar ? "outline" : undefined}
           rotulo="Resolver"
           titulo="Como foi resolvido?"
           detalhe={`${f.caminhao}: ${f.ferramenta}`}
-          opcoes={COMO_RESOLVEU}
+          opcoes={opcoesDaFerramenta(f)}
           pergunta="Quer anotar alguma coisa?"
           resumo={resumoDaFerramenta}
           gravar={(texto, como) => resolverFerramenta(f.id, como, texto)}
           recarregar={recarregar}
         />
+      )}
+      {enviar && (
+        <BotaoGrande className="flex-1 md:flex-none" onClick={enviar}>
+          Enviar para manutenção
+        </BotaoGrande>
       )}
     </Cartao>
   );
@@ -272,19 +216,41 @@ const Resolvidas = ({ ferramentas, hoje }) =>
     </section>
   );
 
-export default function Irregular({ painel, irregular, recarregar, irPara }) {
+/** As ferramentas pelo que se faz com elas: laboratório, conserto, ou achar e comprar. */
+const FERRAMENTAS = {
+  laudo: "Ferramentas com laudo vencido",
+  conserto: "Ferramentas quebradas ou para manutenção",
+  falta: "Ferramentas que faltam",
+};
+/** Para onde vai a ferramenta de cada parte, pelo botão dela. A que falta não vai. */
+const ENVIO = { laudo: "laboratorio", conserto: "conserto" };
+
+/** `envios`: os do cam_manutencoes. Sem eles, o banco ainda não tem a função, e a tela não oferece enviar. */
+export default function Irregular({ painel, irregular, envios, empresa, recarregar, irPara }) {
   const [aberto, setAberto] = useState(null);
   const [checklist, setChecklist] = useState(null);
+  // { tipo, caminhao, so }: a folha Enviar. Abre daqui, e não do cartão, que some quando a lista muda
+  const [enviando, setEnviando] = useState(null);
   const { hoje, problemas, ferramentas, trocados, separados, resolvidos } = irregular;
   const { decidir, documentos, telefone, conserto, programadas } = gruposDe(problemas);
+  const partes = separarFerramentas(ferramentas, envios);
+  const manutencao = { painel, irregular, envios, empresa, recarregar };
+  const edita = irregular.posso_editar;
 
   const problema = (p) => <CartaoDoProblema key={p.id} p={p} hoje={hoje} abrir={setAberto} />;
-  const nada = ![problemas, ferramentas, trocados, separados].some((lista) => lista.length);
+  /** O botão de cada ferramenta: a mesma folha do cartão do caminhão, só com ela marcada. */
+  const enviarSo = (parte, caminhao, f) =>
+    envios && edita && ENVIO[parte]
+      ? () => setEnviando({ tipo: ENVIO[parte], caminhao, so: f.id })
+      : null;
+  const fora = envios?.filter((envio) => envio.aberto) ?? [];
+  const nada = ![problemas, ferramentas, trocados, separados, fora].some((lista) => lista.length);
 
   return (
     <div className="space-y-6">
       <Faixa>{quemDecide(irregular)}</Faixa>
       {nada && <Vazio>Nada para decidir. Está tudo em dia.</Vazio>}
+      {envios && <Manutencao {...manutencao} enviar={setEnviando} irPara={irPara} />}
       <Grupo titulo="Para decidir" itens={decidir}>
         {problema}
       </Grupo>
@@ -300,28 +266,32 @@ export default function Irregular({ painel, irregular, recarregar, irPara }) {
       <Grupo titulo="Programadas" itens={programadas}>
         {problema}
       </Grupo>
-      <Grupo
-        titulo="Ferramentas que faltam ou estão com defeito"
-        itens={porCaminhao(ferramentas)}
-        total={ferramentas.length}
-      >
-        {(c) => (
-          <li key={c.id} className="space-y-2">
-            <h3 className="font-semibold">{c.nome}</h3>
-            <ul className="space-y-2">
-              {c.itens.map((f) => (
-                <Ferramenta
-                  key={f.id}
-                  f={f}
-                  hoje={hoje}
-                  edita={irregular.posso_editar}
-                  recarregar={recarregar}
-                />
+      {Object.entries(FERRAMENTAS).map(
+        ([parte, titulo]) =>
+          partes[parte].length > 0 && (
+            <Dobra key={parte} titulo={titulo} total={partes[parte].length}>
+              {porCaminhao(partes[parte]).map(({ id, nome, itens }) => (
+                <section key={id} className="space-y-2">
+                  <h3 className="font-semibold">{nome}</h3>
+                  <ul className="space-y-2">
+                    {itens.map((f) => (
+                      <Ferramenta
+                        key={f.id}
+                        f={f}
+                        parte={parte}
+                        hoje={hoje}
+                        edita={edita}
+                        envios={envios}
+                        enviar={enviarSo(parte, { id, nome }, f)}
+                        recarregar={recarregar}
+                      />
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
-          </li>
-        )}
-      </Grupo>
+            </Dobra>
+          )
+      )}
       <Grupo titulo="Trocado na hora" itens={trocados}>
         {(t) => (
           <Cartao
@@ -352,6 +322,8 @@ export default function Irregular({ painel, irregular, recarregar, irPara }) {
         {problema}
       </Grupo>
       <Resolvidas ferramentas={irregular.ferramentas_resolvidas} hoje={hoje} />
+      {envios && <Encerrados {...manutencao} />}
+      {enviando && <Enviar {...enviando} {...manutencao} aoFechar={() => setEnviando(null)} />}
       {aberto && (
         <Problema
           aberto={aberto}

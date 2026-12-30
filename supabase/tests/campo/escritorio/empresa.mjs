@@ -1,7 +1,9 @@
 // A empresa de mentira do servidor.mjs: três caminhões, a equipe, os laudos e as datas de cada um, e o guia que já foi feito
-// neste mês. Tudo inventado. Entra pelas mesmas funções que as telas e o celular chamam.
+// neste mês; as ferramentas, com o que foi e o que voltou da manutenção. Tudo inventado. Entra pelas mesmas funções que as
+// telas e o celular chamam.
 //   Caminhão 1: completo; o munck passou da idade, a escada vence em 20 dias e o guia do mês está por fazer
-//   Caminhão 2: sem munck, com o guia feito; dos dois Não Conformes, um já foi consertado
+//   Caminhão 2: sem munck, com o guia feito; dos dois Não Conformes, um já foi consertado. A revisão e o óleo venceram, e
+//     a vistoria das ferramentas achou muita coisa
 //   Caminhão 3: licenciamento vencido, parado pelo Sistema
 import { jsPDF } from "jspdf";
 import {
@@ -13,15 +15,18 @@ import {
   enviar,
   equipar,
   equipe,
+  ferramentas,
   guia,
   haDias,
   noPassado,
   novoId,
+  problema,
   problemaDoGuia,
   rpc,
   sha,
   srv,
   todos,
+  vistoria,
 } from "../banco.mjs";
 
 export const EMPRESA = "Vale Claro Energia";
@@ -172,14 +177,15 @@ async function laudosEDatas(db, c, guardar) {
     horimetro: 2980,
     proximo_horimetro: 3480,
   });
-  for (const [id, ha, km, vencimento] of [
-    [c.c1, 60, 45000, dia(200)],
-    [c.c2, 41, 88420, dia(140)],
-    [c.c3, 73, 132750, dia(-12)],
+  for (const [id, ha, km, vencimento, faltam] of [
+    [c.c1, 60, 45000, dia(200), 6000],
+    [c.c2, 190, 88420, dia(140), -420], // a revisão e o óleo já passaram
+    [c.c3, 73, 132750, dia(-12), 6000],
   ]) {
-    const antes = { dia: dia(-ha), validade: dia(180 - ha), km: km - 4000, proximo_km: km + 6000 };
+    const proximo_km = km + faltam;
+    const antes = { dia: dia(-ha), validade: dia(180 - ha), km: km - 4000, proximo_km };
     await documento(db, c.sst, id, "revisao_veiculo", antes);
-    const etiqueta = foto(`Próxima troca: ${(km + 6000).toLocaleString("pt-BR")} km`);
+    const etiqueta = foto(`Próxima troca: ${proximo_km.toLocaleString("pt-BR")} km`);
     await documento(db, c.sst, id, "oleo_filtros", {
       ...antes,
       validade: null,
@@ -187,6 +193,209 @@ async function laudosEDatas(db, c, guardar) {
     });
     await documento(db, c.sst, id, "licenciamento", { dia: dia(-300), validade: vencimento });
   }
+}
+
+// ─── As ferramentas e a manutenção ──────────────────────────────────────────
+
+/** Do cadastro do site: [razão social, fantasia, telefone, CNPJ]. As chaves entram em `c`; o `fechado` não está ativo. */
+const FORNECEDORES = {
+  laboratorio: ["Vale Ensaios Ltda", "Laboratório Vale", "(31) 90000-0011", "11.111.111/0001-11"],
+  afiacao: ["Afiação do Centro", null, "(31) 3000-0012", null],
+  oficina: ["Mecânica Boa Estrada Ltda", "Oficina Boa Estrada", "(31) 90000-0013", null],
+  ferragens: ["Ferragens Horizonte Ltda", null, null, "33.333.333/0001-33"],
+  posto: ["Posto Planalto Ltda", "Posto Planalto", "(31) 3000-0014", null],
+  fechado: ["Laboratório Antigo Ltda", null, null, null],
+};
+async function fornecedores(db, c) {
+  for (const [chave, dados] of Object.entries(FORNECEDORES)) {
+    c[chave] = novoId();
+    await db.query(
+      `insert into public.fornecedor (id, empresa_id, ativo, nome_razao, nome_fantasia, telefone, cnpj)
+       values ($1, $2, $3, $4, $5, $6, $7)`,
+      [c[chave], c.e1, chave !== "fechado", ...dados]
+    );
+  }
+}
+
+const VENCEU = { resposta: "quebrada", texto: "Venceu" };
+const FALTA = { resposta: "falta", faltam: 1 };
+/**
+ * As que só o Caminhão 2 tem: [nome, quantas, o que a vistoria de hoje achou, o nome no cadastro antigo, os números de lá].
+ * Cada número é uma peça daquele cadastro; "Laudo ..." é a que só tem o número do laudo.
+ */
+const SO_DO_2 = [
+  ["Alicate amperímetro", 1, VENCEU, "VOLT-AMPERÍMETRO DIGITAL", ["VA-2071"]],
+  ["Alicate hidráulico", 1, VENCEU, "ALICATE DE COMPRESSÃO HIDRÁULICO 12 T", ["AH-0093"]],
+  ["Aterramento de baixa tensão", 1, VENCEU],
+  [
+    "Aterramento trifásico",
+    1,
+    VENCEU,
+    "CONJUNTO DE ATERRAMENTO TEMPORÁRIO PARA MÉDIA TENSÃO TRIFÁSICO",
+    ["AT-417"],
+  ],
+  ["Catraca grande (1500)", 2, VENCEU, "CATRACA PARA 1500 KG", ["CT-15", "CT-16"]],
+  ["Cinta de 2 metros", 4, VENCEU, "ESTROPO CINTA TUBULAR 2 M", ["Laudo 2231/25"]],
+  ["Corda da linha de vida", 1, VENCEU, "LINHA DE VIDA 30 M", ["LV-08"]],
+  ["Detector de tensão", 1, VENCEU, "DETECTOR DE MT", ["DT-5530"]],
+  ["Garra de cabo grosso", 2, VENCEU],
+  ["Içador de poste", 1, VENCEU, "DISPOSITIVO PARA IÇAMENTO DE POSTE", ["IP-77"]],
+  [
+    "Lençol isolante",
+    4,
+    VENCEU,
+    "LENÇOL DE BORRACHA ISOLANTE",
+    ["LI-1", "LI-2", "LI-3", "LI-4", "LI-5", "LI-6"],
+  ],
+  ["Loadbuster", 1, VENCEU, "DISPOSITIVO DE ABERTURA EM CARGA", ["LB-3301"]],
+  ["Luva isolante de alta tensão", 2, VENCEU, "LUVA ISOLANTE 17 KV", ["LA-118", "LA-119"]],
+  [
+    "Luva isolante de baixa tensão",
+    4,
+    VENCEU,
+    "LUVA ISOLANTE 0,5 KV",
+    ["LB-201", "LB-202", "LB-203", "LB-204"],
+  ],
+  ["Manga isolante", 2, VENCEU, "MANGA ISOLANTE CLASSE 2", ["MI-31", "MI-32"]],
+  ["Moitão", 1, VENCEU, "MOITÃO DE 3 GORNES", ["MO-5"]],
+  ["Sequencímetro", 1, VENCEU],
+  ["Terrômetro", 1, VENCEU, "MEDIDOR DE RESISTÊNCIA DE TERRA", ["TR-640"]],
+  ["Vara de manobra", 1, VENCEU, "BASTÃO DE MANOBRA COM CABEÇOTE", ["VM-0412"]],
+  ["Vara telescópica", 1, VENCEU, "BASTÃO DE MANOBRA OU VARA TELESCÓPICA", ["VT-0088"]],
+  ["Carretilha dupla ação", 2, { resposta: "manutencao", texto: "Roldana trincada" }],
+  ["Serra de galho", 1, { resposta: "quebrada", texto: "Quebrou" }], // o botão QUEBROU do celular
+  ["Serrote de poda", 1, { resposta: "quebrada", texto: "Cabo trincado" }],
+  ["Dinamômetro grande", 1, "boa", "DINAMÔMETRO (750 KGF)", ["DN-21"]],
+  ["Enxada", 1, FALTA],
+  ["Foice", 1, FALTA],
+  ["Garrafa térmica", 2, FALTA],
+  ["Lanterna", 2, { resposta: "falta", faltam: 2 }],
+  ["Lima", 1, FALTA],
+  ["Marreta", 1, FALTA],
+  ["Picareta", 1, FALTA],
+  ["Trado", 1, "boa"],
+  ["Vassoura", 1, "boa"],
+];
+
+/**
+ * A lista de ferramentas, o que a vistoria achou, um envio que já voltou e outro que ainda está fora. Devolve as peças do
+ * cadastro antigo, que é do site e não existe neste banco.
+ */
+export async function ferramentasEEnvios(db, c, guardar) {
+  const so2 = { [c.c1]: 0, [c.c3]: 0 };
+  const ids = await ferramentas(
+    db,
+    c,
+    SO_DO_2.map(([nome, quantidade]) => ({
+      nome,
+      caminhao: true,
+      eletricista: false,
+      quantidade,
+      por_caminhao: so2,
+    }))
+  );
+  const conferir = async (caminhao, doNome, extra) => {
+    const respostas = Object.entries(doNome).map(([nome, r]) => [ids[nome], r]);
+    const { registros } = await enviar(
+      db,
+      c.cel,
+      vistoria(caminhao, Object.fromEntries(respostas), extra)
+    );
+    if (!registros[0].ok || registros[0].separado)
+      throw new Error(`a vistoria não entrou: ${registros[0].erro}`);
+  };
+  const irregulares = async () => (await rpc(db, c.sst, "cam_irregular", [c.e1])).ferramentas;
+  const mandar = async (dados, series) => {
+    const abertas = await irregulares();
+    const itens = Object.entries(series).map(([nome, serie]) => {
+      const { id, quantidade, texto } = abertas.find((f) => f.ferramenta === nome);
+      return {
+        pendencia_id: id,
+        nome,
+        quantidade,
+        motivo: texto === "Venceu" ? "Laudo vencido" : texto,
+        serie,
+      };
+    });
+    return rpc(db, c.sst, "cam_manutencao_enviar", [c.e1, { id: novoId(), ...dados, itens }]);
+  };
+
+  // há duas semanas: as que foram e já voltaram, e as que ainda estão fora
+  await conferir(
+    c.c2,
+    {
+      "Serrote de poda": { resposta: "quebrada", texto: "Cabo solto" },
+      "Dinamômetro grande": { resposta: "manutencao", texto: "Não marca o peso" },
+      "Detector de tensão": VENCEU,
+    },
+    { inicio: haDias(16) }
+  );
+  await conferir(
+    c.c3,
+    { Cones: "boa", "Escada de extensão": VENCEU, "Cinto paraquedista": VENCEU },
+    { inicio: haDias(16, 8) }
+  );
+
+  const voltou = await mandar(
+    { tipo: "conserto", fornecedor_id: c.afiacao, saiu_em: dia(-15), volta_prevista: dia(-8) },
+    { "Serrote de poda": "", "Dinamômetro grande": "DN-21" }
+  );
+  const [serrote, dinamometro] = voltou.itens;
+  await rpc(db, c.sst, "cam_manutencao_voltou", [
+    voltou.id,
+    {
+      dia: dia(-7),
+      itens: [
+        { id: serrote.id, fora: 1, sem_conserto: 1, texto: "Cabo trincado, não tem peça" },
+        { id: dinamometro.id, fora: 1, boas: 1 },
+      ],
+    },
+  ]);
+  const nota = laudo("Nota de serviço", [
+    "Afiação do Centro",
+    "Dinamômetro grande: calibrado.",
+    "Serrote de poda: sem conserto.",
+  ]);
+  await rpc(db, c.sst, "cam_manutencao_anexar", [
+    voltou.id,
+    guardar(`laudos/${c.e1}/${novoId()}-nota.pdf`, nota, "application/pdf"),
+    "Nota do serviço.pdf",
+  ]);
+  await mandar(
+    {
+      tipo: "laboratorio",
+      fornecedor_id: c.laboratorio,
+      saiu_em: dia(-12),
+      volta_prevista: dia(3),
+    },
+    { "Detector de tensão": "DT-5530", "Cinto paraquedista": "CP-04, CP-05" }
+  );
+
+  // hoje: a primeira vistoria inteira do Caminhão 2, e dois defeitos no checklist
+  const deHoje = Object.fromEntries(SO_DO_2.map(([nome, , achou]) => [nome, achou]));
+  await conferir(c.c2, {
+    ...deHoje,
+    "Detector de tensão": "na_manutencao",
+    Cones: { resposta: "falta", faltam: 6 },
+    "Cinto paraquedista": "boa",
+  });
+  await enviar(db, c.cel, [
+    problema(c.c2, "pneus_tras_motorista", { texto: "Um pneu está careca" }),
+    problema(c.c2, "luz_freio_setas", { texto: "A seta da direita não acende" }),
+  ]);
+
+  return SO_DO_2.flatMap(([, , , descricao, numeros = []]) =>
+    numeros.map((numero) => ({
+      id: novoId(),
+      descricao,
+      localizacao: "Caminhão BBB2B22",
+      quantidade_estoque: 1,
+      data_vencimento_laudo: dia(-20),
+      ...(numero.startsWith("Laudo ")
+        ? { numero_laudo: numero.slice(6), quantidade_estoque: 4 }
+        : { numero_serie: numero }),
+    }))
+  );
 }
 
 /** O guia do Caminhão 2: João respondeu, com o técnico ao lado, uma semana antes ou no começo do mês. */
@@ -282,6 +491,7 @@ export async function empresaDeMentira(db, guardar) {
   await laudosEDatas(db, c, daEmpresa);
   await rpc(db, c.sst, "cam_guias_ligar", [c.e1, true]);
   await guiaFeito(db, c, daEmpresa);
+  await fornecedores(db, c);
   daEmpresa("inspecoes", "cones.jpg", foto("Cones"), "image/svg+xml"); // a foto que ferramentas() cadastra
   return c;
 }

@@ -1,13 +1,19 @@
 // A única porta da aba Caminhões para o banco: as funções cam_ das migrações 0196 e 0199. Nenhuma tabela cam_ é lida
 // direto.
 import { supabase } from "@/api/sigoClient";
+import { sigo } from "@/api/sigoClient"; // só para os dois cadastros que não são das cam_
+import { lugarComPlaca } from "@/lib/ferramental-peca";
+
+/** O erro que a pessoa vê: sem internet, o do navegador não diz nada. */
+const traduzir = (erro) =>
+  /fetch|network|load failed/i.test(erro.message)
+    ? new Error("Sem internet. Confira e tente de novo.")
+    : erro;
 
 async function rpc(nome, args) {
   if (!supabase) throw new Error("Sem conexão com o servidor.");
   const { data, error } = await supabase.rpc(nome, args);
-  if (error && /fetch|network|load failed/i.test(error.message))
-    throw new Error("Sem internet. Confira e tente de novo.");
-  if (error) throw error;
+  if (error) throw traduzir(error);
   return data;
 }
 
@@ -34,9 +40,51 @@ export const registrarConserto = (problemaId, dados) =>
 /** Registro separado: `vale` true grava, false arquiva. */
 export const decidirEnvio = (envioId, vale, motivo = null) =>
   rpc("cam_envio_decidir", { p_envio_id: envioId, p_vale: vale, p_motivo: motivo });
-/** A ferramenta que faltava ou estava quebrada. `como`: chegou_outra, consertou, apareceu ou nao_precisa. */
+/**
+ * A ferramenta que faltava, estava com defeito ou precisava de manutenção. `como`: chegou_outra, consertou, apareceu ou
+ * nao_precisa.
+ */
 export const resolverFerramenta = (pendenciaId, como, texto = null) =>
   rpc("cam_ferramenta_resolver", { p_pendencia_id: pendenciaId, p_como: como, p_texto: texto });
+
+// Enviar para manutenção: as funções cam_manutencao da migração 0211 (o "precisa de manutenção" da vistoria é da 0210).
+// De fora das cam_ vêm só dois cadastros, o dos fornecedores e o do Ferramental.
+
+/** Os envios para o laboratório, o conserto e a oficina: { hoje, posso_editar, envios }, os abertos primeiro. */
+export const lerManutencoes = (empresaId) => rpc("cam_manutencoes", { p_empresa_id: empresaId });
+/**
+ * `dados`: { id, tipo, caminhao_id, fornecedor_id | fornecedor_novo, saiu_em, volta_prevista, observacao, itens }. O
+ * `id` vem da tela: mandar de novo o mesmo não cria outro. Devolve o envio gravado.
+ */
+export const enviarParaManutencao = (empresaId, dados) =>
+  rpc("cam_manutencao_enviar", { p_empresa_id: empresaId, p_dados: dados });
+/**
+ * `dados`: { dia, itens: [{ id, boas, sem_conserto, texto, fora }], encerrar }. Os números somam ao que já tinha
+ * voltado; `fora` é quantas a tela mostrava na linha: se já mudou, o banco recusa em vez de somar duas vezes.
+ * `encerrar` é só da oficina: o caminhão voltou. Devolve o envio já mudado.
+ */
+export const voltouDaManutencao = (manutencaoId, dados) =>
+  rpc("cam_manutencao_voltou", { p_manutencao_id: manutencaoId, p_dados: dados });
+export const cancelarManutencao = (manutencaoId, motivo) =>
+  rpc("cam_manutencao_cancelar", { p_manutencao_id: manutencaoId, p_motivo: motivo });
+/** O laudo novo, a nota ou a lista assinada. `ref`: o do arquivo já guardado em laudos/<empresa>/. */
+export const anexarNaManutencao = (manutencaoId, ref, nome) =>
+  rpc("cam_manutencao_anexar", { p_manutencao_id: manutencaoId, p_ref: ref, p_nome: nome });
+
+/** Sem limite, o SDK busca todas as páginas e deixa de fora o que foi apagado. */
+const lerTodos = (entidade, empresaId) =>
+  sigo.entities[entidade].filter({ empresa_id: empresaId }).catch((erro) => {
+    throw traduzir(erro);
+  });
+/** Os fornecedores ativos, em ordem de nome. `nome`: o fantasia, que é o que se conhece; senão, a razão social. */
+export const lerFornecedores = async (empresaId) =>
+  (await lerTodos("Fornecedor", empresaId))
+    .filter((f) => f.ativo !== false)
+    .map((f) => ({ ...f, nome: f.nome_fantasia?.trim() || f.nome_razao }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+/** As peças do Ferramental que estão em caminhão, com o número de série e a validade do laudo. */
+export const lerPecasDoCadastro = async (empresaId) =>
+  (await lerTodos("Ferramenta", empresaId)).filter((p) => lugarComPlaca(p.localizacao));
 
 export const lerCadastro = (empresaId) => rpc("cam_cadastro", { p_empresa_id: empresaId });
 /** Troca a ficha inteira: o que não for mandado vira falso. */
