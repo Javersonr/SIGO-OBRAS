@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { criarCalma, criarPilha } from "./voltar";
+import { criarCalma, criarDedo, criarPilha } from "./voltar";
 
 /** Um histórico de mentira, com a página do roteador no começo. */
 function navegador() {
@@ -131,5 +131,56 @@ describe("quem toca duas vezes", () => {
     expect([calma.passou(), calma.podeGravar()]).toEqual([true, false]);
     agora += 400;
     expect(calma.podeGravar()).toBe(true);
+  });
+
+  describe("e a tela muda debaixo do dedo", () => {
+    const botao = () => {
+      const b = { closest: () => b, contains: (outro) => outro === b };
+      return b;
+    };
+    /** Toca em `alvo`, `ms` depois do toque anterior. `ali`: o que está agora no lugar do primeiro toque. */
+    const comecar = () => {
+      const dedo = criarDedo();
+      let quando = 1000;
+      const tocar = (alvo, ms, { ali = alvo, x = 180, detail = 1 } = {}) => {
+        quando += ms;
+        alvo.ownerDocument = { elementFromPoint: () => ali };
+        return dedo.vale({ target: alvo, clientX: x, clientY: 560, timeStamp: quando, detail });
+      };
+      return Object.assign(tocar, dedo);
+    };
+
+    it("o que foi tocado saiu dali: o toque seguinte não vale para o que apareceu no lugar", () => {
+      const tocar = comecar();
+      const [certas, aprovada] = [botao(), botao()];
+      expect(tocar(certas, 0)).toBe(true);
+      expect(tocar(aprovada, 180, { x: 190 })).toBe(false);
+      expect(tocar(aprovada, 600)).toBe(false);
+      // um segundo depois do primeiro já deu para ler, mesmo para quem não parou de tocar
+      expect(tocar(aprovada, 400)).toBe(true);
+    });
+
+    it("a pessoa rolou a lista: foi ela que trouxe o que está ali, e vale na hora", () => {
+      const tocar = comecar();
+      expect(tocar(botao(), 0)).toBe(true);
+      tocar.rolou();
+      expect(tocar(botao(), 400)).toBe(true);
+      expect(tocar(botao(), 400)).toBe(false); // esta não: a lista andou sozinha
+    });
+
+    it("o mesmo botão, o do lado e outro lugar da tela valem na hora", () => {
+      const tocar = comecar();
+      const [mais, doLado, longe] = [botao(), botao(), botao()];
+      expect(tocar(mais, 0)).toBe(true);
+      expect(tocar(mais, 100)).toBe(true);
+      expect(tocar(doLado, 100, { x: 200, ali: mais })).toBe(true);
+      expect(tocar(longe, 100, { x: 20, ali: botao() })).toBe(true);
+    });
+
+    it("pelo teclado não há dedo: vale sempre", () => {
+      const tocar = comecar();
+      expect(tocar(botao(), 0)).toBe(true);
+      expect(tocar(botao(), 50, { detail: 0 })).toBe(true);
+    });
   });
 });

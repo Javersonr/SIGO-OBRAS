@@ -482,13 +482,16 @@ export function oQueDisse(f) {
   return tipo === "manutencao" && !falou ? "A equipe disse que ainda não voltou." : texto;
 }
 
+/** O dono, na ferramenta que não é do caminhão: o nome dela se repete de um eletricista para outro. */
+export const deQuem = ({ quem }) => quem && `É do eletricista ${quem}`;
+
 /**
  * Há quanto tempo, de quem é, e quem avisou. A última resposta fica em outra linha: pode ser de outra pessoa, que só
  * disse que ela não voltou, ou que avisou de uma coisa já arrumada.
  */
 export const linhasDaFerramenta = ({ dias, quem, por, visto_em }, hoje) => [
   ["Desde hoje", "Desde ontem"][dias] ?? `Há ${dias} dias`,
-  quem && `É do eletricista ${quem}`,
+  deQuem({ quem }),
   `Quem avisou: ${por}`,
   `Último aviso da equipe: ${quando(visto_em, hoje)}`,
 ];
@@ -620,16 +623,20 @@ export const itensDaVolta = ({ itens }, voltas) =>
     })
     .filter((i) => i.boas + i.sem_conserto > 0);
 
+/** A pessoa já marcou ou escreveu alguma coisa. Zero escrito também é resposta: quem diz 0 aprovadas não aprovou nenhuma. */
+export const marcouAlgo = (voltas) =>
+  Object.values(voltas).some(({ boas, sem_conserto }) => Boolean(boas || sem_conserto));
+
 /**
  * Voltou tudo certo. O que a pessoa já marcou fica como ela disse; de várias iguais, se ela só disse quantas não ficaram
  * boas, as outras da mesma linha também voltaram certas.
  */
 export function asOutrasCertas(envio, voltas = {}) {
-  const marcadas = new Map(itensDaVolta(envio, voltas).map((i) => [i.id, i]));
   const certa = ({ id, fora }) => {
-    const { boas = 0, sem_conserto = 0 } = marcadas.get(id) ?? {};
-    const respondida = boas > 0 || sem_conserto >= fora;
-    return respondida ? voltas[id] : { ...voltas[id], boas: fora - sem_conserto };
+    const volta = voltas[id];
+    const ruins = Number(volta?.sem_conserto) || 0;
+    const respondida = volta?.boas || ruins >= fora;
+    return respondida ? volta : { ...volta, boas: fora - ruins };
   };
   return Object.fromEntries(envio.itens.filter((i) => i.fora > 0).map((i) => [i.id, certa(i)]));
 }

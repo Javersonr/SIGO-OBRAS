@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/select-busca";
 import { Textarea } from "@/components/ui/textarea";
 import { enviarParaManutencao, lerFornecedores, lerPecasDoCadastro } from "@/lib/caminhoes/dados";
-import { listasDoEnvio, oQueDisse, voltasRuins } from "@/lib/caminhoes/decisao";
+import { deQuem, listasDoEnvio, oQueDisse, voltasRuins } from "@/lib/caminhoes/decisao";
 import { soNumeros } from "@/lib/caminhoes/ferramentas";
 import {
   arrumarCnpj,
@@ -82,7 +82,7 @@ function ParaQuem({ fornecedores, dados, mudar }) {
           <Campo nome="CNPJ (se tiver)">
             <Input
               inputMode="numeric"
-              maxLength={18}
+              maxLength={40}
               {...campo("cnpj")}
               onBlur={() => mudar({ novo: { ...novo, cnpj: arrumarCnpj(novo.cnpj) } })}
             />
@@ -357,7 +357,7 @@ export default function Enviar({
       quantidade,
       todas,
       varias: todas > 1,
-      disse: [oQueDisse(f), f.quem && `É do eletricista ${f.quem}`].filter(Boolean),
+      disse: [oQueDisse(f), deQuem(f)].filter(Boolean),
     };
   };
   const doDefeito = (p) => {

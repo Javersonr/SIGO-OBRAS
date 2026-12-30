@@ -13,8 +13,10 @@ import {
   COMO_VOLTA,
   comoVoltou,
   conferirVolta,
+  deQuem,
   itensDaVolta,
   jaGravou,
+  marcouAlgo,
   mudouDesde,
   outrosParados,
   porQueNao,
@@ -28,7 +30,17 @@ import { linhasDoEnvio, nomeDoCaminhao } from "@/lib/caminhoes/manutencao";
 import { doSistema, maiuscula } from "@/lib/caminhoes/semaforo";
 import { criarCalma } from "@/lib/caminhoes/voltar";
 import { cn } from "@/lib/utils";
-import { BotaoGrande, Campo, Faixa, Folha, Gravar, Opcao, Selo, useAcao } from "./comum";
+import {
+  BotaoGrande,
+  Campo,
+  Faixa,
+  Folha,
+  Gravar,
+  Opcao,
+  Selo,
+  semToqueDobrado,
+  useAcao,
+} from "./comum";
 import Conserto from "./Conserto";
 import { PedirFoto } from "./TirarFoto";
 
@@ -123,6 +135,10 @@ function quantasSao({ quantidade, fora }) {
 /** Uma só: dois botões. Mais de uma: quantas voltaram de cada jeito. */
 function Ferramenta({ item, palavras, volta, mudar }) {
   const uma = item.fora === 1;
+  // de várias com o mesmo nome, qual é esta: a reprovada não pode ficar na conta da pessoa errada
+  const qual = [deQuem(item), item.serie && `Nº de série: ${item.serie}`]
+    .filter(Boolean)
+    .join(". ");
   const [calma] = useState(() => criarCalma());
   // tocar de novo desmarca: ela ainda não voltou. O segundo toque de quem toca duas vezes não desmarca
   const tocar = (como, marcada) => {
@@ -135,6 +151,7 @@ function Ferramenta({ item, palavras, volta, mudar }) {
       {item.faixa && <h3 className="font-semibold">{item.faixa}</h3>}
       <p className="break-words font-medium">
         {item.nome} <span className="text-sm font-normal text-slate-600">{quantasSao(item)}</span>
+        {qual && <span className="block text-sm font-normal text-slate-600">{qual}</span>}
       </p>
       <div className="grid grid-cols-2 gap-2">
         {Object.entries(palavras).map(([como, [sozinha, , varias]]) =>
@@ -220,25 +237,26 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
   const [visto] = useState(envio);
   const [conserto, setConserto] = useState(null); // o defeito que está sendo registrado
   const [dito, setDito] = useState(""); // o conserto que acabou de ser gravado
-  const [mandou, setMandou] = useState({}); // a volta mandada, com a frase dela em `resumo`
-  const [acabou, setAcabou] = useState(false);
+  const [pronto, setPronto] = useState(""); // a frase da volta que o banco disse que gravou
+  const [perdida, setPerdida] = useState(null); // a volta que ficou sem resposta, com a frase dela em `resumo`
   const { fazer, ocupado, erro } = useAcao();
   const mudar = (novo) => setDados((antes) => ({ ...antes, ...novo }));
   const { dia, voltas } = dados;
 
-  // relê também quando não deu: outra pessoa pode ter registrado antes
-  const gravar = (volta) =>
+  /** `resumo`: a frase do fim. Sem ela, a folha continua aberta para o resto. */
+  const gravar = (volta, resumo = "") =>
     fazer(async () => {
       try {
         await voltouDaManutencao(envio.id, { dia, ...volta });
+        setPronto(resumo);
+      } catch (e) {
+        // sem código, o banco não respondeu, e a volta pode estar gravada: quem diz é a lista relida
+        if (!e.code) setPerdida({ ...volta, resumo });
+        throw e;
       } finally {
-        await recarregar();
+        await recarregar(); // também quando não deu: outra pessoa pode ter registrado antes
       }
     });
-  const gravarEFechar = async (volta, resumo) => {
-    setMandou({ ...volta, resumo });
-    if (await gravar(volta)) setAcabou(true);
-  };
 
   const folha = {
     titulo: oficina ? "O caminhão voltou" : "Chegou",
@@ -250,11 +268,12 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
       .join(" · "),
     voltar: aoFechar,
   };
-  if (acabou || (mandou.resumo && jaGravou(visto, mandou, envio)))
+  const gravou = pronto || (perdida && jaGravou(visto, perdida, envio) && perdida.resumo);
+  if (gravou)
     return (
       <Folha {...folha}>
         <Faixa tom="certo" className="text-base">
-          Pronto. {mandou.resumo}
+          Pronto. {gravou}
         </Faixa>
         <Anexos arquivos={envio.arquivos} />
         <div className="grid gap-2">
@@ -276,6 +295,19 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
             recarregar();
           }}
         />
+      </Folha>
+    );
+  // na oficina, o que ainda falta muda aqui mesmo, um conserto por vez
+  if (oficina ? !envio.aberto : mudouDesde(visto, envio))
+    return (
+      <Folha {...folha}>
+        <Faixa className="text-base">
+          Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que
+          falta.
+        </Faixa>
+        <BotaoGrande className="w-full" onClick={aoFechar}>
+          Fechar
+        </BotaoGrande>
       </Folha>
     );
 
@@ -302,7 +334,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
             resumo={resumo}
             erro={erro}
             ocupado={ocupado}
-            onClick={() => gravarEFechar({ encerrar: true }, resumo)}
+            onClick={() => gravar({ encerrar: true }, resumo)}
           >
             O caminhão voltou
           </Gravar>
@@ -322,7 +354,9 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
                 decide={irregular.eu_decido}
                 ocupado={ocupado}
                 consertar={() => setConserto(p)}
-                feito={() => gravar({ itens: [{ id: item.id, fora: item.fora, boas: 1 }] })}
+                feito={semToqueDobrado(() =>
+                  gravar({ itens: [{ id: item.id, fora: item.fora, boas: 1 }] })
+                )}
                 abrirGuias={() => irPara("guias", p)}
               />
             );
@@ -332,24 +366,10 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
     );
   }
 
-  if (mudouDesde(visto, envio))
-    return (
-      <Folha {...folha}>
-        <Faixa className="text-base">
-          Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que
-          falta.
-        </Faixa>
-        <BotaoGrande className="w-full" onClick={aoFechar}>
-          Fechar
-        </BotaoGrande>
-      </Folha>
-    );
-
   const fora = envio.itens.filter((i) => i.fora > 0);
-  const marcadas = itensDaVolta(envio, voltas);
-  const marcou = marcadas.length > 0;
+  const marcou = marcouAlgo(voltas);
   const certas = asOutrasCertas(envio, voltas);
-  const itens = marcou ? marcadas : itensDaVolta(envio, certas);
+  const itens = itensDaVolta(envio, marcou ? voltas : certas);
   const resumo = resumoDaVolta(envio, itens);
   return (
     <Folha
@@ -374,7 +394,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
             }
             erro={erro}
             ocupado={ocupado}
-            onClick={() => gravarEFechar({ itens }, resumo)}
+            onClick={() => gravar({ itens }, resumo)}
           >
             {marcou ? "Gravar" : "Voltou tudo certo"}
           </Gravar>

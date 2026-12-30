@@ -82,6 +82,7 @@ function Nomes({ envio, hoje }) {
             {item.faixa && <span className="block pt-1 font-semibold">{item.faixa}</span>}
             {item.nome}
             {item.quantidade > 1 && ` (${item.quantidade})`}
+            {item.quem && `, do eletricista ${item.quem}`}
             {volta && <span className="font-medium">: {volta}</span>}
             {aviso && <span className={cn("block", AVISO[aviso.cor])}>{aviso.texto}</span>}
           </li>

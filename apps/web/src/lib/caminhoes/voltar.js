@@ -32,11 +32,12 @@ export function criarPilha(janela) {
 }
 
 const TOQUE_DUPLO_MS = 500;
-const PARA_GRAVAR_MS = 1000;
+const PARA_LER_MS = 1000; // ninguém lê o que acabou de aparecer e decide em menos que isso
+const MESMO_LUGAR_PX = 40;
 /**
  * Quem toca duas vezes: o segundo toque cai do lado de fora da folha que ainda está entrando, ou na seta da folha que ficou
  * embaixo, e fecharia o que a pessoa não quis fechar. `passou` diz se já dá para valer. Ou cai no botão que grava, e para
- * esse a espera é maior: a folha leva meio segundo para entrar, e ninguém lê e decide em menos de um.
+ * esse a espera é maior: a folha leva meio segundo para entrar, e a pessoa ainda não leu.
  */
 export function criarCalma(agora = () => performance.now()) {
   let quando = -Infinity;
@@ -46,6 +47,31 @@ export function criarCalma(agora = () => performance.now()) {
       quando = agora();
     },
     passou: () => passaram(TOQUE_DUPLO_MS),
-    podeGravar: () => passaram(PARA_GRAVAR_MS),
+    podeGravar: () => passaram(PARA_LER_MS),
+  };
+}
+
+/**
+ * Quem toca duas vezes, e o que foi tocado já saiu debaixo do dedo: a folha abriu por cima, o botão sumiu, o pé cresceu.
+ * O segundo toque cairia no que apareceu ali. `vale` diz se o toque vale; a hora é a dele, e não a de quando a tela o
+ * atendeu, que num celular lento é bem depois. `rolou`: a pessoa fez a lista andar, e o que está ali foi ela que trouxe.
+ */
+export function criarDedo() {
+  let antes; // o último toque que valeu
+  return {
+    rolou() {
+      antes = undefined;
+    },
+    vale({ target, clientX: x, clientY: y, timeStamp: quando, detail }) {
+      if (!detail) return true; // do teclado
+      const logo =
+        antes &&
+        quando - antes.quando < PARA_LER_MS &&
+        Math.hypot(x - antes.x, y - antes.y) < MESMO_LUGAR_PX;
+      if (logo && !antes.alvo.contains(target.ownerDocument.elementFromPoint(antes.x, antes.y)))
+        return false;
+      antes = { alvo: target.closest("button, a, label, summary") ?? target, x, y, quando };
+      return true;
+    },
   };
 }

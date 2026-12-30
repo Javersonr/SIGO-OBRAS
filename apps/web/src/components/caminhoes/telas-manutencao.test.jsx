@@ -38,11 +38,11 @@ vi.mock("@/lib/caminhoes/dados", async (original) => ({
   cancelarManutencao: async (...args) => gravado("cancelar", ...args),
   anexarNaManutencao: async (...args) => gravado("anexar", ...args),
 }));
-// `banco.tocouDuas`: o segundo toque de quem tocou duas vezes
+// `banco.tocouDuas`: o segundo toque de quem tocou duas vezes. `banco.mudou`: a espera começa de novo
 vi.mock("@/lib/caminhoes/voltar", async (original) => ({
   ...(await original()),
   criarCalma: () => ({
-    mudou: () => {},
+    mudou: () => banco.mudou?.(),
     passou: () => !banco.tocouDuas,
     podeGravar: () => !banco.tocouDuas,
   }),
@@ -153,6 +153,7 @@ const { default: Irregular } = await import("./Irregular");
 const { default: Enviar, Gravado } = await import("./Enviar");
 const { default: Chegou } = await import("./Chegou");
 const { default: VistoriaDetalhe } = await import("./VistoriaDetalhe");
+const { soUmToque } = await import("./comum");
 
 const HOJE = "2026-12-28";
 const as = (hora) => `${HOJE}T${hora}:00-03:00`;
@@ -630,6 +631,16 @@ describe("Na manutenção", () => {
     expect(t).not.toContain("Cancelar envio");
   });
 
+  it("a do eletricista diz de quem é: duas com o mesmo nome não se confundem", () => {
+    const itens = [
+      item({ nome: "Luva", quantidade: 2, boas: 2, fora: 0, situacao: "voltou", quem: "Davi" }),
+      item({ id: "i2", nome: "Luva", quem: null }),
+    ];
+    expect(texto(tela({}, [envio({ itens })]))).toContain(
+      "Luva (2), do eletricista Davi: 2 aprovadas Luva Chegou"
+    );
+  });
+
   it("o que a equipe avisou depois do envio fica debaixo da ferramenta: o ruim em vermelho, o BOM como lembrete", () => {
     const depois = { tipo: "falta", faltam: 1, texto: null, por: "Ana da Turma", em: as("07:20") };
     const boa_em = "2026-12-27T07:20:00-03:00";
@@ -1084,7 +1095,8 @@ describe("a folha Enviar", () => {
   });
 
   it("ao sair do campo, o CNPJ com letra fica como foi escrito, em maiúscula; o só de números ganha os pontos", () => {
-    const CAMPO = /<input[^>]*maxLength="18"[^>]*value="([^"]*)"/;
+    // cabe mais do que um CNPJ: colado com espaço na frente, o campo cortava os últimos números
+    const CAMPO = /<input[^>]*maxLength="40"[^>]*value="([^"]*)"/;
     /** O que fica no campo depois de escrever e sair dele. */
     const aoSair = (cnpj) => {
       banco.dados = { eNovo: true, novo: { nome: "Afiação Exemplo", telefone: "", cnpj } };
@@ -1093,7 +1105,7 @@ describe("a folha Enviar", () => {
       toques.campos = [];
       try {
         expect(html(f).match(CAMPO)[1]).toBe(cnpj);
-        toques.campos.find((campo) => campo.maxLength === 18).onBlur();
+        toques.campos.find((campo) => campo.maxLength === 40).onBlur();
         return html(f).match(CAMPO)[1];
       } finally {
         toques.mudou = null;
@@ -1103,6 +1115,7 @@ describe("a folha Enviar", () => {
     expect(aoSair("44.abc.666/0001-99")).toBe("44.ABC.666/0001-99");
     expect(aoSair("44ABC66601DE99")).toBe("44ABC66601DE99");
     expect(aoSair("44555666000199")).toBe("44.555.666/0001-99");
+    expect(aoSair(" 44.555.666/0001-99")).toBe("44.555.666/0001-99");
     expect(aoSair("")).toBe("");
   });
 
@@ -1226,6 +1239,17 @@ describe("a folha Chegou", () => {
     );
   });
 
+  it("de várias com o mesmo nome, cada linha diz de quem é e o número: a reprovada não vai para a pessoa errada", () => {
+    const itens = [
+      item({ nome: "Luva", serie: "S-01, S-02", quantidade: 2, fora: 2 }),
+      item({ id: "i2", nome: "Luva", quem: "Davi", serie: "S-03" }),
+      item({ id: "i3", nome: "Luva", quem: "Ana" }),
+    ];
+    expect(texto(folha(envio({ itens })))).toMatch(
+      /Luva 2 peças Nº de série: S-01, S-02 Aprovadas Reprovadas Luva É do eletricista Davi\. Nº de série: S-03 Aprovada Reprovada Luva É do eletricista Ana Aprovada Reprovada/
+    );
+  });
+
   it("a que foi escrita à mão e voltou reprovada não está na lista: a tela diz onde ela fica", () => {
     banco.dados = { voltas: { i1: { sem_conserto: 1 } } };
     const [primeira, ...outras] = tres.itens;
@@ -1336,17 +1360,54 @@ describe("a folha Chegou", () => {
     banco.tocouDuas = true;
     await tocar(folha(tres), "Voltou tudo certo");
     await tocar(folha(OFICINA), "O caminhão voltou");
+    await tocar(folha(OFICINA), "Feito");
     expect(gravado).not.toHaveBeenCalled();
+  });
+
+  it("oficina: depois de Feito, a espera começa de novo, porque o botão seguinte sobe para o lugar dele", async () => {
+    const ordem = [];
+    gravado.mockImplementation(() => ordem.push("gravou"));
+    banco.mudou = () => ordem.push("espera");
+    await tocar(folha(OFICINA, {}, { recarregar: () => ordem.push("releu") }), "Feito");
+    expect(ordem).toEqual(["gravou", "releu", "espera"]);
+  });
+
+  it("a tela inteira, com as folhas que abrem dela, não deixa passar o segundo toque que caiu em outra coisa", () => {
+    let raiz;
+    const props = { painel, irregular: irregular(), envios: [tres], empresa: EMPRESA };
+    const Raiz = () => (raiz = Irregular(props));
+    expect(nomes(<Raiz />)).toContain("Chegou");
+    expect(raiz.props).toMatchObject(soUmToque);
+    // o toque, e o que faz a lista andar: o dedo que arrasta (o celular cancela o toque) e a roda do mouse
+    expect(Object.keys(soUmToque)).toEqual([
+      "onClickCapture",
+      "onPointerCancelCapture",
+      "onWheelCapture",
+    ]);
   });
 
   it("quem toca duas vezes em Reprovada não desmarca sem querer", async () => {
     banco.tocouDuas = true;
+    banco.mudou = vi.fn();
     const t = await depois(folha(tres), "Reprovada", "Reprovada");
     expect(texto(t)).toMatch(/As outras voltaram certas 1 reprovada\. .*Gravar$/);
+    expect(banco.mudou).toHaveBeenCalled(); // a espera conta de quando a pessoa marcou
     // mudar de uma para a outra vale na hora
     expect(texto(await depois(folha(tres), "Reprovada", "Aprovada"))).toMatch(
       / 1 aprovada\. .*Gravar$/
     );
+  });
+
+  it("escreveu zero em Aprovadas: o botão não vira Voltou tudo certo, nem as outras aprovam essa", async () => {
+    banco.dados = { voltas: { i2: { boas: "0" } } };
+    const f = folha(tres);
+    expect(texto(f)).toMatch(/As outras voltaram certas Diga quantas voltaram\. Gravar$/);
+    expect(botao(f, "Gravar").travado).toBe(true);
+    const outras = await depois(f, "As outras voltaram certas");
+    expect(texto(outras)).toMatch(/ 1 aprovada\. Faltam voltar 3 peças\. Gravar$/);
+    // apagou o zero: não disse mais nada
+    banco.dados = { voltas: { i2: { boas: "" } } };
+    expect(botao(folha(tres), "Voltou tudo certo").travado).toBe(false);
   });
 
   describe("a lista muda com a folha aberta", () => {
@@ -1362,10 +1423,14 @@ describe("a folha Chegou", () => {
       const Casca = () => folha(atual, {}, { recarregar });
       return <Casca />;
     };
-    const naoDeu = (erro) => {
+    // o que o banco recusa vem com código; o que se perde no caminho, não
+    const naoDeu = (erro, code) => {
       banco.guarda = true;
-      gravado.mockRejectedValue(new Error(erro));
+      gravado.mockRejectedValue(Object.assign(new Error(erro), { code }));
     };
+    const JA_MUDOU = ["Esta lista já mudou. Atualize e confira.", "P0001"];
+    const SO_FECHAR =
+      "Chegou Envio 3: Laboratório Vale Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que falta. Fechar";
 
     it("a resposta se perdeu, e o banco gravou: diz o que gravou, e não sobra botão para gravar de novo", async () => {
       naoDeu(SEM_INTERNET);
@@ -1396,15 +1461,55 @@ describe("a folha Chegou", () => {
       expect(texto(t)).toMatch(/As outras voltaram certas 1 reprovada\. .*Gravar$/);
     });
 
+    it("a resposta e a releitura se perderam: o segundo toque é recusado, e a folha diz o que o primeiro gravou", async () => {
+      naoDeu(SEM_INTERNET);
+      let atual = tres;
+      let vezes = 0;
+      const recarregar = () => {
+        if (++vezes === 1) throw new Error(SEM_INTERNET);
+        atual = { ...tres, itens: [reprovado, vara, bastao] };
+      };
+      gravado.mockRejectedValueOnce(new Error(SEM_INTERNET));
+      gravado.mockRejectedValueOnce(Object.assign(new Error(JA_MUDOU[0]), { code: JA_MUDOU[1] }));
+      const Casca = () => folha(atual, {}, { recarregar });
+      expect(texto(await depois(<Casca />, "Reprovada", "Gravar", "Gravar"))).toMatch(
+        / Pronto\. 1 reprovada\. .* Fechar$/
+      );
+      expect(gravado).toHaveBeenCalledTimes(2);
+    });
+
+    it("gravou, e só a releitura falhou: diz Pronto do mesmo jeito", async () => {
+      banco.guarda = true;
+      const recarregar = () => {
+        throw new Error(SEM_INTERNET);
+      };
+      const t = await depois(folha(tres, {}, { recarregar }), "Voltou tudo certo");
+      expect(texto(t)).toMatch(/ Pronto\. 4 aprovadas\. .* Fechar$/);
+    });
+
+    it("duas pessoas com a mesma conta: a segunda foi recusada, e a folha não diz que gravou", async () => {
+      naoDeu(...JA_MUDOU);
+      banco.dados = { voltas: { i2: { boas: "1" } } };
+      const daOutra = { ...vara, fora: 2, boas: 1 };
+      const f = relida(tres, { ...tres, itens: [aterramento, daOutra, bastao] });
+      expect(texto(await depois(f, "Gravar"))).toBe(SO_FECHAR);
+    });
+
+    it("oficina: outra pessoa já disse que o caminhão voltou, e só resta fechar", async () => {
+      naoDeu("Este envio já foi encerrado. Atualize a lista.", "P0001");
+      const f = relida(OFICINA, { ...OFICINA, aberto: false, voltou_em: HOJE });
+      const t = await depois(f, "O caminhão voltou");
+      expect(texto(t)).toMatch(/Este envio mudou depois que você abriu esta tela\. .* Fechar$/);
+      expect(nomes(t)).toEqual(["Voltar", "Fechar"]);
+    });
+
     it("outra pessoa mexeu antes: o que está marcado não vale mais, e só resta fechar", async () => {
-      naoDeu("Esta lista já mudou. Atualize e confira.");
+      naoDeu(...JA_MUDOU);
       const aprovado = { ...aterramento, fora: 0, boas: 1, situacao: "voltou" };
       const cancelado = { ...tres, aberto: false, cancelado_em: as("09:00") };
       for (const agora of [{ ...tres, itens: [aprovado, vara, bastao] }, cancelado]) {
         const t = await depois(relida(tres, agora), "Reprovada", "Gravar");
-        expect(texto(t)).toBe(
-          "Chegou Envio 3: Laboratório Vale Este envio mudou depois que você abriu esta tela. Feche, confira e registre só o que falta. Fechar"
-        );
+        expect(texto(t)).toBe(SO_FECHAR);
       }
     });
 

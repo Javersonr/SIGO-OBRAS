@@ -474,6 +474,9 @@ returns jsonb language sql stable security definer set search_path = public as $
     'cancelado_por', m.cancelado_por, 'cancelado_motivo', m.cancelado_motivo, 'aberto', public._cam_manutencao_aberta(m),
     'itens', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'pendencia_id', i.pendencia_id,
                        'problema_id', i.problema_id, 'nome', i.nome, 'caminhao', i.caminhao, 'quantidade', i.quantidade,
+                       -- o eletricista dono dela: o nome se repete de um para outro
+                       'quem', (select f.nome_completo from public.cam_pendencia p
+                                  join public.funcionario f on f.id = p.funcionario_id where p.id = i.pendencia_id),
                        'motivo', i.motivo, 'serie', i.serie, 'vence', i.vence, 'boas', i.boas,
                        'sem_conserto', i.sem_conserto,
                        'fora', case s.situacao when 'fora' then i.quantidade - i.boas - i.sem_conserto else 0 end,

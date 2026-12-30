@@ -19,12 +19,14 @@ import {
   ferramentasParaResolver,
   gruposDe,
   itensDaVolta,
+  jaGravou,
   lerAcerto,
   linhaDoHistorico,
   linhasDaFerramenta,
   linhasParaEnviar,
   listasDoEnvio,
   marcasDe,
+  marcouAlgo,
   opcoesDaFerramenta,
   oQueDisse,
   outrosParados,
@@ -1216,9 +1218,50 @@ describe("chegou da manutenção", () => {
     // das 3 iguais, só disse quantas reprovaram: as outras são as que faltam da mesma linha
     const aterramento = (volta) => asOutrasCertas(envio(), { Aterramento: volta }).Aterramento;
     expect(aterramento(marcada)).toEqual({ ...marcada, boas: 2 });
-    // disse quantas voltaram boas, ou escreveu mais do que foi: fica como a pessoa disse
-    for (const volta of [{ boas: "2" }, { boas: "1", sem_conserto: "1" }, { sem_conserto: "4" }])
-      expect(aterramento(volta)).toEqual(volta);
+    // disse quantas voltaram boas, mesmo zero, ou escreveu mais do que foi: fica como a pessoa disse
+    const ditas = [
+      { boas: "2" },
+      { boas: "1", sem_conserto: "1" },
+      { sem_conserto: "4" },
+      { boas: "0" },
+      { boas: "0", sem_conserto: "1" },
+    ];
+    for (const volta of ditas) expect(aterramento(volta)).toEqual(volta);
+  });
+
+  it("zero escrito também é resposta; campo apagado e marca tirada, não", () => {
+    for (const volta of [
+      { boas: 1 },
+      { boas: "0" },
+      { sem_conserto: "0" },
+      { boas: "", sem_conserto: "2" },
+    ])
+      expect(marcouAlgo({ Vara: {}, Aterramento: volta })).toBe(true);
+    for (const voltas of [
+      {},
+      { Vara: {} },
+      { Vara: { boas: "" }, Aterramento: { sem_conserto: "" } },
+    ])
+      expect(marcouAlgo(voltas)).toBe(false);
+  });
+
+  it("a resposta se perdeu: já gravou só se cada linha andou o que foi mandado, contando o que já tinha voltado", () => {
+    const linha = (id, boas, sem_conserto) => ({ id, boas, sem_conserto });
+    const antes = { itens: [linha("a", 1, 0), linha("b", 0, 0)] };
+    const mandada = { itens: [linha("a", 2, 0), linha("b", 0, 1)] };
+    const gravou = (a, b) => jaGravou(antes, mandada, { itens: [a, b] });
+    expect(gravou(linha("a", 3, 0), linha("b", 0, 1))).toBe(true);
+    for (const [a, b] of [
+      [linha("a", 1, 0), linha("b", 0, 0)], // nada
+      [linha("a", 2, 0), linha("b", 0, 1)], // esqueceu a que já tinha voltado
+      [linha("a", 1, 0), linha("b", 0, 1)], // só a reprovada
+      [linha("a", 3, 0), linha("b", 0, 0)], // só a boa
+      [linha("a", 3, 0), linha("b", 1, 0)], // a mesma conta, do outro jeito
+    ])
+      expect(gravou(a, b)).toBe(false);
+    // na oficina, o caminhão voltou
+    expect(jaGravou(antes, { encerrar: true }, { voltou_em: HOJE })).toBe(true);
+    expect(jaGravou(antes, { encerrar: true }, { voltou_em: null })).toBe(false);
   });
 
   it("antes de gravar: o dia, quantas foram e se marcou alguma", () => {

@@ -14,7 +14,9 @@ import { doSistema, textoAoLadoDoNome } from "./semaforo";
  * sobram 11, e ele saía com os pontos de um CPF. Com letra, fica como foi escrito, em maiúscula.
  */
 export function arrumarCnpj(valor) {
-  const escrito = String(valor ?? "").trim();
+  const escrito = String(valor ?? "")
+    .replace(/^\s*cnpj\W*/i, "")
+    .trim();
   return /[a-z]/i.test(escrito) ? escrito.toUpperCase() : formatarCpfCnpj(escrito);
 }
 
@@ -27,16 +29,20 @@ export const ENVIOS = {
 
 // ─── Para onde vai cada coisa ───────────────────────────────────────────────
 
-/** "Não está aqui", "Sumiu na obra": falta a ferramenta. Em "não tem trava" e "perdeu o corte", falta só um pedaço. */
+/**
+ * O que se escreve em OUTRA COISA quando a ferramenta não está ali: "Não está aqui", "Sumiu na obra". Só se a frase for
+ * isso: em "o pino sumiu" e "falta a trava", falta um pedaço. Na dúvida é conserto, que tem o botão de enviar.
+ */
 const NAO_ESTA_ALI =
-  /\b(?:(?:nao|n) (?:esta|ta|tem|tinha)|falt(?:a|am|ou|ando)|sumi(?:u|ram)|perd(?:eu|eram|emos|ido|ida))(?: mais)?(?=$|[.,;!?]| (?:aqui|ali|la|ela|nenhuma?|n[oa]|n?es[st][ea])\b)/;
+  /^(?:ela |ja )?(?:(?:(?:nao|n) (?:esta|ta|tem|tinha)|(?:esta |ta )?falt(?:a|am|ou|ando))(?: mais)?(?: (?:aqui|ali|la|ela|nenhuma?|n[oa] (?:caminhao|carro|caixa|bau|base|obra)))?|(?:sumi(?:u|ram)|perd(?:eu|eram|emos|ido|ida))(?: ela| n[oa] \w+)?)(?=$|[.,;!?])/;
 
 /** A ferramenta que veio ruim: "laudo" vai ao laboratório, "conserto" ao conserto e "falta" é para achar ou comprar. */
 export function destinoDe({ tipo, texto }) {
   if (tipo === "falta") return "falta";
   const dito = semAcento(texto);
   if (/\bvenc/.test(dito)) return "laudo";
-  return NAO_ESTA_ALI.test(dito) ? "falta" : "conserto";
+  // quem pediu manutenção, ou tocou em QUEBROU (o texto começa com isso), está com ela na mão
+  return tipo !== "manutencao" && NAO_ESTA_ALI.test(dito) ? "falta" : "conserto";
 }
 
 /** O motivo que sai no papel. Quem não explicou deixa no celular "Não disse o que é", que não ajuda quem conserta. */
@@ -223,7 +229,8 @@ export function textoDoWhatsApp(envio, empresa) {
     const aviso = item.aviso ? `. ${item.aviso}` : "";
     return `${parte}${item.n}. ${item.nome}, ${pecas} ${pecas === 1 ? "peça" : "peças"}${serie}${porque}${aviso}`;
   });
-  let resta = CABEM;
+  const { observacao } = envio;
+  let resta = CABEM - encodeURIComponent(observacao ?? "").length;
   const vao = linhas.filter((linha) => (resta -= encodeURIComponent(linha).length) > 0);
   const ficaram = linhas.length - vao.length;
   return [
@@ -236,6 +243,7 @@ export function textoDoWhatsApp(envio, empresa) {
     ...(ficaram > 0 ? [`E mais ${ficaram}, que estão na lista em papel.`] : []),
     "",
     `Total: ${quantasVao(envio)}.`,
+    ...(observacao ? [`Observação: ${observacao}`] : []),
   ].join("\n");
 }
 

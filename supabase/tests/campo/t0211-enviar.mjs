@@ -182,6 +182,7 @@ test("laboratório: o envio sai com número, e o nome, o caminhão e o fornecedo
     pendencia_id: null,
     problema_id: null,
     caminhao: "Caminhão 1",
+    quem: null,
     quantidade: 1,
     motivo: null,
     serie: null,
@@ -1032,7 +1033,9 @@ test("a do eletricista também vai, e o celular dele sabe em qualquer caminhão"
     ]);
   const feito_por = { id: c.pedro };
   const p = await vistoriar({ "Alicate universal": VENCEU }, { de: "eletricista", feito_por });
-  await envia([{ pendencia_id: p["Alicate universal"] }], { tipo: "conserto" });
+  const { itens } = await envia([{ pendencia_id: p["Alicate universal"] }], { tipo: "conserto" });
+  // outro eletricista tem o alicate dele: sem o dono, quem recebe de volta não sabe de quem é o que reprovou
+  assert.equal(itens[0].quem, "Pedro Operador");
   const cel = await liberar(db, c.pedro);
   for (const caminhao of [0, 1])
     assert.deepEqual(await noCelular(cel, caminhao), { "Alicate universal": ["manutencao", 1] });

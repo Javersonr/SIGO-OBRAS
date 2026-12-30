@@ -117,6 +117,8 @@ describe("para onde vai cada uma", () => {
     "sumiu na obra",
     "Perdeu.",
     "Perdeu no mato",
+    "Ela sumiu",
+    "Não está mais aqui, ficou na base",
   ])("%s: a ferramenta não está ali, e o que falta não vai para lugar nenhum", (texto) => {
     expect(destinoDe({ tipo: "quebrada", texto })).toBe("falta");
   });
@@ -132,8 +134,22 @@ describe("para onde vai cada uma", () => {
     "Sumiu a borracha",
     "Perdeu o corte",
     "A trava convencional quebrou",
+    // o que falta é um pedaço dela, ou uma das iguais: na dúvida, tem o botão de enviar
+    "O pino caiu e sumiu",
+    "A trava não tem mais",
+    "Sapata faltando",
+    "O parafuso tá faltando",
+    "Um sumiu",
+    "Falta no cabo o isolamento",
+    "Não está no lugar a trava",
+    "Não está na validade",
   ])("%s: conserto", (texto) => {
     expect(destinoDe({ tipo: "quebrada", texto })).toBe("conserto");
+  });
+
+  it("quem tocou em QUEBROU ou em PRECISA DE MANUTENÇÃO está com ela na mão: nunca é falta", () => {
+    expect(destinoDe({ tipo: "quebrada", texto: "Quebrou: sumiu" })).toBe("conserto");
+    expect(destinoDe({ tipo: "manutencao", texto: "Não tem mais" })).toBe("conserto");
   });
 
   it("a que o celular disse que falta é falta, diga o que disser", () => {
@@ -352,6 +368,9 @@ describe("o CNPJ do fornecedor", () => {
     expect(arrumarCnpj(" 44.555.666/0001-99 ")).toBe("44.555.666/0001-99");
     expect(arrumarCnpj("11122233344")).toBe("111.222.333-44");
     expect(arrumarCnpj("4455")).toBe("4455");
+    // colado com a palavra na frente, ou só ela
+    expect(arrumarCnpj("CNPJ: 44.555.666/0001-99")).toBe("44.555.666/0001-99");
+    expect(arrumarCnpj("cnpj")).toBe("");
     expect([arrumarCnpj(""), arrumarCnpj(null), arrumarCnpj(undefined)]).toEqual(["", "", ""]);
   });
 });
@@ -466,6 +485,13 @@ describe("a mensagem do WhatsApp", () => {
     expect(texto).toContain("Ferramentas enviadas para conserto\n");
     expect(texto).toContain("\n1. Serrote de poda, 1 peça: 77 (Quebrou o cabo)\n");
     expect(texto).toContain("Saiu em 28/12/2026.\n");
+  });
+
+  it("a observação vai no fim, como no papel", () => {
+    const observacao = "Entregar no portão 2, até as 17h";
+    const texto = textoDoWhatsApp(envio({ itens: [item({})], observacao }), empresa);
+    expect(texto).toMatch(/\nTotal: .*\.\nObservação: Entregar no portão 2, até as 17h$/);
+    expect(textoDoWhatsApp(envio({ itens: [item({})] }), empresa)).toMatch(/\nTotal: .*\.$/);
   });
 
   it("oficina: de qual caminhão, e o que é para fazer", () => {

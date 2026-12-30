@@ -448,9 +448,14 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
 `cam_manutencao_anexar`). Quem edita envia; quem só vê, vê.
 
 - **Três destinos:** laboratório (laudo vencido) e conserto levam ferramentas; oficina leva os defeitos de um caminhão.
-  Vai também o que for escrito à mão. Ferramenta que falta não vai: é para achar ou comprar.
+  Vai também o que for escrito à mão. Ferramenta que falta não vai: é para achar ou comprar. Quem tocou em QUEBROU ou em
+  PRECISA DE MANUTENÇÃO está com ela na mão, e ela pode ir, mesmo que o texto diga que um pedaço sumiu. O que foi escrito
+  em OUTRA COISA só é falta se a frase for essa ("não está aqui"). Na dúvida, tem o botão de enviar.
 - **O que saiu no papel não muda:** o envio guarda o nome, o telefone e o CNPJ do fornecedor, e o nome e o caminhão de
   cada linha. Fornecedor novo entra no cadastro; se já estiver lá, pelo CNPJ ou pelo nome, vale o de lá.
+- **Cada linha diz de quem é.** Dois eletricistas têm a mesma luva: a folha Chegou e o cartão do envio dizem o nome do
+  dono, e a folha, o número de série, para a reprovada não ficar na conta da pessoa errada. O papel e o WhatsApp vão para
+  fora e levam só o número.
 - **Fora** é a que foi e ainda não voltou. A pendência dela vira `manutencao`, diga o que disser a última vistoria, e
   chega ao celular com `fora`: quantas ainda não voltaram. A mesma ferramenta não vai em dois envios abertos.
 - **Voltou:** em uma ou em várias vezes, quantas boas e quantas sem conserto. Todas boas: a pendência fecha como
@@ -462,8 +467,12 @@ assina (`cam_manutencoes`, `cam_manutencao_enviar`, `cam_manutencao_voltou`, `ca
   voltou sem conserto sai da lista pelo Resolver, ou quando vão todas de novo e voltam boas. Com alguma fora, o Resolver
   também não vale: a que voltasse reprovada não estaria mais na lista.
 - **A volta anotada não se desfaz, e a folha não deixa anotar sem querer.** O que a pessoa marca vale para o envio que
-  ela viu ao abrir. Se ele mudar com a folha aberta, só resta fechar e conferir; se a internet caiu na resposta e a volta
-  já está no banco, a folha diz que gravou. O segundo toque de quem toca duas vezes não grava nem desmarca.
+  ela viu ao abrir. Se ele mudar com a folha aberta, só resta fechar e conferir. Se a internet caiu na resposta e a volta
+  já está no banco, a folha diz que gravou; o que o banco recusou, não. Zero escrito também é resposta: "0 aprovadas" não
+  vira "Voltou tudo certo".
+- **Dois toques seguidos são um só.** O segundo não grava, não desmarca, e não vale para o que apareceu debaixo do dedo
+  porque a tela mudou: a folha que abriu, o botão que sumiu, a lista que subiu. Ninguém lê e decide em menos de um
+  segundo (`criarCalma` e `criarDedo`, em `voltar.js`). Se a pessoa rolou a lista, vale na hora: foi ela que trouxe.
 - **O conserto não renova laudo.** O que venceu, e o que o laboratório reprovou, só o laboratório arruma: a ferramenta que
   volta boa do conserto continua na lista por isso, também quando o "venceu" foi dito de novo antes do dia da volta.
 - **O que a equipe avisa não some.** O que ela disse depois de a ferramenta sair aparece no envio (`depois` e `boa_em`).

@@ -27,7 +27,16 @@ import {
 } from "@/lib/caminhoes/semaforo";
 import { cn } from "@/lib/utils";
 import ChecklistDetalhe from "./ChecklistDetalhe";
-import { Arquivos, BotaoGrande, ComOAlmoxarife, Faixa, Selo, useAcao, Vazio } from "./comum";
+import {
+  Arquivos,
+  BotaoGrande,
+  ComOAlmoxarife,
+  Faixa,
+  Selo,
+  soUmToque,
+  useAcao,
+  Vazio,
+} from "./comum";
 import Enviar, { Dobra } from "./Enviar";
 import Manutencao, { BotaoQuePergunta, Encerrados } from "./Manutencao";
 import Problema from "./Problema";
@@ -247,7 +256,7 @@ export default function Irregular({ painel, irregular, envios, empresa, recarreg
   const nada = ![problemas, ferramentas, trocados, separados, fora].some((lista) => lista.length);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" {...soUmToque}>
       <Faixa>{quemDecide(irregular)}</Faixa>
       {nada && <Vazio>Nada para decidir. Está tudo em dia.</Vazio>}
       {envios && <Manutencao {...manutencao} enviar={setEnviando} irPara={irPara} />}

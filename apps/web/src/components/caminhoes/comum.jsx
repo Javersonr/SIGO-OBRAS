@@ -15,7 +15,7 @@ import ImgStorage from "@/components/ImgStorage";
 import AnexoViewer from "@/components/shared/AnexoViewer";
 import { Button } from "@/components/ui/button";
 import SheetModal from "@/components/ui/sheet-modal";
-import { criarCalma, criarPilha } from "@/lib/caminhoes/voltar";
+import { criarCalma, criarDedo, criarPilha } from "@/lib/caminhoes/voltar";
 import { cn } from "@/lib/utils";
 
 /** Lê e guarda. A resposta que chega depois de outra leitura mais nova é jogada fora. */
@@ -212,8 +212,19 @@ export const BotaoGrande = ({ className, ...resto }) => (
   <Button className={cn("h-12 text-base", className)} {...resto} />
 );
 
-let porNaPilha; // uma só para a página toda, como a calma
+let porNaPilha; // uma só para a página toda, como a calma e o dedo
 const calma = criarCalma();
+const dedo = criarDedo();
+/** Em volta da tela: o toque que não vale não chega a botão nenhum, nem aos das folhas que abrem dela. */
+export const soUmToque = {
+  onClickCapture(e) {
+    if (dedo.vale(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  onPointerCancelCapture: dedo.rolou, // o celular cancela o toque que virou rolagem
+  onWheelCapture: dedo.rolou,
+};
 /** Enquanto a folha está aberta, o botão de voltar do celular faz o mesmo que a seta dela. */
 function useVoltarDoCelular(voltar) {
   const seta = useRef(voltar);
@@ -222,12 +233,7 @@ function useVoltarDoCelular(voltar) {
   });
   useEffect(() => {
     porNaPilha ??= criarPilha(window);
-    const sair = porNaPilha(() => seta.current());
-    calma.mudou();
-    return () => {
-      calma.mudou();
-      sair();
-    };
+    return porNaPilha(() => seta.current());
   }, []);
 }
 
@@ -237,6 +243,11 @@ function useVoltarDoCelular(voltar) {
  */
 export function Folha({ titulo, detalhe, voltar, rodape, className, children }) {
   useVoltarDoCelular(voltar);
+  // abriu, fechou ou trocou de título: a mesma folha com outro título é outra tela para quem está tocando
+  useEffect(() => {
+    calma.mudou();
+    return calma.mudou;
+  }, [titulo]);
   const fechar = () => calma.passou() && voltar();
   return (
     <SheetModal
@@ -299,9 +310,19 @@ export const Opcao = ({ marcada, cor = "escura", className, children, ...resto }
 );
 
 /**
- * O que falta, ou o que vai acontecer; e o botão que grava. O segundo toque de quem tocou duas vezes para abrir a folha
- * cai aqui, e não vale.
+ * Para o botão que grava: não vale o segundo toque de quem tocou duas vezes para chegar nesta tela. Depois de gravar, a
+ * lista muda, e a espera começa de novo.
  */
+export const semToqueDobrado = (acao) => async () => {
+  if (!calma.podeGravar()) return;
+  try {
+    await acao();
+  } finally {
+    calma.mudou();
+  }
+};
+
+/** O que falta, ou o que vai acontecer; e o botão que grava. */
 export const Gravar = ({ falta, resumo, erro, ocupado, onClick, children, ...resto }) => (
   <div className="space-y-3">
     {falta ? (
@@ -313,7 +334,7 @@ export const Gravar = ({ falta, resumo, erro, ocupado, onClick, children, ...res
     <BotaoGrande
       className="w-full"
       disabled={ocupado || Boolean(falta)}
-      onClick={() => calma.podeGravar() && onClick()}
+      onClick={semToqueDobrado(onClick)}
       {...resto}
     >
       {children}
