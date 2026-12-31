@@ -221,6 +221,7 @@ describe("para onde vai cada uma", () => {
       conserto: [quebrou, voltou],
       falta: [sumiu],
       fora: [foi],
+      aprovada: [],
     });
     expect(separarFerramentas([foi]).laudo).toEqual([foi]);
   });
@@ -232,6 +233,8 @@ describe("as que foram pela lista de vencimentos", () => {
   const TODAS = { ferramenta: "Luva isolante de alta tensão", quantidade: 2, visto_em: ANTES };
   const daLista = (extra) =>
     item({ pendencia_id: null, cadastro_id: "k1", nome: "Luva isolante 17 kV", ...extra });
+  const APROVADA = { situacao: "voltou", fora: 0, boas: 1 };
+  const REPROVADA = { situacao: "voltou", fora: 0, sem_conserto: 1 };
   const separar = (f, ...itens) => {
     const partes = separarFerramentas([f], [envio({ em: SAIU, itens })]);
     return Object.keys(partes).find((parte) => partes[parte].length > 0);
@@ -244,16 +247,30 @@ describe("as que foram pela lista de vencimentos", () => {
     ];
     const la = foramPelaLista(envios);
     expect(la(ferramenta(TODAS))).toEqual([
-      { numero: 3, em: SAIU, quantas: 2 },
-      { numero: 4, em: SAIU, quantas: 3 },
+      { numero: 3, em: SAIU, fora: 2, boas: 0, sem_conserto: 0 },
+      { numero: 4, em: SAIU, fora: 3, boas: 0, sem_conserto: 0 },
     ]);
     expect(la(ferramenta({ ...TODAS, caminhao: "Caminhão 2" }))).toEqual([]);
     expect(la(ferramenta({ ...TODAS, quem: "Ana" }))).toEqual([]);
     expect(la(ferramenta())).toEqual([]);
     expect(foramPelaLista()(ferramenta(TODAS))).toEqual([]);
-    // a que já voltou, e a que foi cancelada, não estão mais lá
-    const voltou = [daLista({ situacao: "voltou", fora: 0 }), daLista({ situacao: "cancelado" })];
-    expect(foramPelaLista([envio({ itens: voltou })])(ferramenta(TODAS))).toEqual([]);
+    // a cancelada não foi
+    const cancelada = envio({ itens: [daLista({ situacao: "cancelado" })] });
+    expect(foramPelaLista([cancelada])(ferramenta(TODAS))).toEqual([]);
+  });
+
+  it("diz também como voltaram, e de cada peça só vale a última ida", () => {
+    const voltaram = [daLista(APROVADA), daLista({ ...REPROVADA, cadastro_id: "k2" })];
+    const tres = envio({ numero: 3, em: SAIU, itens: voltaram });
+    expect(foramPelaLista([tres])(ferramenta(TODAS))).toEqual([
+      { numero: 3, em: SAIU, fora: 0, boas: 1, sem_conserto: 1 },
+    ]);
+    // a reprovada foi de novo, no envio 5: a lista vem na ordem do banco, a mais nova na frente
+    const cinco = envio({ numero: 5, em: SAIU, itens: [daLista({ cadastro_id: "k2" })] });
+    expect(foramPelaLista([cinco, tres])(ferramenta(TODAS))).toEqual([
+      { numero: 3, em: SAIU, fora: 0, boas: 1, sem_conserto: 0 },
+      { numero: 5, em: SAIU, fora: 1, boas: 0, sem_conserto: 0 },
+    ]);
   });
 
   it("a de laudo vencido só sai da lista quando todas as iguais foram", () => {
@@ -267,6 +284,22 @@ describe("as que foram pela lista de vencimentos", () => {
     // a equipe avisou de novo depois que elas saíram: é outra, que o cadastro não conhece
     const denovo = { ...TODAS, visto_em: `${HOJE}T07:50:00-03:00` };
     expect(separar(ferramenta(denovo), uma, outra)).toBe("laudo");
+  });
+
+  it("quando todas voltam aprovadas, não há mais o que fazer com ela", () => {
+    const [boa, ruim] = [daLista(APROVADA), daLista({ ...REPROVADA, cadastro_id: "k2" })];
+    const outra = (extra) => daLista({ cadastro_id: "k2", ...extra });
+    expect(separar(ferramenta(TODAS), boa, outra(APROVADA))).toBe("aprovada");
+    // uma ainda está lá
+    expect(separar(ferramenta(TODAS), boa, outra())).toBe("fora");
+    // uma foi reprovada, ou só uma das duas foi: continua na lista
+    expect(separar(ferramenta(TODAS), boa, ruim)).toBe("laudo");
+    expect(separar(ferramenta(TODAS), boa)).toBe("laudo");
+    // a equipe avisou de novo depois
+    const denovo = { ...TODAS, visto_em: `${HOJE}T07:50:00-03:00` };
+    expect(separar(ferramenta(denovo), boa, outra(APROVADA))).toBe("laudo");
+    // a que saiu da lista do caminhão (0) não some sozinha
+    expect(separar(ferramenta({ ...TODAS, quantidade: 0 }))).toBe("laudo");
   });
 
   it("a do eletricista casa com a peça que está com ele", () => {

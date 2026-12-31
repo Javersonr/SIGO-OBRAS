@@ -18,6 +18,7 @@ import {
   faltaVoltar,
   ferramentasParaResolver,
   gruposDe,
+  iguaisNoLaboratorio,
   itensDaVolta,
   jaGravou,
   lerAcerto,
@@ -46,6 +47,7 @@ import {
   seloDe,
   voltasRuins,
 } from "./decisao";
+import { foramPelaLista } from "./manutencao";
 import { resolveEmGuias, soComDocumento } from "./semaforo";
 
 const HOJE = "2026-12-23";
@@ -842,6 +844,36 @@ describe("as ferramentas para resolver", () => {
     expect(conta("falta", "manutencao", "quebrada", "manutencao")).toBe(
       "2 ferramentas que faltam ou estão com defeito, 2 para manutenção"
     );
+  });
+
+  it("a que voltou aprovada, tendo ido pela lista de vencimentos, não falta resolver", () => {
+    const luva = { caminhao_id: "c1", caminhao: "Caminhão 1", ferramenta: "Luva isolante de alta tensão", tipo: "quebrada", texto: "Venceu", quantidade: 1, visto_em: CEDO }; // prettier-ignore
+    const envio = (item) => ({
+      numero: 3,
+      em: `${HOJE}T09:00:00-03:00`,
+      itens: [{ cadastro_id: "k1", nome: "Luva isolante 17 kV", caminhao: "Caminhão 1", fora: 0, boas: 0, sem_conserto: 0, ...item }], // prettier-ignore
+    });
+    const conta = (item) => ferramentasParaResolver({ id: "c1" }, [luva], [envio(item)]);
+    expect(conta({ situacao: "fora", fora: 1 })).toEqual({
+      falta: false,
+      texto: "1 ferramenta na manutenção",
+    });
+    expect(conta({ situacao: "voltou", boas: 1 })).toEqual({ falta: false, texto: "" });
+    expect(conta({ situacao: "voltou", sem_conserto: 1 })).toEqual({
+      falta: true,
+      texto: "1 ferramenta que falta ou está com defeito",
+    });
+    // na ferramenta, a tela diz onde andam as iguais a ela
+    const diz = (item, f) => iguaisNoLaboratorio({ ...luva, ...f }, foramPelaLista([envio(item)]));
+    expect(diz({ situacao: "fora", fora: 2, boas: 1 })).toEqual([
+      "2 no laboratório, 1 aprovada, envio 3",
+    ]);
+    expect(diz({ situacao: "voltou", sem_conserto: 1 })).toEqual(["1 reprovada, envio 3"]);
+    // na quebrada só interessa a que está lá: pode ser esta
+    expect(diz({ situacao: "fora", fora: 1 }, { texto: "Quebrou" })).toEqual([
+      "1 no laboratório, envio 3",
+    ]);
+    expect(diz({ situacao: "voltou", boas: 1 }, { texto: "Quebrou" })).toEqual([]);
   });
 
   it("a que já foi num envio não falta resolver: só é contada à parte", () => {

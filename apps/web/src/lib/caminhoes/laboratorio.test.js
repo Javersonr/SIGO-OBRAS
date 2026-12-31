@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   comEnvios,
   conferirLaudos,
+  dataDeVarias,
   ganhamLaudo,
   laudosEscritos,
   laudosParaGravar,
@@ -285,6 +286,28 @@ describe("o laudo novo das que voltaram aprovadas", () => {
       numero: "77002",
       vence: "2027-07-01",
     });
+  });
+
+  it("a data que vale para várias diz a quais: a todas, ou só às que faltam", () => {
+    const sem = (id) => ({ id, laudo_numero: null, laudo_vence: null });
+    const com = (id) => ({ ...sem(id), laudo_vence: "2027-06-20" });
+    expect(dataDeVarias([sem("a"), sem("b")])).toBe("Vencimento igual para todas");
+    // o laboratório devolveu em duas vezes: as primeiras já têm o laudo delas
+    expect(dataDeVarias([com("a"), sem("b"), sem("c")])).toBe(
+      "Vencimento igual para as que faltam"
+    );
+    // de uma só, a data se escreve nela
+    for (const uma of [[sem("a")], [com("a")], [com("a"), sem("b")]])
+      expect(dataDeVarias(uma)).toBeNull();
+    // todas já têm: é para corrigir todas de uma vez
+    const prontas = [com("a"), com("b")];
+    const datas = (todas) => laudosEscritos(prontas, {}, todas).map((c) => c.vence);
+    expect(dataDeVarias(prontas)).toBe("Vencimento igual para todas");
+    expect(datas("2027-07-01")).toEqual(["2027-07-01", "2027-07-01"]);
+    expect(datas("")).toEqual(["2027-06-20", "2027-06-20"]);
+    expect(conferirLaudos(VOLTOU, prontas, laudosEscritos(prontas, {}, ""))).toBe(
+      "Nada mudou ainda."
+    );
   });
 
   it("grava só as que mudaram, e a sem data fica para depois", () => {

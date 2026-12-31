@@ -498,6 +498,21 @@ describe("a lista de tudo do caminhão", () => {
     conferirFolhas();
   });
 
+  it("a que foi pela lista de vencimentos também está na manutenção, mesmo sem ninguém ter marcado", async () => {
+    const daLista = (id, extra) =>
+      item({ id, pendencia_id: null, cadastro_id: id, nome: `Luva ${id}`, caminhao: "Caminhão 1", ...extra }); // prettier-ignore
+    const itens = [
+      daLista("k1"),
+      daLista("k2", { caminhao: "Caminhão 2" }),
+      daLista("k3", { situacao: "voltou", fora: 0, boas: 1 }),
+      daLista("k4", { caminhao: null, com: "Beltrano" }),
+    ];
+    await baixarPendencias(caminhao, { irregular, envios: [envio({ itens })], empresa });
+    expect(escrito()).toContain("Na manutenção (1)");
+    expect(escrito().filter((t) => t.startsWith("Luva"))).toEqual(["Luva k1"]);
+    conferirFolhas();
+  });
+
   it("com várias iguais, o que falta das outras entra em O que disseram", async () => {
     const cones = { id: "f6", ferramenta: "Cones", tipo: "manutencao", quantidade: 20 };
     const so = (extra) => ({

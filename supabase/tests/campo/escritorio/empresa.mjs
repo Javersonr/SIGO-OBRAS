@@ -280,7 +280,7 @@ const SO_DO_2 = [
 
 /**
  * A lista de ferramentas, o que a vistoria achou, um envio que já voltou e outro que ainda está fora. Devolve as peças do
- * cadastro antigo, que é do site e não existe neste banco.
+ * Caminhão 2 para o cadastro do Ferramental, que o pecasDoFerramental grava.
  */
 export async function ferramentasEEnvios(db, c, guardar) {
   const so2 = { [c.c1]: 0, [c.c3]: 0 };
@@ -605,8 +605,9 @@ export async function laudosDasFerramentas(db, c, guardar) {
   await tudoEntrou(db);
 }
 
-/** O cadastro do Ferramental, que a aba Laudos lê direto da tabela. */
-export async function pecasDoFerramental(db, c) {
+/** O cadastro do Ferramental, que a aba Laudos lê direto da tabela. `mais`: outras peças, além destas. */
+export async function pecasDoFerramental(db, c, mais = []) {
+  let numero = 4100;
   const peca = (descricao, numero_laudo, vence, resto) => ({
     id: novoId(),
     descricao,
@@ -616,6 +617,7 @@ export async function pecasDoFerramental(db, c) {
     data_vencimento_laudo: vence === null ? null : dia(vence),
     localizacao: null,
     funcionario_id: null,
+    numero_serie: `NS-${(numero += 7)}`,
     ...resto,
   });
   const em = (localizacao) => ({ localizacao });
@@ -639,14 +641,16 @@ export async function pecasDoFerramental(db, c) {
     peca(LUVA, "LV-2207", 19),
     peca(LUVA, null, 30, com("ana", "Ana da Turma")),
     peca("BASTÃO PEGA-TUDO", "BP 0031", 140),
-    peca("BASTÃO DE MANOBRA OU VARA TELESCÓPICA", null, null),
+    peca("BASTÃO DE MANOBRA OU VARA TELESCÓPICA", null, null, { numero_serie: null }),
+    ...mais,
   ];
-  for (const p of pecas) {
-    const colunas = ["empresa_id", ...Object.keys(p)];
-    const valores = colunas.map((_, i) => `$${i + 1}`);
-    await db.query(`insert into public.ferramenta (${colunas}) values (${valores})`, [
-      c.e1,
-      ...Object.values(p),
-    ]);
+  for (const [i, p] of pecas.entries()) {
+    const linha = { empresa_id: c.e1, codigo: `FER-${i + 1}`, ...p };
+    const colunas = Object.keys(linha);
+    const valores = colunas.map((_, n) => `$${n + 1}`);
+    await db.query(
+      `insert into public.ferramenta (${colunas}) values (${valores})`,
+      Object.values(linha)
+    );
   }
 }

@@ -460,8 +460,13 @@ function papelDasPendencias(caminhao, { irregular, envios }) {
         situacao: prazoDoEnvio(envio, hoje).palavra,
       };
       if (envio.tipo === "oficina") return dele(envio) ? [{ nome: "O caminhão", ...onde }] : [];
+      // a que foi pela lista de vencimentos é dele pelo lugar, que a peça do cadastro não tem pendência
+      const eDele = (i) =>
+        i.cadastro_id
+          ? i.caminhao === caminhao.apelido
+          : ferramentas.some((f) => f.id === i.pendencia_id);
       return envio.itens
-        .filter((i) => i.situacao === "fora" && ferramentas.some((f) => f.id === i.pendencia_id))
+        .filter((i) => i.situacao === "fora" && eDele(i))
         .map((i) => ({ nome: i.nome, quantas: i.fora, ...onde }));
     });
 

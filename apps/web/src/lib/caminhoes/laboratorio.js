@@ -5,20 +5,9 @@ import { formatarDataBR } from "@/lib/financeiro-utils";
 import { comoVoltou } from "./decisao";
 import { contadas } from "./ferramentas";
 import { vencimento } from "./laudos";
-import { chaveDaMarcada, chaveDaPeca } from "./manutencao";
+import { chaveDaMarcada, chaveDaPeca, ultimasIdas } from "./manutencao";
 
 // ─── Onde ela anda ──────────────────────────────────────────────────────────
-
-const idasDe = (envios, vale) =>
-  envios.flatMap((envio) => envio.itens.filter(vale).map((item) => ({ envio, item })));
-
-/** A última ida de cada peça pela lista, sem as canceladas: { cadastro_id: { envio, item } }. */
-const ultimasIdas = (envios) =>
-  new Map(
-    idasDe(envios, (i) => i.cadastro_id && i.situacao !== "cancelado")
-      .sort((a, b) => a.envio.numero - b.envio.numero)
-      .map((ida) => [ida.item.cadastro_id, ida])
-  );
 
 /** O número com que a peça vai escrita num envio: o de série ou, sem ele, o do laudo. */
 const numeroDa = ({ serie, numero }) => serie ?? (numero && `Laudo ${numero}`);
@@ -65,10 +54,11 @@ function ondeAnda(p, ida, iguais = []) {
 export function comEnvios(pecas, envios = []) {
   const idas = ultimasIdas(envios);
   const daVistoria = new Map();
-  for (const ida of idasDe(envios, (i) => i.pendencia_id && i.situacao === "fora")) {
-    const chave = chaveDaMarcada(ida.item);
-    daVistoria.set(chave, [...(daVistoria.get(chave) ?? []), ida]);
-  }
+  for (const envio of envios)
+    for (const item of envio.itens.filter((i) => i.pendencia_id && i.situacao === "fora")) {
+      const chave = chaveDaMarcada(item);
+      daVistoria.set(chave, [...(daVistoria.get(chave) ?? []), { envio, item }]);
+    }
   const lista = pecas.map((p) => ({
     ...p,
     ...ondeAnda(p, idas.get(p.id), daVistoria.get(chaveDaPeca({ ...p, caminhao: p.onde }))),
@@ -112,32 +102,42 @@ export function partesDaLista(pecas, lugares, situacao, hoje) {
 
 // ─── O laudo novo ───────────────────────────────────────────────────────────
 
+const faltam = (itens) => itens.filter((i) => !i.laudo_vence);
+
 /** As que voltaram aprovadas e são peça do cadastro. A que já foi outra vez ganha o laudo no envio mais novo. */
 export function ganhamLaudo(envio, envios) {
-  const foiDeNovo = new Set(
-    idasDe(envios, (i) => i.cadastro_id && i.situacao !== "cancelado")
-      .filter((ida) => ida.envio.numero > envio.numero)
-      .map(({ item }) => item.cadastro_id)
-  );
-  return envio.itens.filter((i) => i.cadastro_id && i.boas > 0 && !foiDeNovo.has(i.cadastro_id));
+  const idas = ultimasIdas(envios);
+  const foiDeNovo = (i) => idas.get(i.cadastro_id)?.envio.numero > envio.numero;
+  return envio.itens.filter((i) => i.cadastro_id && i.boas > 0 && !foiDeNovo(i));
 }
-export const semLaudoNovo = (envio, envios) =>
-  ganhamLaudo(envio, envios).filter((i) => !i.laudo_vence);
+export const semLaudoNovo = (envio, envios) => faltam(ganhamLaudo(envio, envios));
 
 /** "Luva isolante classe 2, S-100": várias têm o mesmo nome. */
 export const qualDelas = ({ nome, serie }) => [nome, serie].filter(Boolean).join(", ");
 
 /**
- * O que está nos campos de cada linha: o que a pessoa escreveu, ou o que já estava gravado, ou a data de `todas`.
+ * O nome do campo da data que vale para várias, ou null. As que já têm o laudo novo ficam com a data delas: o laboratório
+ * pode devolver em duas vezes. Quando todas já têm, a data é para corrigir todas.
+ */
+export function dataDeVarias(itens) {
+  const sem = faltam(itens).length;
+  if ((sem || itens.length) < 2) return null;
+  return `Vencimento igual para ${sem && sem < itens.length ? "as que faltam" : "todas"}`;
+}
+
+/**
+ * O que está nos campos de cada linha: o que a pessoa escreveu nela, ou a data de `todas`, ou o que já estava gravado.
  * `escritos`: { id: { numero, vence } }, só o que ela mudou.
  */
-export const laudosEscritos = (itens, escritos, todas) =>
-  itens.map(({ id, laudo_numero, laudo_vence }) => ({
+export function laudosEscritos(itens, escritos, todas) {
+  const falta = faltam(itens).length > 0;
+  return itens.map(({ id, laudo_numero, laudo_vence }) => ({
     id,
     numero: laudo_numero ?? "",
-    vence: laudo_vence ?? todas,
+    vence: (falta && laudo_vence) || todas || laudo_vence || "",
     ...escritos[id],
   }));
+}
 
 const mudou = (item, { numero, vence }) =>
   numero.trim() !== (item.laudo_numero ?? "") || vence !== (item.laudo_vence ?? "");
@@ -158,7 +158,8 @@ export const diasDoLaudo = ({ saiu_em }) => ({
 /** A frase do que falta para gravar, ou null. */
 export function conferirLaudos(envio, itens, campos) {
   const mudadas = juntos(itens, campos).filter(({ item, campo }) => mudou(item, campo));
-  if (!mudadas.length) return "Escreva o vencimento do laudo novo.";
+  if (!mudadas.length)
+    return faltam(itens).length ? "Escreva o vencimento do laudo novo." : "Nada mudou ainda.";
   const semData = mudadas.find(({ campo }) => !campo.vence);
   if (semData) return `Escreva o vencimento: ${qualDelas(semData.item)}.`;
   const { min, max } = diasDoLaudo(envio);

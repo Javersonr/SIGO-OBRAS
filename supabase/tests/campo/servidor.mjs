@@ -49,7 +49,6 @@ const guardar = (ref, bytes, mime) => {
 };
 const c = await empresaDeMentira(db, guardar);
 const BALDES = ["inspecoes", "laudos"]; // para onde o escritório manda arquivo
-await pecasDoFerramental(db, c); // o cadastro antigo de ferramentas, com o número e a validade do laudo
 if (process.argv[4]) {
   const lista = JSON.parse(fs.readFileSync(process.argv[4], "utf8")).map(({ foto, ...f }) => {
     if (!foto) return f;
@@ -57,8 +56,9 @@ if (process.argv[4]) {
     return { ...f, foto_ref: guardar(`inspecoes/${c.e1}/${foto}`, bytes, "image/jpeg") };
   });
   await rpc(db, c.sst, "cam_ferramentas_salvar", [c.e1, lista]);
+  await pecasDoFerramental(db, c);
 } else {
-  pecas.push(...(await ferramentasEEnvios(db, c, guardar)));
+  await pecasDoFerramental(db, c, await ferramentasEEnvios(db, c, guardar));
   await laudosDasFerramentas(db, c, guardar);
 }
 const avisos = [];

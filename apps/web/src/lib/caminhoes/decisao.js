@@ -6,7 +6,7 @@ import { numeroBr } from "@/lib/numero-br";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { formatNumber } from "@/lib/formatters";
 import { contadas } from "./ferramentas";
-import { fazNaOficina, podeIr, separarFerramentas } from "./manutencao";
+import { destinoDe, fazNaOficina, podeIr, separarFerramentas } from "./manutencao";
 import {
   contarItens,
   doSistema,
@@ -410,12 +410,12 @@ export function porQueSeparado({ motivo, erro, dados, ...s }, hoje) {
 /**
  * As do caminhão, contadas: "2 ferramentas que faltam ou estão com defeito, 1 para manutenção, 19 na manutenção". `falta`:
  * se há o que resolver. As que já foram num envio que não voltou não esperam nada do gestor, a não ser que a equipe
- * tenha avisado de novo depois do envio.
+ * tenha avisado de novo depois do envio; as que voltaram do laboratório aprovadas, também não.
  */
 export function ferramentasParaResolver({ id }, ferramentas, envios = []) {
   const dele = ferramentas.filter((f) => f.caminhao_id === id);
-  const { fora } = separarFerramentas(dele, envios);
-  const aqui = dele.filter((f) => !fora.includes(f));
+  const { laudo, conserto, falta, fora } = separarFerramentas(dele, envios);
+  const aqui = [...laudo, ...conserto, ...falta];
   const manutencao = aqui.filter((f) => f.tipo === "manutencao").length;
   const outras = aqui.length - manutencao;
   const itens = envios.flatMap((envio) => envio.itens);
@@ -780,5 +780,19 @@ export const voltasRuins = (f, envios = []) =>
       .map((i) => `Envio ${envio.numero}, ${envio.fornecedor}: ${comoVoltou(i, envio.tipo)}`)
   );
 
-/** De foramPelaLista: "2 no laboratório, envio 4". */
-export const noLaboratorio = ({ numero, quantas }) => `${quantas} no laboratório, envio ${numero}`;
+/**
+ * Onde andam as iguais a ela que foram pela lista de vencimentos: ["2 no laboratório, 1 reprovada, envio 4"]. `pelaLista`: o
+ * que foramPelaLista devolve. Como elas voltaram só interessa na de laudo vencido.
+ */
+export const iguaisNoLaboratorio = (f, pelaLista) =>
+  pelaLista(f)
+    .filter(({ fora }) => fora > 0 || destinoDe(f) === "laudo")
+    .map(({ numero, fora, ...volta }) =>
+      [
+        fora > 0 && `${fora} no laboratório`,
+        ...contadasNaVolta("laboratorio", volta),
+        `envio ${numero}`,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    );

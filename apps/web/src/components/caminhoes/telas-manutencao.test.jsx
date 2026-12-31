@@ -1868,6 +1868,13 @@ describe("o laboratório, direto da lista de vencimentos", () => {
     // com duas no caminhão, a outra pode estar aqui: fica na lista, e a tela diz que uma já foi
     expect(nomes(tela(duas, [foi]))).toContain(BOTAO);
     expect(texto(tela(duas, [foi]))).toContain("1 no laboratório, envio 3");
+    // voltou aprovada: não é mais laudo vencido, e ninguém manda de novo
+    const voltou = envio({ aberto: false, itens: [daLista(APROVADA)] });
+    expect(texto(tela(marcada, [voltou]))).not.toMatch(/Enviar para|com laudo vencido/);
+    // a reprovada, sim, e a tela diz que ela já foi
+    const ruim = envio({ aberto: false, itens: [daLista({ ...APROVADA, boas: 0, sem_conserto: 1 })] }); // prettier-ignore
+    expect(nomes(tela(marcada, [ruim]))).toContain(BOTAO);
+    expect(texto(tela(marcada, [ruim]))).toContain("1 reprovada, envio 3");
   });
 });
 

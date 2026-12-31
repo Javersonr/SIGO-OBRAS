@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { escreverLaudos } from "@/lib/caminhoes/dados";
 import {
   conferirLaudos,
+  dataDeVarias,
   diasDoLaudo,
   ganhamLaudo,
   laudosEscritos,
@@ -57,7 +58,7 @@ function Laudo({ item, campo, dias, ocupado, mudar }) {
 export default function LaudosNovos({ envio, envios, recarregar, aoFechar }) {
   // a lista é a de quando a folha abriu: a tela de trás se atualiza sozinha, e o que foi escrito não se perde
   const [itens] = useState(() => linhasDoEnvio({ itens: ganhamLaudo(envio, envios) }));
-  const [todas, setTodas] = useState(""); // o vencimento igual para todas
+  const [todas, setTodas] = useState(""); // a data que vale para várias
   const [escritos, setEscritos] = useState({}); // só o que a pessoa mudou: { id: { numero, vence } }
   const [pronto, setPronto] = useState("");
   const { fazer, ocupado, erro } = useAcao();
@@ -65,6 +66,7 @@ export default function LaudosNovos({ envio, envios, recarregar, aoFechar }) {
   const laudos = laudosParaGravar(itens, campos);
   const resumo = resumoDosLaudos(laudos);
   const dias = diasDoLaudo(envio);
+  const varias = dataDeVarias(itens);
   const mudar = (id, novo) =>
     setEscritos((antes) => ({ ...antes, [id]: { ...antes[id], ...novo } }));
   const gravar = () =>
@@ -117,8 +119,8 @@ export default function LaudosNovos({ envio, envios, recarregar, aoFechar }) {
         </Gravar>
       }
     >
-      {itens.length > 1 && (
-        <Campo nome="Vencimento igual para todas">
+      {varias && (
+        <Campo nome={varias}>
           <Input
             type="date"
             className={GRANDE}

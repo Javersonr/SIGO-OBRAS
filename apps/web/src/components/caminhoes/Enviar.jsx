@@ -16,8 +16,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { enviarParaManutencao, lerFornecedores, lerPecasDoCadastro } from "@/lib/caminhoes/dados";
 import {
   deQuem,
+  iguaisNoLaboratorio,
   listasDoEnvio,
-  noLaboratorio,
   oQueDisse,
   voltasRuins,
 } from "@/lib/caminhoes/decisao";
@@ -378,7 +378,7 @@ export default function Enviar({
       quantidade,
       todas,
       varias: todas > 1,
-      disse: [oQueDisse(f), deQuem(f), ...pelaLista(f).map(noLaboratorio)].filter(Boolean),
+      disse: [oQueDisse(f), deQuem(f), ...iguaisNoLaboratorio(f, pelaLista)].filter(Boolean),
     };
   };
   const doDefeito = (p) => {

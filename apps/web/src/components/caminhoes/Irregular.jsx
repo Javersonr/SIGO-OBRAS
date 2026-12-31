@@ -7,6 +7,7 @@ import {
   comoResolveu,
   descreverSeparado,
   gruposDe,
+  iguaisNoLaboratorio,
   linhasDaFerramenta,
   marcasDe,
   opcoesDaFerramenta,
@@ -16,7 +17,6 @@ import {
   quemDecide,
   resumoDaFerramenta,
   seloDe,
-  noLaboratorio,
   voltasRuins,
 } from "@/lib/caminhoes/decisao";
 import { foramPelaLista, podeIr, separarFerramentas } from "@/lib/caminhoes/manutencao";
@@ -111,10 +111,10 @@ const Cartao = ({ titulo, selo, detalhe, fotos, children }) => (
 
 /**
  * `parte`: laudo, conserto ou falta, o grupo em que ela está. `enviar()`: abre a folha Enviar só com ela marcada. Sem
- * ele o botão não aparece: a FALTA do celular não vai. `envios`: para dizer se ela já foi e voltou reprovada, ou se
- * alguma igual a ela está no laboratório.
+ * ele o botão não aparece: a FALTA do celular não vai. `envios`: para dizer se ela já foi e voltou reprovada. `pelaLista`:
+ * para dizer se alguma igual a ela foi pela lista de vencimentos.
  */
-function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
+function Ferramenta({ f, parte, hoje, edita, envios, pelaLista, enviar, recarregar }) {
   // o selo diz o que a parte diz: "Com defeito" na de laudo vencido parecia ferramenta quebrada
   const { cor, palavra } =
     parte === "laudo"
@@ -126,13 +126,11 @@ function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
       selo={
         <>
           <Selo cor={cor}>{palavra}</Selo>
-          {[...voltasRuins(f, envios), ...foramPelaLista(envios)(f).map(noLaboratorio)].map(
-            (aviso) => (
-              <p key={aviso} className="break-words font-medium text-amber-800">
-                {aviso}
-              </p>
-            )
-          )}
+          {[...voltasRuins(f, envios), ...iguaisNoLaboratorio(f, pelaLista)].map((aviso) => (
+            <p key={aviso} className="break-words font-medium text-amber-800">
+              {aviso}
+            </p>
+          ))}
         </>
       }
       detalhe={[oQueDisse(f), ...linhasDaFerramenta(f, hoje)]}
@@ -251,6 +249,7 @@ export default function Irregular({ painel, irregular, envios, empresa, recarreg
   const { hoje, problemas, ferramentas, trocados, separados, resolvidos } = irregular;
   const { decidir, documentos, telefone, conserto, programadas } = gruposDe(problemas);
   const partes = separarFerramentas(ferramentas, envios);
+  const pelaLista = foramPelaLista(envios);
   const manutencao = { painel, irregular, envios, empresa, recarregar };
   const edita = irregular.posso_editar;
 
@@ -299,6 +298,7 @@ export default function Irregular({ painel, irregular, envios, empresa, recarreg
                         hoje={hoje}
                         edita={edita}
                         envios={envios}
+                        pelaLista={pelaLista}
                         enviar={enviarSo(parte, { id, nome }, f)}
                         recarregar={recarregar}
                       />

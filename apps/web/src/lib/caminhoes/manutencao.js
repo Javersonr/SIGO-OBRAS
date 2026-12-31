@@ -85,43 +85,60 @@ export const chaveDaPeca = ({ nome, com, caminhao }) =>
   chave(nomeCurto(nome)?.nome, com ?? caminhao);
 export const chaveDaMarcada = ({ nome, quem, caminhao }) => chave(nome, quem ?? caminhao);
 
+/** A última ida de cada peça pela lista de vencimentos, sem as canceladas: { cadastro_id: { envio, item } }. */
+export const ultimasIdas = (envios = []) =>
+  new Map(
+    [...envios]
+      .sort((a, b) => a.numero - b.numero)
+      .flatMap((envio) =>
+        envio.itens
+          .filter((i) => i.cadastro_id && i.situacao !== "cancelado")
+          .map((item) => [item.cadastro_id, { envio, item }])
+      )
+  );
+
 /**
- * O que está no laboratório porque foi pela lista de vencimentos. Devolve uma função: da ferramenta do cam_irregular, as
- * iguais a ela que estão lá, [{ numero, em, quantas }], uma por envio.
+ * O que foi ao laboratório pela lista de vencimentos. Devolve uma função: da ferramenta do cam_irregular, como estão as
+ * iguais a ela, [{ numero, em, fora, boas, sem_conserto }], uma por envio.
  */
-export function foramPelaLista(envios = []) {
+export function foramPelaLista(envios) {
   const idas = new Map();
-  for (const { numero, em, itens } of envios)
-    for (const item of itens.filter((i) => i.cadastro_id && i.situacao === "fora")) {
-      const dela = idas.get(chaveDaPeca(item)) ?? new Map();
-      const quantas = (dela.get(numero)?.quantas ?? 0) + item.fora;
-      idas.set(chaveDaPeca(item), dela.set(numero, { numero, em, quantas }));
-    }
+  for (const { envio, item } of ultimasIdas(envios).values()) {
+    const { numero, em } = envio;
+    const chave = chaveDaPeca(item);
+    const delas = idas.get(chave) ?? new Map();
+    const ate = delas.get(numero) ?? { numero, em, fora: 0, boas: 0, sem_conserto: 0 };
+    for (const como of ["fora", "boas", "sem_conserto"]) ate[como] += item[como] ?? 0;
+    idas.set(chave, delas.set(numero, ate));
+  }
   return ({ ferramenta: nome, quem, caminhao }) => [
     ...(idas.get(chaveDaMarcada({ nome, quem, caminhao }))?.values() ?? []),
   ];
 }
 
 /**
- * As ferramentas do cam_irregular por destino: { laudo, conserto, falta, fora }. `fora`: as que já foram num envio que
- * não voltou (`envios`, os do cam_manutencoes); não dá para mandar de novo. A de laudo vencido também está fora quando
- * todas as iguais a ela foram pela lista de vencimentos. Se sobrou alguma aqui, ou se a equipe avisou de novo depois que
- * elas saíram, ela fica: pode ser outra.
+ * As ferramentas do cam_irregular por destino: { laudo, conserto, falta, fora, aprovada }. `fora`: as que já foram num
+ * envio que não voltou (`envios`, os do cam_manutencoes); não dá para mandar de novo. A de laudo vencido também está fora
+ * quando todas as iguais a ela foram pela lista de vencimentos. `aprovada`: todas voltaram de lá aprovadas, e não há mais o
+ * que fazer com ela; quem fecha o aviso é a vistoria seguinte. Se sobrou alguma aqui, se uma foi reprovada, ou se a equipe
+ * avisou de novo depois que elas saíram, ela continua na lista: pode ser outra.
  */
 export function separarFerramentas(ferramentas, envios = []) {
   const itens = envios.flatMap((envio) => envio.itens);
   const foram = new Set(itens.filter((i) => i.situacao === "fora").map((i) => i.pendencia_id));
   const pelaLista = foramPelaLista(envios);
-  const todasForam = (f) =>
-    pelaLista(f)
-      .filter(({ em }) => new Date(f.visto_em) < new Date(em))
-      .reduce((soma, { quantas }) => soma + quantas, 0) >= (f.quantidade ?? 1);
-  const partes = { laudo: [], conserto: [], falta: [], fora: [] };
-  for (const f of ferramentas) {
+  const ondeEsta = (f) => {
+    if (foram.has(f.id)) return "fora";
     const destino = destinoDe(f);
-    const foi = foram.has(f.id) || (destino === "laudo" && todasForam(f));
-    partes[foi ? "fora" : destino].push(f);
-  }
+    if (destino !== "laudo") return destino;
+    const idas = pelaLista(f).filter(({ em }) => new Date(f.visto_em) < new Date(em));
+    const quantas = (como) => idas.reduce((soma, ida) => soma + ida[como], 0);
+    const todas = idas.length > 0 && quantas("fora") + quantas("boas") >= (f.quantidade ?? 1);
+    if (!todas) return destino;
+    return quantas("fora") > 0 ? "fora" : "aprovada";
+  };
+  const partes = { laudo: [], conserto: [], falta: [], fora: [], aprovada: [] };
+  for (const f of ferramentas) partes[ondeEsta(f)].push(f);
   return partes;
 }
 
