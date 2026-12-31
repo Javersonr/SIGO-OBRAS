@@ -166,7 +166,11 @@ export default function Caminhoes({
           key={empresaId}
           empresaAtiva={empresaAtiva}
           painel={painel}
+          irregular={irregular}
+          envios={envios}
           versao={`${pedidos}/${voltas}`}
+          recarregar={recarregar}
+          irPara={irPara}
         />
       )}
       {parte === "guias" && (

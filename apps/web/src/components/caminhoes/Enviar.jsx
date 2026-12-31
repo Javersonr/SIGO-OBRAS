@@ -14,11 +14,18 @@ import {
 } from "@/components/ui/select-busca";
 import { Textarea } from "@/components/ui/textarea";
 import { enviarParaManutencao, lerFornecedores, lerPecasDoCadastro } from "@/lib/caminhoes/dados";
-import { deQuem, listasDoEnvio, oQueDisse, voltasRuins } from "@/lib/caminhoes/decisao";
+import {
+  deQuem,
+  listasDoEnvio,
+  noLaboratorio,
+  oQueDisse,
+  voltasRuins,
+} from "@/lib/caminhoes/decisao";
 import { soNumeros } from "@/lib/caminhoes/ferramentas";
 import {
   arrumarCnpj,
   conferirEnvio,
+  foramPelaLista,
   itemDaFerramenta,
   itemDoDefeito,
   linkDoWhatsApp,
@@ -165,26 +172,28 @@ function Linha({ linha, mudar }) {
           ))}
         </span>
       </label>
-      {/* o defeito não tem número de série */}
-      {marcada && serie != null && (
+      {/* o defeito não tem número de série, e o da peça do cadastro quem sabe é o cadastro */}
+      {marcada && (varias || serie != null) && (
         <div className="flex gap-2 pl-9 text-sm">
           {varias && (
             <div className="w-20 shrink-0">
               <Quantas valor={quantidade} mudar={(quantas) => mudar({ quantidade: quantas })} />
             </div>
           )}
-          <div className="min-w-0 flex-1">
-            <Campo nome="Número de série">
-              {/* cresce com o que está escrito: são até dez números numa linha só */}
-              <Textarea
-                className="min-h-11 resize-none py-2.5 text-base [field-sizing:content] md:text-base"
-                rows={Math.ceil(serie.length / 24) || 1}
-                maxLength={500}
-                value={serie}
-                onChange={(e) => mudar({ serie: e.target.value })}
-              />
-            </Campo>
-          </div>
+          {serie != null && (
+            <div className="min-w-0 flex-1">
+              <Campo nome="Número de série">
+                {/* cresce com o que está escrito: são até dez números numa linha só */}
+                <Textarea
+                  className="min-h-11 resize-none py-2.5 text-base [field-sizing:content] md:text-base"
+                  rows={Math.ceil(serie.length / 24) || 1}
+                  maxLength={500}
+                  value={serie}
+                  onChange={(e) => mudar({ serie: e.target.value })}
+                />
+              </Campo>
+            </div>
+          )}
         </div>
       )}
       {marcada && aviso && <p className="pl-9 text-sm font-medium text-amber-800">{aviso}</p>}
@@ -192,13 +201,18 @@ function Linha({ linha, mudar }) {
   );
 }
 
-/** As linhas de um caminhão. As do caminhão do botão vêm sem título: o nome dele já está no alto da folha. */
-function Parte({ parte, todas, mudar }) {
+/**
+ * As linhas de um caminhão. As do caminhão do botão vêm sem título: o nome dele já está no alto da folha. `conta`: na lista
+ * de vencimentos, quantas estão marcadas na dobra fechada.
+ */
+function Parte({ parte, todas, conta, mudar }) {
   const { nome, marcada, linhas } = parte;
+  const quantas = linhas.length;
+  const vao = linhas.filter((l) => l.marcada).length;
   const marcar = (sim) => mudar(Object.fromEntries(linhas.map(({ id }) => [id, { marcada: sim }])));
   const lista = (
     <>
-      {linhas.length > 1 && (
+      {quantas > 1 && (
         <div className="grid grid-cols-2 gap-2">
           <Button variant="outline" className="h-11" onClick={() => marcar(true)}>
             Marcar {todas}
@@ -217,7 +231,11 @@ function Parte({ parte, todas, mudar }) {
   );
   if (marcada) return lista;
   return (
-    <Dobra titulo={nome} total={linhas.length}>
+    <Dobra
+      titulo={nome}
+      total={conta ? `${vao} de ${quantas} marcadas` : quantas}
+      dobrada={quantas > MUITAS}
+    >
       {lista}
     </Dobra>
   );
@@ -290,12 +308,14 @@ export function Gravado({ envio, empresa, erro, ocupado, baixar, aoFechar }) {
 
 /**
  * `caminhao`: { id, nome }, o do cartão em que a pessoa tocou. `so`: a ferramenta, quando o toque foi no botão dela; aí
- * só ela vem marcada, e as outras do caminhão ficam logo abaixo, para marcar se forem junto.
+ * só ela vem marcada, e as outras do caminhão ficam logo abaixo, para marcar se forem junto. `lista`: as partes de
+ * partesDaLista, quando o que vai são peças do cadastro, e não o que a equipe marcou na vistoria.
  */
 export default function Enviar({
   tipo,
   caminhao,
   so,
+  lista,
   painel,
   irregular,
   envios,
@@ -306,7 +326,7 @@ export default function Enviar({
   const { hoje } = irregular;
   const oficina = tipo === "oficina";
   // a lista é a de quando a folha abriu: a tela de trás se atualiza sozinha, e o que foi marcado não se perde
-  const [listas] = useState(() => listasDoEnvio(tipo, caminhao.id, irregular, envios, so));
+  const [listas] = useState(() => lista ?? listasDoEnvio(tipo, caminhao.id, irregular, envios, so));
   const [dados, setDados] = useState(() => ({
     id: crypto.randomUUID(), // nasce com a folha: tocar duas vezes não cria dois envios
     fornecedor_id: "",
@@ -322,7 +342,7 @@ export default function Enviar({
   const fornecedores = useDados(() => lerFornecedores(empresa.id), [empresa.id]);
   // se o cadastro das peças não vier, dá para enviar assim mesmo: só falta o número de série
   const { dados: pecas } = useDados(
-    () => (oficina ? [] : lerPecasDoCadastro(empresa.id)),
+    () => (oficina || lista ? [] : lerPecasDoCadastro(empresa.id)),
     [empresa.id]
   );
   const gravacao = useAcao();
@@ -342,6 +362,7 @@ export default function Enviar({
     }));
 
   const noPainel = (id) => painel.caminhoes.find((c) => c.id === id);
+  const pelaLista = foramPelaLista(envios);
   const daFerramenta = (f, mudou) => {
     const todas = f.quantidade ?? 1;
     // ao conserto quase nunca vão todas as iguais, e a que já voltou reprovada só sai da lista quando vão todas: nesses
@@ -357,7 +378,7 @@ export default function Enviar({
       quantidade,
       todas,
       varias: todas > 1,
-      disse: [oQueDisse(f), deQuem(f)].filter(Boolean),
+      disse: [oQueDisse(f), deQuem(f), ...pelaLista(f).map(noLaboratorio)].filter(Boolean),
     };
   };
   const doDefeito = (p) => {
@@ -366,9 +387,10 @@ export default function Enviar({
   };
   const partes = listas.map(({ nome, marcada, itens }) => ({
     nome,
-    marcada,
+    marcada: lista ? !nome : marcada,
     linhas: itens.map((x) => {
       const mudou = dados.linhas[x.id];
+      if (lista) return { ...x, ...mudou };
       return {
         id: x.id,
         marcada: marcada && (!so || x.id === so),
@@ -389,8 +411,11 @@ export default function Enviar({
     volta_prevista: volta_prevista || null,
     observacao: observacao.trim() || null,
     itens: [
-      ...vao.map(({ pendencia_id, problema_id, nome, quantidade, motivo, serie, vence }) => ({
-        ...(oficina ? { problema_id } : { pendencia_id, serie, vence }),
+      ...vao.map(({ quantidade, nome, motivo, ...l }) => ({
+        ...(oficina
+          ? { problema_id: l.problema_id }
+          : { pendencia_id: l.pendencia_id, serie: l.serie, vence: l.vence }),
+        cadastro_id: l.cadastro_id,
         nome,
         quantidade: Number(quantidade),
         motivo,
@@ -401,7 +426,7 @@ export default function Enviar({
   const paraQuem = eNovo
     ? novo.nome.trim()
     : fornecedores.dados?.find((f) => f.id === fornecedor_id)?.nome;
-  const tem = Object.fromEntries(vao.map((l) => [l.pendencia_id, l.todas]));
+  const tem = Object.fromEntries(vao.map((l) => [l.pendencia_id ?? l.cadastro_id, l.todas]));
   const falta = conferirEnvio(envio, hoje, tem);
 
   const baixar = (gravado) =>
@@ -460,7 +485,13 @@ export default function Enviar({
       <section className="space-y-3">
         <Pergunta>O que vai?</Pergunta>
         {partes.map((parte, i) => (
-          <Parte key={i} parte={parte} todas={oficina ? "todos" : "todas"} mudar={mudarLinhas} />
+          <Parte
+            key={i}
+            parte={parte}
+            todas={oficina ? "todos" : "todas"}
+            conta={Boolean(lista)}
+            mudar={mudarLinhas}
+          />
         ))}
         {outras.map((outra) => (
           <Outra

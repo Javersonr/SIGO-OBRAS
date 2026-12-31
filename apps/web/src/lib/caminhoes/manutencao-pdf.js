@@ -49,7 +49,12 @@ const quantas = (rotulo) => [rotulo, 16, (l) => l.quantas, { letra: 11, peso: "b
 const serie = (rotulo, largura) => [rotulo, largura, (l) => l.serie, { menor: 1 }];
 const texto = (rotulo, largura) => [rotulo, largura, (l) => l.texto];
 const situacao = (rotulo) => [rotulo, 37, (l) => l.situacao];
-const observacao = (largura) => ["Observação", largura, (l) => l.aviso, { letra: 8 }];
+const observacao = (largura, texto = (l) => l.aviso) => [
+  "Observação",
+  largura,
+  texto,
+  { letra: 8 },
+];
 const CONFERIDO = ["Conferido", 18];
 const FEITO = ["Feito", 15];
 
@@ -61,7 +66,8 @@ const COLUNAS = {
     serie("Nº de série no cadastro", 42),
     ["Vence em", 20, (l) => l.vence],
     CONFERIDO,
-    observacao(28),
+    // a que foi pela lista de vencimentos leva o número do laudo antigo; sem número de série, ele já está ao lado dela
+    observacao(28, (l) => l.aviso ?? (l.cadastro_id && l.motivo !== l.serie && l.motivo)),
   ],
   conserto: [
     N,

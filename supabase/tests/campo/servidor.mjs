@@ -49,7 +49,7 @@ const guardar = (ref, bytes, mime) => {
 };
 const c = await empresaDeMentira(db, guardar);
 const BALDES = ["inspecoes", "laudos"]; // para onde o escritório manda arquivo
-const pecas = pecasDoFerramental(c); // o cadastro antigo de ferramentas, com o número de série e a validade do laudo
+await pecasDoFerramental(db, c); // o cadastro antigo de ferramentas, com o número e a validade do laudo
 if (process.argv[4]) {
   const lista = JSON.parse(fs.readFileSync(process.argv[4], "utf8")).map(({ foto, ...f }) => {
     if (!foto) return f;
@@ -285,9 +285,10 @@ async function responder(req, res) {
   // as tabelas do site que a aba lê direto: { nome: "Fornecedor" | "Ferramenta" }
   if (url.pathname === "/entidade") {
     const { nome } = JSON.parse(await corpo(req));
-    if (nome === "Ferramenta") return mandar(pecas);
-    const sql = "select * from public.fornecedor where empresa_id = $1 and deleted_at is null";
-    return mandar(await naVez(() => todos(db, sql, [c.e1])));
+    const tabela = nome === "Ferramenta" ? "ferramenta" : "fornecedor";
+    // em jsonb a data vem como no site, "2027-01-10"
+    const sql = `select to_jsonb(t) as linha from public.${tabela} t where empresa_id = $1 and deleted_at is null`;
+    return mandar((await naVez(() => todos(db, sql, [c.e1]))).map(({ linha }) => linha));
   }
   // no lugar do UploadFile do site: { nome, mime, base64, bucket }
   if (url.pathname === "/arquivo" && req.method === "POST") {

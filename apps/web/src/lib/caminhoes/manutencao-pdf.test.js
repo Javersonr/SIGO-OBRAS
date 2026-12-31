@@ -169,6 +169,24 @@ describe("a lista do envio", () => {
     conferirFolhas();
   });
 
+  it("laboratório, pela lista de vencimentos: a Observação leva o número do laudo antigo, uma vez só", async () => {
+    const daLista = (serie, motivo) =>
+      item({ pendencia_id: null, cadastro_id: "k1", serie, motivo, aviso: undefined });
+    const itens = [
+      daLista("S-1", "Laudo 90180"),
+      daLista("Laudo 90181", "Laudo 90181"), // sem número de série: já está na coluna ao lado
+      daLista(null, null),
+      item({ serie: "S-2", motivo: "Laudo vencido", aviso: "No cadastro são 4." }),
+    ];
+    await baixarEnvio(envio({ itens }), empresa);
+    expect(escrito().filter((t) => /^(Laudo|No cadastro)/.test(t))).toEqual([
+      "Laudo 90180",
+      "Laudo 90181",
+      "No cadastro são 4.",
+    ]);
+    conferirFolhas();
+  });
+
   it("o que não tem fica com a linha em branco, para escrever", async () => {
     const vazio = { fornecedor_telefone: null, fornecedor_cnpj: "", volta_prevista: null };
     const semNumero = item({ serie: null, vence: null });

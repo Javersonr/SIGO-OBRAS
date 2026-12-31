@@ -14,6 +14,7 @@ import {
   comoVoltou,
   conferirVolta,
   deQuem,
+  FALTA_LAUDO,
   itensDaVolta,
   jaGravou,
   marcouAlgo,
@@ -136,7 +137,11 @@ function quantasSao({ quantidade, fora }) {
 function Ferramenta({ item, palavras, volta, ocupado, mudar }) {
   const uma = item.fora === 1;
   // de várias com o mesmo nome, qual é esta: a reprovada não pode ficar na conta da pessoa errada
-  const qual = [deQuem(item), item.serie && `Nº de série: ${item.serie}`]
+  const qual = [
+    deQuem(item),
+    item.com && `Com ${item.com}`,
+    item.serie && `Nº de série: ${item.serie}`,
+  ]
     .filter(Boolean)
     .join(". ");
   const [calma] = useState(() => criarCalma());
@@ -232,8 +237,9 @@ function Servico({ item, p, decide, ocupado, consertar, feito, abrirGuias }) {
  * `envio`: o da lista, que se atualiza a cada volta registrada. O que a pessoa marca nas ferramentas vale para o envio que
  * ela viu ao abrir a folha: se ele mudar, "Gravar" não pode virar "Voltou tudo certo" debaixo do dedo, nem somar de novo
  * a mesma reprovada. Enquanto grava, nada se marca: a folha diria "Pronto" pelo que foi, e não pelo que está na tela.
+ * `laudos`: abre a folha dos laudos novos, para quando voltar aprovada alguma que está no cadastro.
  */
-export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar }) {
+export default function Chegou({ envio, irregular, recarregar, irPara, laudos, aoFechar }) {
   const { hoje, problemas } = irregular;
   const oficina = envio.tipo === "oficina";
   const [dados, setDados] = useState({ dia: hoje, voltas: {} });
@@ -275,6 +281,7 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
     voltar: aoFechar,
   };
   const gravou = pronto || (perdida && jaGravou(visto, perdida, envio) && perdida.resumo);
+  const escreve = laudos && gravou && gravou.includes(FALTA_LAUDO);
   if (gravou)
     return (
       <Folha {...folha}>
@@ -283,8 +290,16 @@ export default function Chegou({ envio, irregular, recarregar, irPara, aoFechar 
         </Faixa>
         <Anexos arquivos={envio.arquivos} />
         <div className="grid gap-2">
+          {/* já nasce no lugar dele, e espera a lista relida, que é de onde a outra folha tira as aprovadas */}
+          {escreve && (
+            <BotaoGrande disabled={ocupado} onClick={laudos}>
+              Escrever os laudos novos
+            </BotaoGrande>
+          )}
           <Anexar envio={envio} recarregar={recarregar} />
-          <BotaoGrande onClick={aoFechar}>Fechar</BotaoGrande>
+          <BotaoGrande variant={escreve ? "outline" : undefined} onClick={aoFechar}>
+            Fechar
+          </BotaoGrande>
         </div>
       </Folha>
     );

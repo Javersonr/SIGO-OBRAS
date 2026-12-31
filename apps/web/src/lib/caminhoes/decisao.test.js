@@ -1339,6 +1339,25 @@ describe("chegou da manutenção", () => {
     expect(resumo({ Vara: ruim, Luva: ruim })).toBe(`2 reprovadas. ${naLista} ${soNoEnvio}`);
   });
 
+  it("a que foi pela lista de vencimentos: reprovada continua lá, aprovada espera o laudo novo", () => {
+    const doCadastro = { pendencia_id: null, problema_id: null };
+    const itens = [
+      item("Vara", 1, { ...doCadastro, cadastro_id: "k1" }),
+      item("Luva", 1, { ...doCadastro, cadastro_id: "k2" }),
+      item("Cones", 1),
+    ];
+    const resumo = (voltas) =>
+      resumoDaVolta({ ...envio(), itens }, itensDaVolta({ itens }, voltas));
+    const ids = Object.fromEntries(itens.map((i) => [i.nome, i.id]));
+    const [boa, ruim] = [{ boas: 1 }, { sem_conserto: 1 }];
+    expect(resumo({ [ids.Vara]: boa, [ids.Luva]: boa, [ids.Cones]: boa })).toBe(
+      "3 aprovadas. Falta escrever o laudo novo."
+    );
+    expect(resumo({ [ids.Vara]: ruim, [ids.Cones]: boa })).toBe(
+      "1 aprovada, 1 reprovada. O que não ficou bom continua na lista, para resolver. Falta voltar 1 peça."
+    );
+  });
+
   it("o caminhão voltou da oficina: onde fica o que não foi marcado como feito", () => {
     const freio = item("Freio", 1, { pendencia_id: null, problema_id: "p1" });
     const aMao = item("Palheta", 1, { pendencia_id: null, problema_id: null });

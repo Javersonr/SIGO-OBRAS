@@ -4,6 +4,7 @@ import {
   conferirEnvio,
   destinoDe,
   fazNaOficina,
+  foramPelaLista,
   itemDaFerramenta,
   itemDoDefeito,
   linhasDoEnvio,
@@ -225,6 +226,57 @@ describe("para onde vai cada uma", () => {
   });
 });
 
+describe("as que foram pela lista de vencimentos", () => {
+  const ANTES = `${HOJE}T07:20:00-03:00`;
+  const SAIU = `${HOJE}T10:40:00+00:00`; // 7h40 daqui
+  const TODAS = { ferramenta: "Luva isolante de alta tensão", quantidade: 2, visto_em: ANTES };
+  const daLista = (extra) =>
+    item({ pendencia_id: null, cadastro_id: "k1", nome: "Luva isolante 17 kV", ...extra });
+  const separar = (f, ...itens) => {
+    const partes = separarFerramentas([f], [envio({ em: SAIU, itens })]);
+    return Object.keys(partes).find((parte) => partes[parte].length > 0);
+  };
+
+  it("diz quantas das iguais estão no laboratório, e em qual envio", () => {
+    const envios = [
+      envio({ numero: 3, em: SAIU, itens: [daLista(), daLista({ cadastro_id: "k2" })] }),
+      envio({ numero: 4, em: SAIU, itens: [daLista({ cadastro_id: "k3", fora: 3 }), item()] }),
+    ];
+    const la = foramPelaLista(envios);
+    expect(la(ferramenta(TODAS))).toEqual([
+      { numero: 3, em: SAIU, quantas: 2 },
+      { numero: 4, em: SAIU, quantas: 3 },
+    ]);
+    expect(la(ferramenta({ ...TODAS, caminhao: "Caminhão 2" }))).toEqual([]);
+    expect(la(ferramenta({ ...TODAS, quem: "Ana" }))).toEqual([]);
+    expect(la(ferramenta())).toEqual([]);
+    expect(foramPelaLista()(ferramenta(TODAS))).toEqual([]);
+    // a que já voltou, e a que foi cancelada, não estão mais lá
+    const voltou = [daLista({ situacao: "voltou", fora: 0 }), daLista({ situacao: "cancelado" })];
+    expect(foramPelaLista([envio({ itens: voltou })])(ferramenta(TODAS))).toEqual([]);
+  });
+
+  it("a de laudo vencido só sai da lista quando todas as iguais foram", () => {
+    const [uma, outra] = [daLista(), daLista({ cadastro_id: "k2" })];
+    expect(separar(ferramenta(TODAS), uma)).toBe("laudo");
+    expect(separar(ferramenta(TODAS), uma, outra)).toBe("fora");
+    expect(separar(ferramenta({ ...TODAS, quantidade: null }), uma)).toBe("fora");
+    // a quebrada e a que falta continuam: não foi por isso que elas foram ao laboratório
+    expect(separar(ferramenta({ ...TODAS, texto: "Quebrou" }), uma, outra)).toBe("conserto");
+    expect(separar(ferramenta({ ...TODAS, tipo: "falta" }), uma, outra)).toBe("falta");
+    // a equipe avisou de novo depois que elas saíram: é outra, que o cadastro não conhece
+    const denovo = { ...TODAS, visto_em: `${HOJE}T07:50:00-03:00` };
+    expect(separar(ferramenta(denovo), uma, outra)).toBe("laudo");
+  });
+
+  it("a do eletricista casa com a peça que está com ele", () => {
+    const dela = daLista({ caminhao: null, com: "Ana" });
+    expect(separar(ferramenta({ ...TODAS, quantidade: 1, quem: "Ana" }), dela)).toBe("fora");
+    expect(separar(ferramenta({ ...TODAS, quantidade: 1, quem: "Davi" }), dela)).toBe("laudo");
+    expect(separar(ferramenta({ ...TODAS, quantidade: 1 }), dela)).toBe("laudo");
+  });
+});
+
 describe("os números que o cadastro já tem", () => {
   const nada = { serie: "", vence: "", aviso: null };
 
@@ -384,6 +436,12 @@ describe("o que falta para gravar", () => {
     expect(conferirEnvio(dados({ itens: itens("") }), HOJE, tem)).toBe(
       "Escreva quantas vão: Cones."
     );
+    // a peça do cadastro, que não veio da vistoria, é conferida do mesmo jeito
+    const peca = { cadastro_id: "k1", nome: "Luva", quantidade: 4 };
+    expect(conferirEnvio(dados({ itens: [peca] }), HOJE, { k1: 3 })).toBe(
+      "Luva: aqui são 3. Confira quantas vão."
+    );
+    expect(conferirEnvio(dados({ itens: [peca] }), HOJE, { k1: 4 })).toBeNull();
     // sem saber quantas o caminhão tem, quem confere é o banco
     expect(conferirEnvio(dados({ itens: itens(21) }), HOJE)).toBeNull();
   });

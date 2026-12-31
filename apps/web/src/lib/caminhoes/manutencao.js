@@ -78,15 +78,50 @@ export function motivoDe(f) {
   return soNaoEsta(dito) ? `Precisa de manutenção. A equipe escreveu: ${dito}` : dito;
 }
 
+// Nada liga a peça do cadastro à ferramenta que a equipe marca na vistoria: é a mesma quando o nome curto e o caminhão,
+// ou quem está com ela, são os mesmos.
+const chave = (nome, onde) => `${semAcento(nome)}|${onde}`;
+export const chaveDaPeca = ({ nome, com, caminhao }) =>
+  chave(nomeCurto(nome)?.nome, com ?? caminhao);
+export const chaveDaMarcada = ({ nome, quem, caminhao }) => chave(nome, quem ?? caminhao);
+
+/**
+ * O que está no laboratório porque foi pela lista de vencimentos. Devolve uma função: da ferramenta do cam_irregular, as
+ * iguais a ela que estão lá, [{ numero, em, quantas }], uma por envio.
+ */
+export function foramPelaLista(envios = []) {
+  const idas = new Map();
+  for (const { numero, em, itens } of envios)
+    for (const item of itens.filter((i) => i.cadastro_id && i.situacao === "fora")) {
+      const dela = idas.get(chaveDaPeca(item)) ?? new Map();
+      const quantas = (dela.get(numero)?.quantas ?? 0) + item.fora;
+      idas.set(chaveDaPeca(item), dela.set(numero, { numero, em, quantas }));
+    }
+  return ({ ferramenta: nome, quem, caminhao }) => [
+    ...(idas.get(chaveDaMarcada({ nome, quem, caminhao }))?.values() ?? []),
+  ];
+}
+
 /**
  * As ferramentas do cam_irregular por destino: { laudo, conserto, falta, fora }. `fora`: as que já foram num envio que
- * não voltou (`envios`, os do cam_manutencoes); não dá para mandar de novo.
+ * não voltou (`envios`, os do cam_manutencoes); não dá para mandar de novo. A de laudo vencido também está fora quando
+ * todas as iguais a ela foram pela lista de vencimentos. Se sobrou alguma aqui, ou se a equipe avisou de novo depois que
+ * elas saíram, ela fica: pode ser outra.
  */
 export function separarFerramentas(ferramentas, envios = []) {
   const itens = envios.flatMap((envio) => envio.itens);
   const foram = new Set(itens.filter((i) => i.situacao === "fora").map((i) => i.pendencia_id));
+  const pelaLista = foramPelaLista(envios);
+  const todasForam = (f) =>
+    pelaLista(f)
+      .filter(({ em }) => new Date(f.visto_em) < new Date(em))
+      .reduce((soma, { quantas }) => soma + quantas, 0) >= (f.quantidade ?? 1);
   const partes = { laudo: [], conserto: [], falta: [], fora: [] };
-  for (const f of ferramentas) partes[foram.has(f.id) ? "fora" : destinoDe(f)].push(f);
+  for (const f of ferramentas) {
+    const destino = destinoDe(f);
+    const foi = foram.has(f.id) || (destino === "laudo" && todasForam(f));
+    partes[foi ? "fora" : destino].push(f);
+  }
   return partes;
 }
 
@@ -142,8 +177,8 @@ export const itemDoDefeito = (p) => ({
 });
 
 /**
- * A frase do que falta para gravar, ou null. `dados` é o p_dados do cam_manutencao_enviar. `tem`: quantas o caminhão tem
- * de cada ferramenta da lista, pela pendência; a escrita à mão não está ali e vai até 999.
+ * A frase do que falta para gravar, ou null. `dados` é o p_dados do cam_manutencao_enviar. `tem`: quantas há de cada uma
+ * da lista, pela pendência ou pela peça do cadastro; a escrita à mão não está ali e vai até 999.
  */
 export function conferirEnvio(dados, hoje, tem = {}) {
   const { fornecedor_id, fornecedor_novo: novo, volta_prevista: volta, itens } = dados;
@@ -152,12 +187,12 @@ export function conferirEnvio(dados, hoje, tem = {}) {
   if (!fornecedor_id && !novo.nome?.trim()) return "Escreva o nome do fornecedor.";
   if (itens.length === 0) return `Marque pelo menos ${oficina ? "um defeito" : "uma ferramenta"}.`;
   if (itens.length > 300) return "Vão no máximo 300 de cada vez.";
-  for (const { pendencia_id, nome, quantidade } of itens) {
+  for (const { pendencia_id, cadastro_id, nome, quantidade } of itens) {
     if (!nome?.trim())
       return oficina ? "Escreva o que é para fazer." : "Escreva o nome da que você colocou.";
     const n = Number(quantidade ?? 1);
     if (!Number.isInteger(n) || n < 1 || n > 999) return `Escreva quantas vão: ${nome.trim()}.`;
-    const aqui = tem[pendencia_id];
+    const aqui = tem[pendencia_id ?? cadastro_id];
     if (n > aqui)
       return `${nome.trim()}: aqui ${aqui === 1 ? "é" : "são"} ${aqui}. Confira quantas vão.`;
   }

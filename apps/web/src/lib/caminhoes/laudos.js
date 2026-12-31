@@ -2,6 +2,7 @@
 // ferramenta por vez, com o que o escritório leu na foto de cada etiqueta.
 import { dataHoraCurtaBrasilia } from "@/lib/data-brasilia";
 import { diasAte, lerData } from "@/lib/data-calendario";
+import { unidades } from "@/lib/ferramental-peca";
 import { formatarDataBR } from "@/lib/financeiro-utils";
 import { nomeCurto, semAcento } from "./ferramentas";
 import { quemFez } from "./semaforo";
@@ -16,6 +17,7 @@ export const SITUACOES = {
   perto: { nome: "Vencem em 30 dias", cor: "amarelo" },
   em_dia: { nome: "Em dia", cor: "verde" },
   sem_data: { nome: "Sem data", cor: "cinza" },
+  laboratorio: { nome: "No laboratório", cor: "cinza" }, // quem põe a peça aqui é comEnvios (laboratorio.js)
 };
 
 /** O que vence hoje ainda não venceu. */
@@ -47,7 +49,8 @@ function ondeEsta({ localizacao, funcionario_id, funcionario_nome }, caminhoes) 
     return { lugar: c?.id ?? placa, onde: c?.apelido ?? placa };
   }
   if (!funcionario_id) return { lugar: "estoque", onde: "Estoque" };
-  return { lugar: "funcionarios", onde: `Com ${funcionario_nome || "funcionário"}` };
+  const com = funcionario_nome || "funcionário";
+  return { lugar: "funcionarios", onde: `Com ${com}`, com };
 }
 
 const SEM_DATA = "9999"; // no fim da lista
@@ -66,6 +69,8 @@ export const pecasComLaudo = (cadastro, caminhoes, hoje) =>
     .map((p) => ({
       id: p.id,
       nome: p.descricao ?? "",
+      serie: p.numero_serie?.trim() || null,
+      tem: Math.ceil(unidades(p)),
       numero: p.numero_laudo?.trim() || null,
       vence_em: p.data_vencimento_laudo || null,
       situacao: situacaoDe(p.data_vencimento_laudo, hoje),
@@ -225,17 +230,16 @@ export function lidaPorOutra({ lida_por, tem_etiqueta, numero, vence_em }) {
  * célula vão numa lista.
  */
 function venceNoPapel(vence_em, situacao, hoje) {
-  if (situacao === "sem_data") return "-";
+  if (situacao === "sem_data" || !vence_em) return "-";
   const dia = formatarDataBR(vence_em);
   if (situacao === "vencido") return [dia, "VENCIDO"];
-  if (situacao === "em_dia") return dia;
+  if (situacao !== "perto") return dia;
   const dias = diasAte(vence_em, lerData(hoje));
   return [dia, dias ? `em ${contar(dias, "dia", "dias")}` : "vence hoje"];
 }
 
 /** `situacao` pinta a linha. */
-function linha(nome, numero, vence_em, resto, hoje) {
-  const situacao = situacaoDe(vence_em, hoje);
+function linha(nome, numero, vence_em, resto, hoje, situacao = situacaoDe(vence_em, hoje)) {
   return { situacao, colunas: [nome, numero, venceNoPapel(vence_em, situacao, hoje), resto] };
 }
 
@@ -257,6 +261,7 @@ function totalDasPecas(pecas) {
     ...avisosDoQueSeLeu({ vencidas: quantas("vencido"), perto: quantas("perto") }),
     quantas("em_dia") > 0 && { texto: `${quantas("em_dia")} em dia` },
     quantas("sem_data") > 0 && { texto: `${quantas("sem_data")} sem data` },
+    quantas("laboratorio") > 0 && { texto: `${quantas("laboratorio")} no laboratório` },
   ].filter(Boolean);
   const conta = partes.map((p) => p.texto).join(", ");
   return [`Total: ${quantasPecas(pecas.length)}.`, conta && `${conta}.`].filter(Boolean).join(" ");
@@ -270,7 +275,9 @@ export const papelDosVencimentos = (pecas, { lugar, situacao }, hoje) => ({
   titulo: "Vencimentos dos laudos",
   detalhes: [`Lugar: ${lugar}`, [situacao, quantasPecas(pecas.length)].filter(Boolean).join(": ")],
   cabecalho: ["Ferramenta", "Nº do laudo", "Vence em", "Onde está"],
-  linhas: pecas.map((p) => linha(p.nome, p.numero ?? "-", p.vence_em, p.onde, hoje)),
+  linhas: pecas.map(({ nome, numero, vence_em, onde, aviso, situacao }) =>
+    linha(nome, numero ?? "-", vence_em, aviso ? [onde, aviso] : onde, hoje, situacao)
+  ),
   embaixo: totalDasPecas(pecas),
   arquivo: nomeDoArquivo("vencimentos-dos-laudos", lugar, situacao, hoje),
 });

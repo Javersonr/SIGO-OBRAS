@@ -605,8 +605,8 @@ export async function laudosDasFerramentas(db, c, guardar) {
   await tudoEntrou(db);
 }
 
-/** O cadastro do Ferramental. A tabela `ferramenta` não existe neste banco: o servidor.mjs é que entrega as peças à tela. */
-export function pecasDoFerramental(c) {
+/** O cadastro do Ferramental, que a aba Laudos lê direto da tabela. */
+export async function pecasDoFerramental(db, c) {
   const peca = (descricao, numero_laudo, vence, resto) => ({
     id: novoId(),
     descricao,
@@ -624,7 +624,7 @@ export function pecasDoFerramental(c) {
   const LUVA = "LUVA DE BORRACHA ISOLANTE 17 KV CLASSE 2";
   const GATO =
     "DISPOSITIVO PARA IÇAMENTO DE POSTE DT E CC COM LAUDO DE CAPACIDADE DE CARGA (TIPO GATO)";
-  return [
+  const pecas = [
     peca(VARA, "90180", -8),
     peca(VARA, "90184", 75),
     peca(VARA, "90181", 12, em("AAA-1A11")),
@@ -641,4 +641,12 @@ export function pecasDoFerramental(c) {
     peca("BASTÃO PEGA-TUDO", "BP 0031", 140),
     peca("BASTÃO DE MANOBRA OU VARA TELESCÓPICA", null, null),
   ];
+  for (const p of pecas) {
+    const colunas = ["empresa_id", ...Object.keys(p)];
+    const valores = colunas.map((_, i) => `$${i + 1}`);
+    await db.query(`insert into public.ferramenta (${colunas}) values (${valores})`, [
+      c.e1,
+      ...Object.values(p),
+    ]);
+  }
 }

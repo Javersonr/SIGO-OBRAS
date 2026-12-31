@@ -683,11 +683,12 @@ export function faltaVoltar(pecas) {
 
 /**
  * Onde fica o que não ficou pronto. A tela não pode prometer: o que foi escrito à mão não está em lista nenhuma, e com
- * alguma das iguais ainda lá (`incompleta`) a ferramenta só entra na lista quando as outras chegarem.
+ * alguma das iguais ainda lá (`incompleta`) a ferramenta só entra na lista quando as outras chegarem. A do cadastro está
+ * na lista de vencimentos.
  */
 const ondeFica = (linhas, comoFicou, incompleta = () => false) => {
   const nomes = (lista) => lista.map((i) => i.nome).join(", ");
-  const daLista = linhas.filter((i) => i.pendencia_id || i.problema_id);
+  const daLista = linhas.filter((i) => i.pendencia_id || i.problema_id || i.cadastro_id);
   const aMao = linhas.filter((i) => !daLista.includes(i));
   const depois = daLista.filter(incompleta);
   return [
@@ -697,6 +698,9 @@ const ondeFica = (linhas, comoFicou, incompleta = () => false) => {
       `Não entra na lista, porque foi escrito à mão: ${nomes(aMao)}. Fica anotado só neste envio.`,
   ];
 };
+
+/** A do cadastro que voltou aprovada continua vencida até alguém escrever o laudo que veio. */
+export const FALTA_LAUDO = "Falta escrever o laudo novo.";
 
 /** O que vai acontecer, dito antes de gravar. `itens`: os do itensDaVolta. */
 export function resumoDaVolta(envio, itens) {
@@ -708,6 +712,7 @@ export function resumoDaVolta(envio, itens) {
   return [
     `${contadasNaVolta(envio.tipo, volta).join(", ")}.`,
     ...ondeFica(ruins, "ficou bom", incompleta),
+    envio.itens.some((i) => i.cadastro_id && veio.get(i.id)?.boas > 0) && FALTA_LAUDO,
     faltaVoltar(soma(envio.itens, "fora") - volta.boas - volta.sem_conserto),
   ]
     .filter(Boolean)
@@ -774,3 +779,6 @@ export const voltasRuins = (f, envios = []) =>
       .filter((i) => i.pendencia_id === f.id && i.sem_conserto > 0)
       .map((i) => `Envio ${envio.numero}, ${envio.fornecedor}: ${comoVoltou(i, envio.tipo)}`)
   );
+
+/** De foramPelaLista: "2 no laboratório, envio 4". */
+export const noLaboratorio = ({ numero, quantas }) => `${quantas} no laboratório, envio ${numero}`;

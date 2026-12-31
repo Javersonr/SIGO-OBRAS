@@ -176,9 +176,14 @@ const PAINEL = {
     { id: "c2", apelido: "Caminhão 2", placa: "BBB2B22" },
   ],
 };
+/** Sem os envios, como no banco que ainda não tem a função: a de mandar ao laboratório está em telas-manutencao. */
 const aba = () =>
   renderToStaticMarkup(
-    <LaudosDasFerramentas empresaAtiva={{ id: "e1", nome: "Exemplo" }} painel={PAINEL} />
+    <LaudosDasFerramentas
+      empresaAtiva={{ id: "e1", nome: "Exemplo" }}
+      painel={PAINEL}
+      irregular={{ hoje: HOJE, posso_editar: true }}
+    />
   );
 
 beforeEach(() => {

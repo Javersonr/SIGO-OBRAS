@@ -69,6 +69,12 @@ export const voltouDaManutencao = (manutencaoId, dados) =>
   rpc("cam_manutencao_voltou", { p_manutencao_id: manutencaoId, p_dados: dados });
 export const cancelarManutencao = (manutencaoId, motivo) =>
   rpc("cam_manutencao_cancelar", { p_manutencao_id: manutencaoId, p_motivo: motivo });
+/**
+ * O laudo novo das que voltaram aprovadas do laboratório: [{ id, numero, vence }]. O cadastro do Ferramental muda junto.
+ * Devolve o envio já mudado (0215).
+ */
+export const escreverLaudos = (manutencaoId, laudos) =>
+  rpc("cam_manutencao_laudos", { p_manutencao_id: manutencaoId, p_laudos: laudos });
 /** O laudo novo, a nota ou a lista assinada. `ref`: o do arquivo já guardado em laudos/<empresa>/. */
 export const anexarNaManutencao = (manutencaoId, ref, nome) =>
   rpc("cam_manutencao_anexar", { p_manutencao_id: manutencaoId, p_ref: ref, p_nome: nome });

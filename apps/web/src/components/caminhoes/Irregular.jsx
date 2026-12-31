@@ -16,9 +16,10 @@ import {
   quemDecide,
   resumoDaFerramenta,
   seloDe,
+  noLaboratorio,
   voltasRuins,
 } from "@/lib/caminhoes/decisao";
-import { podeIr, separarFerramentas } from "@/lib/caminhoes/manutencao";
+import { foramPelaLista, podeIr, separarFerramentas } from "@/lib/caminhoes/manutencao";
 import {
   nomeDaFoto,
   quando,
@@ -110,7 +111,8 @@ const Cartao = ({ titulo, selo, detalhe, fotos, children }) => (
 
 /**
  * `parte`: laudo, conserto ou falta, o grupo em que ela está. `enviar()`: abre a folha Enviar só com ela marcada. Sem
- * ele o botão não aparece: a FALTA do celular não vai. `envios`: para dizer se ela já foi e voltou reprovada.
+ * ele o botão não aparece: a FALTA do celular não vai. `envios`: para dizer se ela já foi e voltou reprovada, ou se
+ * alguma igual a ela está no laboratório.
  */
 function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
   // o selo diz o que a parte diz: "Com defeito" na de laudo vencido parecia ferramenta quebrada
@@ -124,11 +126,13 @@ function Ferramenta({ f, parte, hoje, edita, envios, enviar, recarregar }) {
       selo={
         <>
           <Selo cor={cor}>{palavra}</Selo>
-          {voltasRuins(f, envios).map((volta) => (
-            <p key={volta} className="break-words font-medium text-amber-800">
-              {volta}
-            </p>
-          ))}
+          {[...voltasRuins(f, envios), ...foramPelaLista(envios)(f).map(noLaboratorio)].map(
+            (aviso) => (
+              <p key={aviso} className="break-words font-medium text-amber-800">
+                {aviso}
+              </p>
+            )
+          )}
         </>
       }
       detalhe={[oQueDisse(f), ...linhasDaFerramenta(f, hoje)]}

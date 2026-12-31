@@ -98,12 +98,27 @@ describe("as peças do cadastro", () => {
     expect(lista[0]).toEqual({
       id: "4",
       nome: "Cinto",
+      serie: null,
+      tem: 1,
       numero: "90180",
       vence_em: "2026-12-01",
       situacao: "vencido",
       lugar: "estoque",
       onde: "Estoque",
     });
+  });
+
+  it("leva o número de série, quantas o cadastro tem e com quem está", () => {
+    const vence = { data_vencimento_laudo: "2027-06-30" };
+    const [a, b, c] = ler(
+      peca("1", "A", { ...vence, numero_serie: " S-1 ", quantidade_estoque: 3 }),
+      // zero no cadastro, mas a peça está ali: é uma
+      peca("2", "B", { ...vence, numero_serie: " ", quantidade_estoque: 0 }),
+      peca("3", "C", { ...vence, funcionario_id: "f1", funcionario_nome: "João Um" })
+    );
+    expect([a.serie, a.tem, a.com]).toEqual(["S-1", 3, undefined]);
+    expect([b.serie, b.tem]).toEqual([null, 1]);
+    expect([c.onde, c.com]).toEqual(["Com João Um", "João Um"]);
   });
 
   it.each([
@@ -422,6 +437,36 @@ describe("as listas para baixar", () => {
     const doEstoque = papelDosVencimentos(pecas.slice(0, 1), filtros, HOJE);
     expect(doEstoque.detalhes).toEqual(["Lugar: Estoque", "Vencidos: 1 peça"]);
     expect(doEstoque.embaixo).toBe("Total: 1 peça. 1 vencida.");
+  });
+
+  it("a que está no laboratório sai sem VENCIDO, com o envio embaixo do lugar, e tem a conta dela", () => {
+    const [vencida, foi, semData] = ler(
+      peca("1", "Luva", { numero_laudo: "1", data_vencimento_laudo: "2026-12-01" }),
+      peca("2", "Vara", { numero_laudo: "2", data_vencimento_laudo: "2026-12-02" }),
+      peca("3", "Cinto", { laudo_obrigatorio: true })
+    );
+    const noLaboratorio = { situacao: "laboratorio", aviso: "No laboratório, envio 4" };
+    const pecas = [
+      { ...vencida, aviso: "Envio 3: Reprovada" },
+      { ...foi, ...noLaboratorio },
+      { ...semData, ...noLaboratorio },
+    ];
+    const papel = papelDosVencimentos(pecas, { lugar: "Todos" }, HOJE);
+    expect(papel.linhas).toEqual([
+      {
+        situacao: "vencido",
+        colunas: ["Luva", "1", ["01/12/2026", "VENCIDO"], ["Estoque", "Envio 3: Reprovada"]],
+      },
+      {
+        situacao: "laboratorio",
+        colunas: ["Vara", "2", "02/12/2026", ["Estoque", "No laboratório, envio 4"]],
+      },
+      {
+        situacao: "laboratorio",
+        colunas: ["Cinto", "-", "-", ["Estoque", "No laboratório, envio 4"]],
+      },
+    ]);
+    expect(papel.embaixo).toBe("Total: 3 peças. 1 vencida, 2 no laboratório.");
   });
 
   it("cada lista de vencimentos sai com o lugar e o filtro no nome do arquivo", () => {

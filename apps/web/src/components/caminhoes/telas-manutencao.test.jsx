@@ -13,7 +13,10 @@ const toques = vi.hoisted(() => ({ botoes: [], campos: [], estados: 0, mudou: nu
 vi.stubGlobal("window", { self: 1, top: 1 });
 afterAll(() => vi.unstubAllGlobals());
 vi.mock("@/api/sigoClient", () => ({
-  sigo: { integrations: { Core: { UploadFile: subir } } },
+  sigo: {
+    integrations: { Core: { UploadFile: subir } },
+    entities: { Ferramenta: { filter: () => banco.cadastro } },
+  },
   supabase: {},
   resolveStorageUrl: vi.fn(),
 }));
@@ -38,6 +41,8 @@ vi.mock("@/lib/caminhoes/dados", async (original) => ({
   registrarConserto: async (...args) => gravado("conserto", ...args),
   cancelarManutencao: async (...args) => gravado("cancelar", ...args),
   anexarNaManutencao: async (...args) => gravado("anexar", ...args),
+  escreverLaudos: async (...args) => gravado("laudos", ...args),
+  lerLaudos: () => ({ posso_editar: true, feitas: [] }),
 }));
 // `banco.tocouDuas`: o segundo toque de quem tocou duas vezes ("devagar": passou de meio segundo, e não de um). `banco.mudou`: a espera começa de novo
 vi.mock("@/lib/caminhoes/voltar", async (original) => ({
@@ -153,6 +158,8 @@ const { default: Caminhoes } = await import("./Caminhoes");
 const { default: Irregular } = await import("./Irregular");
 const { default: Enviar, Gravado } = await import("./Enviar");
 const { default: Chegou } = await import("./Chegou");
+const { default: LaudosDasFerramentas } = await import("./LaudosDasFerramentas");
+const { default: LaudosNovos } = await import("./LaudosNovos");
 const { default: VistoriaDetalhe } = await import("./VistoriaDetalhe");
 const { soUmToque } = await import("./comum");
 
@@ -1637,6 +1644,230 @@ describe("a folha Chegou", () => {
       /^Freio Envio 5: Oficina do Bairro · Caminhão 1 Registrar o conserto O que foi feito .*Ficou seguro\? Pode voltar a usar\? Pode Ainda não .*Registrar$/
     );
     expect(t).not.toContain("O caminhão voltou");
+  });
+});
+
+describe("o laboratório, direto da lista de vencimentos", () => {
+  const LUVA_17 = "Luva isolante 17 kV";
+  /** Uma linha do cadastro do Ferramental: uma luva do Caminhão 1, vencida. */
+  const peca = (id, extra) => ({
+    id,
+    descricao: LUVA_17,
+    localizacao: "AAA-1A11",
+    numero_serie: `S-${id}`,
+    numero_laudo: "90180",
+    data_vencimento_laudo: "2026-12-01",
+    quantidade_estoque: 1,
+    ativo: true,
+    ...extra,
+  });
+  const daLista = (extra) =>
+    item({ pendencia_id: null, cadastro_id: "1", nome: LUVA_17, serie: "S-1", vence: "01/12/2026", ...extra }); // prettier-ignore
+  const aba = (envios = [], extra, resto) => (
+    <LaudosDasFerramentas
+      empresaAtiva={EMPRESA}
+      painel={painel}
+      irregular={irregular(extra)}
+      envios={envios}
+      recarregar={nada}
+      irPara={nada}
+      {...resto}
+    />
+  );
+  const BOTAO = "Enviar para o laboratório";
+  beforeEach(() => {
+    banco.cadastro = [
+      peca("1"),
+      peca("2", { data_vencimento_laudo: "2027-01-10", localizacao: "BBB-2B22" }),
+      peca("3", {
+        data_vencimento_laudo: "2027-06-30",
+        localizacao: null,
+        funcionario_id: "u1",
+        funcionario_nome: "Davi",
+        quantidade_estoque: 4,
+      }),
+    ];
+  });
+
+  it("o botão abre a folha por lugar, com as vencidas e as que vencem em 30 dias já marcadas", async () => {
+    const folha = naFolha(await depois(aba(), BOTAO));
+    expect(texto(folha)).toContain(`${BOTAO} Todos os lugares Para quem?`);
+    expect(texto(folha)).toMatch(
+      /Caminhão 1 \(1 de 1 marcadas\) .* Caminhão 2 \(1 de 1 marcadas\) .* Com funcionários \(0 de 1 marcadas\)/
+    );
+    expect(caixas(folha)).toEqual([
+      `x ${LUVA_17} Nº de série S-1. Laudo 90180 Venceu em 01/12/2026`,
+      `x ${LUVA_17} Nº de série S-2. Laudo 90180 Vence em 10/01/2027`,
+      `- ${LUVA_17} Nº de série S-3. Laudo 90180 Vence em 30/06/2027 Com Davi`,
+    ]);
+    // o número de série quem sabe é o cadastro: não se escreve aqui
+    expect(texto(folha)).not.toContain("Número de série");
+  });
+
+  it("com o lugar escolhido, só vão as dele, numa lista sem dobra", async () => {
+    const folha = naFolha(await depois(aba(), "Caminhão 2", BOTAO));
+    expect(texto(folha)).toContain(`${BOTAO} Caminhão 2 Para quem?`);
+    expect(texto(folha)).not.toContain("marcadas");
+    expect(caixas(folha)).toHaveLength(1);
+  });
+
+  it("grava as marcadas pela peça do cadastro, com quantas vão", async () => {
+    banco.dados = { fornecedor_id: "x1", linhas: { 3: { marcada: true, quantidade: "2" } } };
+    gravado.mockResolvedValue(envio({ itens: [daLista()] }));
+    const pronto = await depois(aba(), BOTAO, "Enviar e baixar a lista");
+    const [qual, empresa, dados] = gravado.mock.calls[0];
+    expect([qual, empresa, dados.tipo, dados.caminhao_id]).toEqual([
+      "enviar",
+      "e1",
+      "laboratorio",
+      null,
+    ]);
+    expect(JSON.parse(JSON.stringify(dados.itens))).toEqual([
+      { cadastro_id: "1", nome: LUVA_17, quantidade: 1 },
+      { cadastro_id: "2", nome: LUVA_17, quantidade: 1 },
+      { cadastro_id: "3", nome: LUVA_17, quantidade: 2 },
+    ]);
+    expect(texto(naFolha(pronto))).toContain("Envio 3 gravado. Laboratório Vale");
+    expect(papel).toHaveBeenCalledOnce();
+  });
+
+  it("não deixa mandar mais do que o cadastro tem", async () => {
+    banco.dados = { fornecedor_id: "x1", linhas: { 3: { marcada: true, quantidade: "5" } } };
+    const folha = naFolha(await depois(aba(), BOTAO));
+    expect(texto(folha)).toContain(`${LUVA_17}: aqui são 4. Confira quantas vão.`);
+    expect(botao(folha, "Enviar e baixar a lista").travado).toBe(true);
+  });
+
+  it("quem só olha não tem o botão, e o banco sem a função também não", () => {
+    expect(nomes(aba())).toContain(BOTAO);
+    expect(nomes(aba([], { posso_editar: false }))).not.toContain(BOTAO);
+    expect(nomes(aba([], {}, { envios: undefined }))).not.toContain(BOTAO);
+  });
+
+  it("a que foi sai dos vencidos e aparece no quadro No laboratório, com o cartão do envio embaixo", () => {
+    const foi = envio({ itens: [daLista()] });
+    expect(texto(aba())).toMatch(/1 Vencidos 1 Vencem em 30 dias 1 Em dia 0 Sem data Todos/);
+    const t = texto(aba([foi]));
+    expect(t).toMatch(/0 Vencidos 1 Vencem em 30 dias 1 Em dia 0 Sem data 1 No laboratório Todos/);
+    expect(t).toContain("Caminhão 1 No laboratório, envio 3");
+    expect(t).toMatch(/No laboratório Envio 3: Laboratório Vale .*Luva isolante 17 kV, S-1/);
+    // a oficina e o conserto não são daqui, nem o envio antigo que não espera laudo
+    const outros = [OFICINA, envio({ id: "e8", numero: 8, aberto: false })];
+    expect(texto(aba(outros))).not.toContain("Envio");
+  });
+
+  const APROVADA = { boas: 1, fora: 0, situacao: "voltou" };
+  const VOLTOU = envio({
+    aberto: false,
+    itens: [daLista(APROVADA), daLista({ ...APROVADA, id: "i2", cadastro_id: "2", serie: "S-2" })],
+  });
+
+  it("a que voltou aprovada continua ali até alguém escrever o laudo novo, e o cartão tem o botão", async () => {
+    const t = texto(aba([VOLTOU]));
+    expect(t).toContain("Caminhão 1 Envio 3: Aprovada. Falta escrever o laudo novo");
+    expect(t).toContain("No laboratório Envio 3: Laboratório Vale");
+    const folha = naFolha(await depois(aba([VOLTOU]), "Escrever os laudos novos"));
+    expect(texto(folha)).toMatch(/Laudos novos .*Vencimento igual para todas .*S-1 .*S-2/);
+    // com os dois escritos, o cartão sai daqui
+    const laudo = { laudo_numero: "77001", laudo_vence: "2027-06-30" };
+    const escritos = envio({ ...VOLTOU, itens: VOLTOU.itens.map((i) => ({ ...i, ...laudo })) });
+    expect(texto(aba([escritos]))).not.toContain("Envio 3");
+  });
+
+  it("depois de registrar a volta, a folha já leva a escrever os laudos novos", async () => {
+    const laudos = vi.fn();
+    const folha = (resto) => (
+      <Chegou
+        envio={envio({ itens: [daLista({ com: "Davi" })] })}
+        irregular={irregular()}
+        recarregar={nada}
+        aoFechar={nada}
+        {...resto}
+      />
+    );
+    expect(texto(folha())).toContain("Com Davi. Nº de série: S-1");
+    const pronto = await depois(folha({ laudos }), "Voltou tudo certo");
+    expect(texto(pronto)).toContain("Pronto. 1 aprovada. Falta escrever o laudo novo.");
+    expect(nomes(pronto)).toEqual(expect.arrayContaining(["Escrever os laudos novos", "Fechar"]));
+    await depois(folha({ laudos }), "Voltou tudo certo", "Escrever os laudos novos");
+    expect(laudos).toHaveBeenCalledOnce();
+    // sem nenhuma do cadastro, a folha termina como sempre
+    expect(nomes(await depois(folha(), "Voltou tudo certo"))).not.toContain(
+      "Escrever os laudos novos"
+    );
+  });
+
+  it("a lista que não se atualizou não abre uma folha vazia: diz o que fazer", () => {
+    const foi = envio({ itens: [daLista()] });
+    const folha = <LaudosNovos envio={foi} envios={[foi]} recarregar={nada} aoFechar={nada} />;
+    expect(texto(folha)).toContain("Feche, toque em Atualizar e abra de novo.");
+    expect(nomes(folha)).toEqual(["Voltar", "Fechar"]);
+  });
+
+  it("a folha dos laudos novos: a data de todas, o número de cada uma, e o que falta dito antes", async () => {
+    const recarregar = vi.fn();
+    const folha = (
+      <LaudosNovos envio={VOLTOU} envios={[VOLTOU]} recarregar={recarregar} aoFechar={nada} />
+    );
+    const escrever = (...campos) => {
+      for (const [qual, value] of campos) {
+        toques.campos = [];
+        html(folha);
+        toques.campos[qual].onChange({ target: { value } });
+      }
+      return html(folha);
+    };
+    toques.mudou = new Map();
+    try {
+      expect(texto(folha)).toContain("Escreva o vencimento do laudo novo.");
+      expect(botao(folha, "Gravar").travado).toBe(true);
+      // os campos, na ordem da tela: a data de todas; número e data da S-1; número e data da S-2
+      expect(texto(escrever([1, "77001"]))).toContain(`Escreva o vencimento: ${LUVA_17}, S-1.`);
+      expect(texto(escrever([0, "2027-06-30"], [4, "2026-12-01"]))).toContain(
+        `Confira o vencimento: ${LUVA_17}, S-2.`
+      );
+      expect(texto(escrever([4, "2027-07-15"]))).toContain(
+        "Laudo novo no cadastro de 2 ferramentas. 1 fica sem o número do laudo."
+      );
+      await tocar(folha, "Gravar");
+      expect(gravado).toHaveBeenCalledWith("laudos", "e3", [
+        { id: "i1", numero: "77001", vence: "2027-06-30" },
+        { id: "i2", numero: null, vence: "2027-07-15" },
+      ]);
+      expect(recarregar).toHaveBeenCalledOnce();
+      expect(texto(folha)).toContain("Pronto. Laudo novo no cadastro de 2 ferramentas.");
+      expect(nomes(folha)).toEqual(["Voltar", "Fechar"]);
+    } finally {
+      toques.mudou = null;
+    }
+  });
+
+  it("o cartão diz o laudo novo de cada uma, e deixa corrigir", () => {
+    const itens = [
+      daLista({ boas: 1, fora: 0, situacao: "voltou", laudo_numero: "77001", laudo_vence: "2027-06-30" }), // prettier-ignore
+      daLista({ id: "i2", cadastro_id: "3", com: "Davi", caminhao: null, boas: 1, fora: 0, situacao: "voltou", laudo_vence: "2027-07-01" }), // prettier-ignore
+    ];
+    const t = texto(tela({}, [envio({ aberto: false, itens })]));
+    expect(t).toContain("S-1: Aprovada Laudo novo 77001, vence em 30/06/2027");
+    expect(t).toContain("S-1, com Davi: Aprovada Laudo novo, vence em 01/07/2027");
+    expect(t).toContain("Corrigir os laudos novos");
+    expect(t).not.toContain("Escrever os laudos novos");
+    const soOlha = tela({ posso_editar: false }, [envio({ aberto: false, itens })]);
+    expect(nomes(soOlha)).not.toContain("Corrigir os laudos novos");
+  });
+
+  it("em Irregular, a de laudo vencido que foi pela lista não é mandada de novo", () => {
+    const marcada = {
+      ferramentas: [ferramenta("f1", "Luva isolante de alta tensão")],
+      problemas: [],
+    };
+    const duas = { ferramentas: [{ ...marcada.ferramentas[0], quantidade: 2 }], problemas: [] };
+    const foi = envio({ itens: [daLista()] });
+    expect(nomes(tela(marcada))).toContain(BOTAO);
+    expect(nomes(tela(marcada, [foi]))).not.toContain(BOTAO);
+    // com duas no caminhão, a outra pode estar aqui: fica na lista, e a tela diz que uma já foi
+    expect(nomes(tela(duas, [foi]))).toContain(BOTAO);
+    expect(texto(tela(duas, [foi]))).toContain("1 no laboratório, envio 3");
   });
 });
 

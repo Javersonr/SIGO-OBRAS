@@ -11,6 +11,7 @@ import {
   paraEnviar,
 } from "@/lib/caminhoes/decisao";
 import { contadas } from "@/lib/caminhoes/ferramentas";
+import { ganhamLaudo } from "@/lib/caminhoes/laboratorio";
 import {
   linhasDoEnvio,
   nomeDoCaminhao,
@@ -24,6 +25,7 @@ import { cn } from "@/lib/utils";
 import Chegou, { Anexar, Anexos } from "./Chegou";
 import { BotaoGrande, Faixa, Folha, Gravar, Opcao, Selo, useAcao } from "./comum";
 import { Dobra, MUITAS, TITULO } from "./Enviar";
+import LaudosNovos from "./LaudosNovos";
 
 const noPainel = (painel, id) => painel.caminhoes.find((c) => c.id === id);
 
@@ -68,7 +70,7 @@ const AVISO = { vermelho: "font-medium text-red-800", amarelo: "text-amber-900" 
 
 /**
  * Os nomes do que foi, com o caminhão quando são de mais de um, e como cada linha voltou. Debaixo da que está fora, o
- * que a equipe disse dela depois do envio.
+ * que a equipe disse dela depois do envio; da que veio pela lista de vencimentos, qual é ela e o laudo novo.
  */
 function Nomes({ envio, hoje }) {
   const quantas = envio.itens.length;
@@ -83,8 +85,16 @@ function Nomes({ envio, hoje }) {
             {item.nome}
             {item.quantidade > 1 && ` (${item.quantidade})`}
             {item.quem && `, do eletricista ${item.quem}`}
+            {item.cadastro_id && item.serie && `, ${item.serie}`}
+            {item.com && `, com ${item.com}`}
             {volta && <span className="font-medium">: {volta}</span>}
             {aviso && <span className={cn("block", AVISO[aviso.cor])}>{aviso.texto}</span>}
+            {item.laudo_vence && (
+              <span className="block text-emerald-800">
+                Laudo novo{item.laudo_numero && ` ${item.laudo_numero}`}, vence em{" "}
+                {formatarDataBR(item.laudo_vence)}
+              </span>
+            )}
           </li>
         );
       })}
@@ -176,8 +186,21 @@ export function BotaoQuePergunta({ variant, className, ...pergunta }) {
   );
 }
 
-/** Um envio, aberto ou não. `chegou`: abre a folha da volta. */
-function CartaoDoEnvio({ envio, painel, hoje, edita, empresa, chegou, recarregar }) {
+/**
+ * Um envio, aberto ou não. `chegou`: abre a folha da volta. `aprovadas`: as que voltaram com laudo novo para escrever ou
+ * corrigir em `laudos`.
+ */
+function CartaoDoEnvio({
+  envio,
+  painel,
+  hoje,
+  edita,
+  empresa,
+  chegou,
+  aprovadas,
+  laudos,
+  recarregar,
+}) {
   const { itens, aberto } = envio;
   const { cor, palavra } = prazoDoEnvio(envio, hoje);
   const oficina = envio.tipo === "oficina";
@@ -209,6 +232,15 @@ function CartaoDoEnvio({ envio, painel, hoje, edita, empresa, chegou, recarregar
         {edita && aberto && (
           <BotaoGrande onClick={chegou}>{oficina ? "O caminhão voltou" : "Chegou"}</BotaoGrande>
         )}
+        {edita &&
+          aprovadas.length > 0 &&
+          (aprovadas.some((i) => !i.laudo_vence) ? (
+            <BotaoGrande onClick={laudos}>Escrever os laudos novos</BotaoGrande>
+          ) : (
+            <BotaoGrande variant="outline" onClick={laudos}>
+              Corrigir os laudos novos
+            </BotaoGrande>
+          ))}
         <Baixar papel={() => baixarEnvio(envio, empresa, noPainel(painel, envio.caminhao_id))}>
           Baixar a lista
         </Baixar>
@@ -235,9 +267,52 @@ function CartaoDoEnvio({ envio, painel, hoje, edita, empresa, chegou, recarregar
 const DOIS = "grid gap-2 lg:grid-cols-2";
 
 /**
+ * Os cartões dos envios da `lista`, dentro do que `children(cartoes)` desenha, e a folha que eles abrem: a da volta ou a
+ * dos laudos novos. Ela abre daqui, e não de dentro de um cartão, que some quando a lista muda. `envios`: todos os do
+ * cam_manutencoes.
+ */
+export function Envios({
+  lista,
+  painel,
+  irregular,
+  envios,
+  empresa,
+  recarregar,
+  irPara,
+  children,
+}) {
+  const [aberta, setAberta] = useState(null); // { folha, envio }
+  const { hoje, posso_editar: edita } = irregular;
+  const abrir = (folha, envio) => () => setAberta({ folha, envio });
+  const agora = aberta && (envios.find(({ id }) => id === aberta.envio.id) ?? aberta.envio);
+  const folha = { envio: agora, recarregar, aoFechar: () => setAberta(null) };
+  return (
+    <>
+      {lista.length > 0 &&
+        children(
+          <ul className={DOIS}>
+            {lista.map((envio) => (
+              <CartaoDoEnvio
+                key={envio.id}
+                {...{ envio, painel, hoje, edita, empresa, recarregar }}
+                chegou={abrir("volta", envio)}
+                aprovadas={ganhamLaudo(envio, envios)}
+                laudos={abrir("laudos", envio)}
+              />
+            ))}
+          </ul>
+        )}
+      {aberta?.folha === "volta" && (
+        <Chegou {...folha} {...{ irregular, irPara }} laudos={abrir("laudos", agora)} />
+      )}
+      {aberta?.folha === "laudos" && <LaudosNovos {...folha} envios={envios} />}
+    </>
+  );
+}
+
+/**
  * `envios`: os do cam_manutencoes. `enviar({ tipo, caminhao })` abre a folha Enviar, que é de Irregular: o botão de cada
- * ferramenta, lá embaixo, abre a mesma. A folha Chegou abre daqui, e não de dentro de um cartão, que some quando a lista
- * muda.
+ * ferramenta, lá embaixo, abre a mesma.
  */
 export default function Manutencao({
   painel,
@@ -248,8 +323,7 @@ export default function Manutencao({
   recarregar,
   irPara,
 }) {
-  const [chegando, setChegando] = useState(null); // o envio
-  const { hoje, posso_editar: edita } = irregular;
+  const { posso_editar: edita } = irregular;
   const caminhoes = paraEnviar(irregular, envios);
   const abertos = envios.filter((e) => e.aberto);
   return (
@@ -279,44 +353,29 @@ export default function Manutencao({
           </ul>
         </section>
       )}
-      {abertos.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-semibold">
-            Na manutenção <span className="font-normal text-slate-600">({abertos.length})</span>
-          </h2>
-          <ul className={DOIS}>
-            {abertos.map((envio) => (
-              <CartaoDoEnvio
-                key={envio.id}
-                {...{ envio, painel, hoje, edita, empresa, recarregar }}
-                chegou={() => setChegando(envio)}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-      {chegando && (
-        <Chegou
-          envio={envios.find(({ id }) => id === chegando.id) ?? chegando}
-          {...{ irregular, recarregar, irPara }}
-          aoFechar={() => setChegando(null)}
-        />
-      )}
+      <Envios lista={abertos} {...{ painel, irregular, envios, empresa, recarregar, irPara }}>
+        {(cartoes) => (
+          <section className="space-y-2">
+            <h2 className="text-lg font-semibold">
+              Na manutenção <span className="font-normal text-slate-600">({abertos.length})</span>
+            </h2>
+            {cartoes}
+          </section>
+        )}
+      </Envios>
     </>
   );
 }
 
-export function Encerrados({ painel, irregular, envios, empresa, recarregar }) {
-  const acabados = envios.filter((e) => !e.aberto);
-  if (!acabados.length) return null;
-  const { hoje, posso_editar: edita } = irregular;
+export function Encerrados(tela) {
+  const acabados = tela.envios.filter((e) => !e.aberto);
   return (
-    <Dobra titulo="Envios encerrados" total={acabados.length} dobrada>
-      <ul className={DOIS}>
-        {acabados.map((envio) => (
-          <CartaoDoEnvio key={envio.id} {...{ envio, painel, hoje, edita, empresa, recarregar }} />
-        ))}
-      </ul>
-    </Dobra>
+    <Envios lista={acabados} {...tela}>
+      {(cartoes) => (
+        <Dobra titulo="Envios encerrados" total={acabados.length} dobrada>
+          {cartoes}
+        </Dobra>
+      )}
+    </Envios>
   );
 }

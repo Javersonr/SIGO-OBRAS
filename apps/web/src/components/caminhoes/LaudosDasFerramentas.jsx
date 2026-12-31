@@ -1,9 +1,10 @@
-// Caminhões > Laudos: os laudos das ferramentas que venceram ou vão vencer, pelo cadastro do Ferramental, e as vistorias
-// dos laudos que a equipe fez no celular.
+// Caminhões > Laudos: os laudos das ferramentas que venceram ou vão vencer, pelo cadastro do Ferramental, com o botão de
+// mandar ao laboratório e o que está lá; e as vistorias dos laudos que a equipe fez no celular.
 import React, { useState } from "react";
 import { sigo } from "@/api/sigoClient";
 import { Button } from "@/components/ui/button";
 import { lerLaudos, naoInstalado } from "@/lib/caminhoes/dados";
+import { comEnvios, partesDaLista, semLaudoNovo } from "@/lib/caminhoes/laboratorio";
 import {
   avisosDoQueSeLeu,
   etiquetasLidas,
@@ -17,7 +18,9 @@ import {
 import { quando, quemFez } from "@/lib/caminhoes/semaforo";
 import { cn } from "@/lib/utils";
 import { BotaoGrande, Carregando, CpfNaoConfere, Faixa, Selo, useDados, Vazio } from "./comum";
+import Enviar, { TITULO } from "./Enviar";
 import LaudoConferir, { Baixar, BaixarVistoria } from "./LaudoConferir";
+import { Envios } from "./Manutencao";
 
 const NUMERO = {
   vermelho: "border-red-200 bg-red-50 text-red-800",
@@ -30,6 +33,7 @@ const GRADE = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_12rem_minmax(0,1fr)]";
 
 function Peca({ p, hoje }) {
   const { cor, texto } = vencimento(p.vence_em, hoje);
+  const foi = p.situacao === "laboratorio"; // vencida, mas sem o que fazer até voltar
   return (
     <li
       className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3", GRADE)}
@@ -41,15 +45,23 @@ function Peca({ p, hoje }) {
         <span className="text-slate-600 sm:sr-only">Nº do laudo: </span>
         {p.numero ?? "sem número"}
       </span>
-      <Selo cor={cor} className="justify-self-start">
+      <Selo cor={foi ? "cinza" : cor} className="justify-self-start">
         {texto}
       </Selo>
-      <span className="col-span-2 break-words text-slate-600 sm:col-span-1">{p.onde}</span>
+      <span className="col-span-2 break-words text-slate-600 sm:col-span-1">
+        {p.onde}
+        {p.aviso && (
+          <span className={cn("block font-medium", foi ? "text-slate-900" : "text-amber-900")}>
+            {p.aviso}
+          </span>
+        )}
+      </span>
     </li>
   );
 }
 
-function Vencimentos({ pecas, caminhoes, hoje, empresa }) {
+/** `enviar(lista, nome)`: abre a folha Enviar com as peças que estão na tela. Sem ele, a pessoa só olha. */
+function Vencimentos({ pecas, caminhoes, hoje, empresa, enviar }) {
   const [escolhido, setEscolhido] = useState("todos");
   const [situacao, setSituacao] = useState(null);
   const [todas, setTodas] = useState(false);
@@ -58,12 +70,26 @@ function Vencimentos({ pecas, caminhoes, hoje, empresa }) {
   const daqui = lugar === "todos" ? pecas : pecas.filter((p) => p.lugar === lugar);
   const lista = daqui.filter((p) => !situacao || p.situacao === situacao);
   const aparecem = todas ? lista : lista.slice(0, POUCAS);
+  const quantas = (qual) => daqui.filter((p) => p.situacao === qual).length;
+  // o quinto quadro só aparece quando há alguma no laboratório
+  const quadros = Object.entries(SITUACOES).filter(
+    ([qual]) => qual !== "laboratorio" || situacao === qual || quantas(qual) > 0
+  );
+  const partes = partesDaLista(lista, lugares, situacao, hoje);
+  const oQueVai = [lugar === "todos" ? "Todos os lugares" : nomeDoLugar, SITUACOES[situacao]?.nome];
 
   if (!pecas.length) return <Vazio>Nenhuma peça com laudo no cadastro do Ferramental.</Vazio>;
   return (
     <>
-      <div role="group" aria-label="Vencimento" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {Object.entries(SITUACOES).map(([qual, { nome, cor }]) => (
+      <div
+        role="group"
+        aria-label="Vencimento"
+        className={cn(
+          "grid grid-cols-2 gap-2",
+          quadros.length > 4 ? "sm:grid-cols-5" : "sm:grid-cols-4"
+        )}
+      >
+        {quadros.map(([qual, { nome, cor }]) => (
           <button
             key={qual}
             type="button"
@@ -75,9 +101,7 @@ function Vencimentos({ pecas, caminhoes, hoje, empresa }) {
               situacao === qual && "ring-2 ring-slate-900"
             )}
           >
-            <span className="block text-3xl font-bold">
-              {daqui.filter((p) => p.situacao === qual).length}
-            </span>
+            <span className="block text-3xl font-bold">{quantas(qual)}</span>
             <span className="text-sm font-medium">{nome}</span>
           </button>
         ))}
@@ -95,6 +119,14 @@ function Vencimentos({ pecas, caminhoes, hoje, empresa }) {
           </Button>
         ))}
       </div>
+      {enviar && partes.length > 0 && (
+        <BotaoGrande
+          className="w-full sm:w-auto"
+          onClick={() => enviar(partes, oQueVai.filter(Boolean).join(" · "))}
+        >
+          {TITULO.laboratorio}
+        </BotaoGrande>
+      )}
       {lista.length ? (
         <div className="rounded-xl border bg-white px-3 text-sm">
           <div
@@ -177,8 +209,19 @@ const Vistorias = ({ feitas, edita, hoje, empresa, abrir }) =>
     <Vazio>Nenhuma vistoria dos laudos ainda. No celular, toque em FERRAMENTAS COM LAUDO.</Vazio>
   );
 
-/** `versao` muda quando o botão "Atualizar" pede, e quando a pessoa volta para a aba do navegador. */
-export default function LaudosDasFerramentas({ empresaAtiva, painel, versao }) {
+/**
+ * `versao` muda quando o botão "Atualizar" pede, e quando a pessoa volta para a aba do navegador. `irregular` e `envios`:
+ * os da casca, que `recarregar` relê; sem `envios`, o banco ainda não tem a função, e a tela não oferece enviar.
+ */
+export default function LaudosDasFerramentas({
+  empresaAtiva,
+  painel,
+  irregular,
+  envios,
+  versao,
+  recarregar,
+  irPara,
+}) {
   const { caminhoes, hoje } = painel;
   const empresaId = empresaAtiva.id;
   const empresa = empresaAtiva.razao_social || empresaAtiva.nome;
@@ -190,7 +233,14 @@ export default function LaudosDasFerramentas({ empresaAtiva, painel, versao }) {
   );
   const laudos = useDados(() => lerLaudos(empresaId), [empresaId, versao]);
   const [aberta, setAberta] = useState(null); // o id da vistoria
-  const pecas = cadastro.dados && pecasComLaudo(cadastro.dados, caminhoes, hoje);
+  const [enviando, setEnviando] = useState(null); // { lista, caminhao }, o que a folha Enviar mostra
+  const pecas = cadastro.dados && comEnvios(pecasComLaudo(cadastro.dados, caminhoes, hoje), envios);
+  // o laudo novo muda também o cadastro das peças
+  const relerTudo = () => Promise.all([recarregar(), cadastro.recarregar()]);
+  const daManutencao = { painel, irregular, envios, empresa: empresaAtiva };
+  const noLaboratorio = (envios ?? []).filter(
+    (e) => e.tipo === "laboratorio" && (e.aberto || semLaudoNovo(e, envios).length > 0)
+  );
   const fechar = () => {
     setAberta(null);
     laudos.recarregar();
@@ -211,11 +261,35 @@ export default function LaudosDasFerramentas({ empresaAtiva, painel, versao }) {
           </Faixa>
         )}
         {pecas ? (
-          <Vencimentos pecas={pecas} caminhoes={caminhoes} hoje={hoje} empresa={empresa} />
+          <Vencimentos
+            pecas={pecas}
+            caminhoes={caminhoes}
+            hoje={hoje}
+            empresa={empresa}
+            enviar={
+              envios && irregular.posso_editar
+                ? (lista, nome) => setEnviando({ lista, caminhao: { id: null, nome } })
+                : null
+            }
+          />
         ) : (
           !cadastro.erro && <Carregando />
         )}
       </section>
+      <Envios
+        lista={noLaboratorio}
+        {...daManutencao}
+        envios={envios ?? []}
+        recarregar={relerTudo}
+        irPara={irPara}
+      >
+        {(cartoes) => (
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold">No laboratório</h2>
+            {cartoes}
+          </section>
+        )}
+      </Envios>
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Vistorias dos laudos</h2>
         {laudos.erro &&
@@ -236,6 +310,15 @@ export default function LaudosDasFerramentas({ empresaAtiva, painel, versao }) {
           !laudos.erro && <Carregando />
         )}
       </section>
+      {enviando && (
+        <Enviar
+          tipo="laboratorio"
+          {...enviando}
+          {...daManutencao}
+          recarregar={recarregar}
+          aoFechar={() => setEnviando(null)}
+        />
+      )}
       {aberta && (
         <LaudoConferir
           id={aberta}
