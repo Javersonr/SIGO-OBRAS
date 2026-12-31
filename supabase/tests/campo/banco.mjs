@@ -1,5 +1,6 @@
 // Banco de teste do checklist do caminhão (0196), dos guias mensais (0199), da vistoria dos laudos (0207 e os ajustes
-// dela, 0208), da manutenção na vistoria (0210) e do envio para manutenção (0211), no PGlite. Só dados inventados.
+// dela, 0208), da manutenção na vistoria (0210), do envio para manutenção (0211) e do laboratório pela lista de
+// vencimentos (0215), no PGlite. Só dados inventados.
 // As tabelas e as funções de segurança saem das migrações REAIS; só o que é do Supabase (auth, storage, cron, net) é
 // de mentira. Rodar: node --test supabase/tests/campo/   (PGlite: npm i --no-save @electric-sql/pglite)
 import { PGlite } from "@electric-sql/pglite";
@@ -16,6 +17,7 @@ export const LAUDOS = "0207_campo_vistoria_laudos.sql";
 export const LAUDOS_AJUSTES = "0208_campo_laudos_ajustes.sql";
 export const MANUTENCAO = "0210_campo_manutencao.sql";
 export const ENVIO = "0211_campo_enviar_manutencao.sql";
+export const LABORATORIO = "0215_campo_laboratorio_vencimentos.sql";
 
 // "create table public.x ( ... );" do arquivo, sem as chaves para tabelas que o teste não cria
 function tabela(arquivo, nome) {
@@ -119,6 +121,7 @@ export async function novoBanco() {
         tabela("0009_rh_sst.sql", "funcao") +
         funcao("0030_fix_sincronizar_projeto_jsonb_safe.sql", "jsonb_to_array"),
     ],
+    ["ferramenta", tabela("0008_ferramental_inspecoes.sql", "ferramenta")],
     [
       "fila",
       tabela(
@@ -149,6 +152,7 @@ export async function novoBanco() {
     [LAUDOS_AJUSTES, semNotify(ler(LAUDOS_AJUSTES))],
     [MANUTENCAO, semNotify(ler(MANUTENCAO))],
     [ENVIO, semNotify(ler(ENVIO))],
+    [LABORATORIO, semNotify(ler(LABORATORIO))],
   ];
   for (const [rotulo, sql] of partes) {
     try {
@@ -164,7 +168,7 @@ export async function novoBanco() {
 export const aUnidade = (v, laudo_id, n) =>
   v.itens.find((i) => i.laudo_id === laudo_id).unidades.find((u) => u.n === n);
 
-const TODAS = [ARQUIVO, GUIAS, LAUDOS, LAUDOS_AJUSTES, MANUTENCAO, ENVIO];
+const TODAS = [ARQUIVO, GUIAS, LAUDOS, LAUDOS_AJUSTES, MANUTENCAO, ENVIO, LABORATORIO];
 /** Roda uma migração inteira de novo. */
 export const aplicar = (db, arquivo) => db.exec(semNotify(ler(arquivo)));
 // Sem `arquivos`, todas, na ordem: cada uma troca funções das anteriores, e a 0208 as da 0207.

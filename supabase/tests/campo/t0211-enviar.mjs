@@ -15,6 +15,7 @@ import {
   fila,
   funcao,
   haDias,
+  LABORATORIO,
   liberar,
   limparFila,
   MANUTENCAO,
@@ -181,6 +182,11 @@ test("laboratório: o envio sai com número, e o nome, o caminhão e o fornecedo
   const linha = (dados) => ({
     pendencia_id: null,
     problema_id: null,
+    // da peça do cadastro e do laudo novo (0215)
+    cadastro_id: null,
+    com: null,
+    laudo_numero: null,
+    laudo_vence: null,
     caminhao: "Caminhão 1",
     quem: null,
     quantidade: 1,
@@ -1767,6 +1773,7 @@ test("tabelas fechadas para a API, com RLS; função de dentro não é da tela",
       "cam_manutencao_anexar",
       "cam_manutencao_cancelar",
       "cam_manutencao_enviar",
+      "cam_manutencao_laudos",
       "cam_manutencao_voltou",
       "cam_manutencoes",
     ]
@@ -1856,7 +1863,8 @@ test("a 0210 sozinha por cima desta desfaz a parte do envio em duas funções, e
     // é o que o cabeçalho da 0210 avisa: a que está com o fornecedor deixa de ser manutenção para o celular
     assert.deepEqual(await noCelular(), { Cones: ["quebrada", 2] });
   } finally {
-    await aplicar(db, ENVIO);
+    // e a 0215 depois dela: duas funções daqui estão refeitas lá
+    await reaplicar(db, [ENVIO, LABORATORIO]);
   }
   assert.deepEqual(await corpos(), antes);
   assert.deepEqual(await noCelular(), { Cones: ["manutencao", 2] });

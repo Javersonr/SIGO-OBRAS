@@ -103,6 +103,7 @@ test("tabelas fechadas para a API, com RLS; função do servidor recusa usuário
       "cam_manutencao_anexar",
       "cam_manutencao_cancelar",
       "cam_manutencao_enviar",
+      "cam_manutencao_laudos",
       "cam_manutencao_voltou",
       "cam_manutencoes",
       "cam_marcar_dia",
