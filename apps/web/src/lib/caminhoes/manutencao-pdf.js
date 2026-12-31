@@ -55,6 +55,9 @@ const observacao = (largura, texto = (l) => l.aviso) => [
   texto,
   { letra: 8 },
 ];
+/** A que foi pela lista de vencimentos leva o número do laudo antigo; sem número de série, ele já está ao lado dela. */
+const laudoAntigo = ({ cadastro_id, motivo, serie }) =>
+  cadastro_id && motivo !== serie ? motivo : null;
 const CONFERIDO = ["Conferido", 18];
 const FEITO = ["Feito", 15];
 
@@ -66,8 +69,7 @@ const COLUNAS = {
     serie("Nº de série no cadastro", 42),
     ["Vence em", 20, (l) => l.vence],
     CONFERIDO,
-    // a que foi pela lista de vencimentos leva o número do laudo antigo; sem número de série, ele já está ao lado dela
-    observacao(28, (l) => l.aviso ?? (l.cadastro_id && l.motivo !== l.serie && l.motivo)),
+    observacao(28, (l) => l.aviso ?? laudoAntigo(l)),
   ],
   conserto: [
     N,

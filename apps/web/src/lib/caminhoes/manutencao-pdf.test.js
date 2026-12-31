@@ -110,7 +110,7 @@ const conferirFolhas = () => {
   );
   expect(fora).toEqual([]);
   expect(juntos).toEqual([]);
-  expect(escrito().join("\n")).not.toMatch(/null|undefined|NaN|—/);
+  expect(escrito().join("\n")).not.toMatch(/null|undefined|false|true|NaN|—/);
 };
 
 const COLUNAS = {
